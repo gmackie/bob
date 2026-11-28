@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { CoordinationError } from './coordinator.mjs';
 
 /** Kanbanger's Linear-compatible GraphQL API. Reads accept an identifier such as
@@ -8,6 +9,7 @@ import { CoordinationError } from './coordinator.mjs';
 export const defaultKanbangerEndpoint = 'https://tasks.gmac.io/graphql';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const issueFields = 'id identifier title url state { id name type } team { id key name } project { id name }';
+export const issueQuery = `query BobCoordinationIssue($id: String!) { issue(id: $id) { ${issueFields} } }`;
 // BOB-99 mirror: what a board needs, plus PR attachments. No description, comments or assignee.
 const mirrorFields = 'id identifier title url updatedAt archivedAt state { name type } team { id key } project { id name } attachments { nodes { url } }';
 
@@ -70,7 +72,7 @@ export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, in
     /** Identifier (BOB-37) or UUID → issue snapshot. */
     async resolveIssue(reference) {
       if (typeof reference !== 'string' || !reference || reference.length > 128) throw new KanbangerError('InvalidRequest', 'Invalid issue reference', { status: 400 });
-      const data = await request(`query BobCoordinationIssue($id: String!) { issue(id: $id) { ${issueFields} } }`, { id: reference });
+      const data = await request(issueQuery, { id: reference });
       if (!data.issue) throw new KanbangerError('IssueNotFound', 'Kanbanger issue not found', { status: 404 });
       return snapshot(data.issue);
     },
@@ -157,3 +159,46 @@ export function kanbangerIssueResolver(client) {
   };
 }
 export { sameTeam, sameProject };
+
+/** One signed read, supplied over the supervisor's stdin. Only the independent
+ * project reporter verifies the assertion. No part of it enters a command or
+ * a receipt. Repeated admission may read the same UUID during its lifetime. */
+export function signedIssueResolver(config, proof, transport = fetch) {
+  const invalid = () => new KanbangerError('IssueUnverified', 'Invalid signed issue read', { status: 403 });
+  let endpoint, document;
+  try {
+    endpoint = new URL(config.endpoint);
+    document = JSON.parse(proof.body);
+  } catch { throw invalid(); }
+  if (config.mode !== 'signed-issue-read' || config.integrationId !== 'kanbanger' ||
+      endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      endpoint.href !== config.endpoint || proof.url !== endpoint.href ||
+      typeof proof.body !== 'string' || proof.body.length > 8192 ||
+      typeof proof.authorization !== 'string' || proof.authorization.length > 8192 ||
+      !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(proof.authorization)) throw invalid();
+
+  return async (issue, policy) => {
+    const path = `/api/workspaces/${encodeURIComponent(issue.workspaceId)}/projects/${encodeURIComponent(issue.projectId)}/reporter/v1/graphql`;
+    if (issue.integrationId !== config.integrationId || policy.workspaceId !== issue.workspaceId ||
+        !uuid.test(issue.issueId) || endpoint.pathname !== path ||
+        !policy.issueProjects.some(p => ['integrationId', 'workspaceId', 'teamId', 'projectId'].every(key => p[key] === issue[key])) ||
+        !isDeepStrictEqual(document, { query: issueQuery, variables: { id: issue.issueId } })) throw invalid();
+    let response;
+    try {
+      response = await transport(endpoint.href, { method: 'POST', redirect: 'error',
+        signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json',
+          Accept: 'application/json', Authorization: proof.authorization }, body: proof.body });
+    } catch {
+      throw new KanbangerError('IssueResolutionUnavailable', 'Signed issue read could not reach Kanbanger', { status: 503, retryable: true });
+    }
+    if (response.status === 429 || response.status >= 500)
+      throw new KanbangerError('IssueResolutionUnavailable', 'Kanbanger issue read unavailable', { status: 503, retryable: true });
+    if (!response.ok) throw invalid();
+    let result;
+    try { result = await response.json(); } catch { throw invalid(); }
+    const row = result?.data?.issue;
+    if (result?.errors?.length || !row || row.id !== issue.issueId || row.identifier !== issue.identifier ||
+        row.team?.id !== issue.teamId || row.project?.id !== issue.projectId || row.url !== issue.url) throw invalid();
+    return row;
+  };
+}

@@ -9,6 +9,18 @@ For second-environment enrollment, explicit cross-host handoff and live acceptan
 see the [gmacko-mini rollout checklist](gmacko-mini.md) (BOB-56). Its recorded
 preflight is not evidence of a completed deployment.
 
+## Updatebot's scoped repair worker
+
+The optional `bob-updatebot-dispatch.service` runs one native `DispatchOnce` against a dedicated SQLite store as the `bob-updatebot` system user. Point `/opt/bob-coordinator/node` at the verified Node distribution matching the coordination package. Its systemd credential contains one existing paired T3 binding for its execution target. The service uses loopback only. Its timer can stay disabled until the consumer hands over its dependency branch.
+
+The runner sends one JSON request over SSH to the `bob-updatebot` account. Its authorized key runs only `updatebot-ssh-bridge.py`, restricted to the runner host with forwarding and PTYs disabled. The bridge connects to `bob-updatebot-supervisor.socket`. The per-connection service reads Bob's enrolled checkout and calls the pinned Updatebot host adapter. The existing project relay and workspace-admin tracker credential are inaccessible inside this service.
+
+On the runner, the same bridge with `--runner` uses `updatebot-bob-transport.socket`. Its service receives the encrypted SSH identity from systemd. Pin the Bob host key in the SSH client's `bob-updatebot-host` entry and enable batch mode, strict host-key checking and identities-only authentication.
+
+Configure the supervisor's `--kanbanger` file with `mode: "signed-issue-read"`, `integrationId: "kanbanger"` and the exact HTTPS project reporter endpoint. Invoke the CLI with `--input - --issue-read-stdin`. Its stdin is `{"command":<ForgeC request>,"issueRead":{"url":<endpoint>,"authorization":<short-lived Bearer assertion>,"body":<original JSON string>}}`. The reporter verifies the assertion over the exact request bytes. Bob checks the UUID, identifier, URL, team and project returned by Kanbanger before admitting a new plan or execution.
+
+The T3 environment's receipt-only principal can opt into `receiptRoutes`. Give its existing context a `receiptSubject` identifying the authenticated environment. Each route contains an absolute path to an initialized workload `database`, an `actorId`, `executionProfileId`, `target` and `issueProject`. Grant the coordinator service write access to that database directory. Each receipt must identify a single durable attempt matching that route. The existing environment principal continues to accept its owner's earlier receipts. The stored terminal receipt identifies the workload owner and the authenticating receipt subject.
+
 ## Artifact and storage
 
 Package a clean, published revision's `packages/bob/coordination` directory,

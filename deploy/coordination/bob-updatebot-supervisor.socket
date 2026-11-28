@@ -1,0 +1,13 @@
+[Unit]
+Description=Receive project-scoped Updatebot requests on Bob
+
+[Socket]
+ListenStream=/run/bob-updatebot-supervisor.sock
+SocketUser=root
+SocketGroup=bob-updatebot
+SocketMode=0660
+Accept=yes
+MaxConnections=3
+
+[Install]
+WantedBy=sockets.target
