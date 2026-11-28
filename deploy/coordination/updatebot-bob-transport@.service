@@ -1,0 +1,16 @@
+[Unit]
+Description=Carry one Updatebot request to the enrolled Bob host
+
+[Service]
+DynamicUser=yes
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+LoadCredentialEncrypted=ssh.key:/etc/updatebot-runner/bob-transport.cred
+ExecStart=/usr/bin/ssh -F /etc/updatebot-bob-transport/ssh_config -i %d/ssh.key bob-updatebot-host
+RuntimeMaxSec=70
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

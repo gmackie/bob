@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a reserved Updatebot repair
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=15s
+Unit=bob-updatebot-dispatch.service
+
+[Install]
+WantedBy=timers.target
