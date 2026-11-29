@@ -1,0 +1,8 @@
+[Unit]
+Description=Authenticate an Updatebot runner transport
+[Service]
+ExecStart=/usr/sbin/sshd -i -e -f /etc/bob-updatebot/sshd_config
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=70

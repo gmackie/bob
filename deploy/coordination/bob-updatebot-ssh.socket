@@ -1,0 +1,14 @@
+[Unit]
+Description=Bob Updatebot service transport on the runner tailnet
+After=tailscaled.service network-online.target
+
+[Socket]
+ListenStream=100.67.73.54:2229
+FreeBind=yes
+Accept=yes
+MaxConnections=3
+IPAddressDeny=any
+IPAddressAllow=100.104.94.98/32
+
+[Install]
+WantedBy=sockets.target

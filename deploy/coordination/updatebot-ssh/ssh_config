@@ -1,0 +1,15 @@
+Host bob-updatebot-host
+    HostName 100.67.73.54
+    User bob-updatebot
+    Port 2229
+    RequestTTY no
+    BatchMode yes
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /etc/updatebot-bob-transport/known_hosts
+    GlobalKnownHostsFile /dev/null
+    ClearAllForwardings yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    ConnectTimeout 8
+    ConnectionAttempts 1
