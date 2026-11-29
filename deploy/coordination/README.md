@@ -15,7 +15,33 @@ The optional `bob-updatebot-dispatch.service` runs one native `DispatchOnce` aga
 
 The runner sends one JSON request over SSH to the `bob-updatebot` account. Its authorized key runs only `updatebot-ssh-bridge.py`, restricted to the runner host with forwarding and PTYs disabled. The bridge connects to `bob-updatebot-supervisor.socket`. The per-connection service reads Bob's enrolled checkout and calls the pinned Updatebot host adapter. The existing project relay and workspace-admin tracker credential are inaccessible inside this service.
 
-On the runner, the same bridge with `--runner` uses `updatebot-bob-transport.socket`. Its service receives the encrypted SSH identity from systemd. Pin the Bob host key in the SSH client's `bob-updatebot-host` entry and enable batch mode, strict host-key checking and identities-only authentication.
+On the runner, `/usr/local/bin/updatebot-bob` invokes the same bridge with `--runner`. The socket service receives the runner's encrypted SSH identity from systemd. The dedicated listener on hetzner-bob uses tailnet address `100.67.73.54:2229`, restricted to hetzner-worker at `100.104.94.98`.
+
+Install the following files from this directory after enrolling the workload and installing the pinned Updatebot adapter under `/opt/updatebot-bob-host/current`. The supervisor starts in that directory and invokes the adapter by relative path so Node resolves its executable entry point through the release symlink.
+
+On **hetzner-bob**, give the `bob-updatebot` system account a valid shell for its forced command. Keep its login directory, `.ssh` and `authorized_keys` root-owned. Authorize the runner's public key with `from="100.104.94.98",restrict,command="/usr/local/libexec/bob-updatebot-ssh"` in `/var/lib/bob-updatebot-login/.ssh/authorized_keys`. Install the dedicated listener and Unix supervisor on this host.
+
+```sh
+install -Dm755 updatebot-ssh-bridge.py /usr/local/libexec/bob-updatebot-ssh
+install -Dm644 updatebot-ssh/sshd_config /etc/bob-updatebot/sshd_config
+install -m644 bob-updatebot-ssh.socket bob-updatebot-ssh@.service bob-updatebot-supervisor.socket bob-updatebot-supervisor@.service /etc/systemd/system/
+/usr/sbin/sshd -t -f /etc/bob-updatebot/sshd_config
+systemctl daemon-reload
+systemctl enable --now bob-updatebot-supervisor.socket bob-updatebot-ssh.socket
+```
+
+On **hetzner-worker**, place the runner identity, encrypted for this host with systemd credential name `ssh.key`, at `/etc/updatebot-runner/bob-transport.cred` with owner root and mode 0600. Verify Bob's Ed25519 host public key through the authenticated node channel and pin it under `[100.67.73.54]:2229` in the root-owned `/etc/updatebot-bob-transport/known_hosts`. Install the runner entry point and socket on this host.
+
+```sh
+install -Dm755 updatebot-ssh-bridge.py /usr/local/libexec/updatebot-bob-transport
+install -Dm755 updatebot-bob /usr/local/bin/updatebot-bob
+install -Dm644 updatebot-ssh/ssh_config /etc/updatebot-bob-transport/ssh_config
+install -m644 updatebot-bob-transport.socket updatebot-bob-transport@.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now updatebot-bob-transport.socket
+```
+
+Verify the bridge as `updatebot-runner` with an intent-only request (`grant: null`). Repeating that request should return the same checked grant. A request for a repository outside the enrollment should return no grant. The dependency runner and Bob dispatch timer have separate activation gates.
 
 Configure the supervisor's `--kanbanger` file with `mode: "signed-issue-read"`, `integrationId: "kanbanger"` and the exact HTTPS project reporter endpoint. Invoke the CLI with `--input - --issue-read-stdin`. Its stdin is `{"command":<ForgeC request>,"issueRead":{"url":<endpoint>,"authorization":<short-lived Bearer assertion>,"body":<original JSON string>}}`. The reporter verifies the assertion over the exact request bytes. Bob checks the UUID, identifier, URL, team and project returned by Kanbanger before admitting a new plan or execution.
 
