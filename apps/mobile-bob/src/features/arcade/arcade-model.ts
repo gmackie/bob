@@ -4,7 +4,7 @@
 // part of the beats, kept for a short while and then dropped.
 import { activityAt, attemptBeats, effectFor, sdlcBeats, WIDE_MIN_WIDTH } from "@bob/arcade";
 import type { AttemptDetailLike } from "@bob/arcade";
-import type { Beat, BeatLog, Effect, Haptic, Hud } from "@bob/arcade";
+import type { Beat, BeatLog, Effect, Haptic } from "@bob/arcade";
 import type { EdgeView } from "@bob/sdlc-view";
 
 export function arcadeLayout({ width, height }: { width: number; height: number }, hasSideContent: boolean) {
@@ -13,14 +13,6 @@ export function arcadeLayout({ width, height }: { width: number; height: number 
     sideWidth: hasSideContent && width >= panelWidth + WIDE_MIN_WIDTH ? panelWidth : 0,
     compact: height > 0 && height < (width > height ? 540 : 420),
   };
-}
-
-export function activeWorkHeadline({ agents, pendingChecks, deploying }: Pick<Hud, "agents" | "pendingChecks" | "deploying">) {
-  const labels = [];
-  if (agents) labels.push(`${agents} agent ${agents === 1 ? "run" : "runs"}`);
-  if (pendingChecks) labels.push(`${pendingChecks} ${pendingChecks === 1 ? "item" : "items"} in CI`);
-  if (deploying) labels.push(`${deploying} deploying`);
-  return labels.join(" · ") || "No active runs";
 }
 
 export interface LiveEffect extends Effect {

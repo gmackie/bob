@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { emptyView, reduce, rows, type EdgeMessage, type EdgeView } from "@bob/sdlc-view";
+import { emptyView, parseIssueBatch, reduce, rows, type EdgeMessage, type EdgeView } from "@bob/sdlc-view";
+import { sdlcBeats } from "@bob/arcade";
 import { EdgeController } from "./controller";
 import { MAX_INGEST_BYTES, parseBatch } from "./store";
 import { nodeSqlitePort } from "./test-helpers/node-sqlite";
@@ -14,6 +15,7 @@ import { nodeSqlitePort } from "./test-helpers/node-sqlite";
 const runtime = new URL("../../../../packages/bob/coordination/runtime/", import.meta.url);
 const { Coordinator } = await import(/* @vite-ignore */ new URL("coordinator.mjs", runtime).href);
 const { edgeExporter } = await import(/* @vite-ignore */ new URL("edge.mjs", runtime).href);
+const { issueMirror, MIRROR_INTERVAL_MS } = await import(/* @vite-ignore */ new URL("issue-mirror.mjs", runtime).href);
 
 const target = { environmentId: "hetzner-bob", projectId: "bob", repository: { integrationId: "forgegraph", repositoryId: "bob" } };
 const project = { integrationId: "kanbanger", workspaceId: "gmacko", teamId: "GMA", projectId: "bob" };
@@ -102,5 +104,59 @@ describe("coordinator exporter → SDLC edge", { timeout: 15_000 }, () => {
     expect(f.ids(reconnecting.view)).toEqual({ plans: [second, third].sort(), items: ["item-2", "item-3"] });
     expect(f.ids(f.client.view)).toEqual(f.ids(reconnecting.view)); // the connected client got the snapshot broadcast too
     expect(f.responses).toEqual([200, 200, 200, 200, 200, 200]);
+  });
+
+  it("streams a mirrored CI result to connected and resuming clients", async () => {
+    const f = fixture();
+    f.edge.hello(f.client, { cursor: null, epoch: null });
+    const dir = mkdtempSync(join(tmpdir(), "bob-sdlc-issues-"));
+    let clock = 3_600_000;
+    let checks = "pending";
+    const tracked = {
+      id: "tracked",
+      identifier: "BOB-123",
+      title: "Tracked pull request",
+      state: { type: "started", name: "In progress" },
+      updatedAt: new Date(1).toISOString(),
+      project: { id: "bob", name: "Bob" },
+      attachments: { nodes: [{ url: "https://git.forgegraf.com/gmackie/bob/pulls/123" }] },
+    };
+    const mirror = issueMirror({
+      kanbanger: {
+        listIssues: async (filter: { state?: object }) => ({ nodes: filter.state ? [tracked] : [], hasNextPage: false }),
+      },
+      policy: context,
+      endpoint: ENDPOINT,
+      token: TOKEN,
+      checkpoint: join(dir, "issues.sqlite"),
+      forgejo: { instanceUrl: "https://git.forgegraf.com" },
+      readPr: async () => ({ state: "open", checks, headSha: "a".repeat(40) }),
+      now: () => clock,
+      fetch: async (_url: string, request: { body: string }) => {
+        const batch = parseIssueBatch(JSON.parse(request.body));
+        if (!batch) return new Response(null, { status: 400 });
+        return Response.json(f.edge.ingestIssues(batch));
+      },
+      log: () => undefined,
+    });
+    cleanups.push(() => { mirror.close(); rmSync(dir, { recursive: true, force: true }); });
+    await mirror.step();
+    const before = f.client.view;
+    expect(before.issues.tracked?.pr?.checks).toBe("pending");
+    checks = "success";
+    clock += MIRROR_INTERVAL_MS;
+    await mirror.step();
+    const after = f.client.view;
+    const beats = sdlcBeats(before, after, clock);
+    expect(beats).toEqual([expect.objectContaining({
+      kind: "ci.checks",
+      subject: expect.objectContaining({ issue: "BOB-123" }),
+      data: { from: "pending", to: "success" },
+    })]);
+    const resumed = { view: before, send(data: string) { resumed.view = reduce(resumed.view, JSON.parse(data) as EdgeMessage); } };
+    f.edge.hello(resumed, { cursor: before.seq, epoch: before.epoch });
+    expect(resumed.view.issues.tracked?.pr?.checks).toBe("success");
+    expect(sdlcBeats(before, resumed.view, clock)).toEqual(beats);
+    expect(sdlcBeats(after, resumed.view, clock)).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import type { Beat } from "./beat";
 import type { RecordedBeat } from "./beat-log";
+import type { Hud } from "./hud";
 
 export interface ControlRoomFeed {
   agent: Beat | null;
@@ -16,6 +17,7 @@ export function controlRoomFeed(
 ): ControlRoomFeed {
   const result: ControlRoomFeed = { agent: null, ci: null, shipment: null, events: [] };
   let lastActivity: Beat | undefined;
+  let releaseChecks: Beat | null = null;
   for (const beat of recent) {
     if (itemIds && beat.subject.itemId && !itemIds.has(beat.subject.itemId)) continue;
     if (beat.kind === "agent.activity") lastActivity ??= beat;
@@ -29,11 +31,14 @@ export function controlRoomFeed(
         break;
       case "ci.phase":
       case "ci.green":
+      case "ci.checks":
         result.ci ??= beat;
         break;
       case "release.stage":
         if (beat.data?.to === "deploying" || beat.data?.to === "production-verified")
           result.shipment ??= beat;
+        if (beat.data?.to === "checks-running" || beat.data?.to === "checks-failed" || beat.data?.to === "review-ready")
+          releaseChecks ??= beat;
         break;
       case "milestone":
         if (beat.data?.milestone === "production-verified") result.shipment ??= beat;
@@ -41,5 +46,22 @@ export function controlRoomFeed(
     }
   }
   if (!result.events.length && lastActivity) result.events.push(lastActivity);
+  result.ci ??= releaseChecks;
   return result;
+}
+
+export function activeWorkHeadline({ agents, pendingChecks, deploying }: Pick<Hud, "agents" | "pendingChecks" | "deploying">) {
+  const labels = [];
+  if (agents) labels.push(`${agents} agent ${agents === 1 ? "run" : "runs"}`);
+  if (pendingChecks) labels.push(`${pendingChecks} ${pendingChecks === 1 ? "item" : "items"} in CI`);
+  if (deploying) labels.push(`${deploying} deploying`);
+  return labels.join(" · ") || "No active runs";
+}
+
+export function feedStatus(status: string, seenAt: number | null, now: number): string {
+  if (seenAt === null) return status;
+  const seconds = Math.max(0, Math.floor((now - seenAt) / 1_000));
+  if (seconds < 1) return `${status} · signal just now`;
+  const age = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m`;
+  return `${status} · signal ${age} ago`;
 }

@@ -44,6 +44,19 @@ describe("the Arcade control room", () => {
     expect(arcade.controlRoomFeed([busy, active, pending], now, scope).events).toEqual([pending]);
   });
 
+  it("uses a coordinator release transition when that item's phase detail is not watched", () => {
+    const release = { ...beat("checks-running", "release.stage", "one"), data: { to: "checks-running" } };
+    const phase = beat("phase", "ci.phase", "two");
+    expect(arcade.controlRoomFeed([release], now).ci).toBe(release);
+    expect(arcade.controlRoomFeed([release, phase], now).ci).toBe(phase);
+  });
+
+  it("shows the age of the last edge signal even when the connection is stale", () => {
+    expect(arcade.feedStatus("Live feed", now - 2500, now)).toBe("Live feed · signal 2s ago");
+    expect(arcade.feedStatus("Offline", now - 62_000, now)).toBe("Offline · signal 1m ago");
+    expect(arcade.feedStatus("Connecting", null, now)).toBe("Connecting");
+  });
+
   it("animates new socket deliveries once even when the source clock is delayed or ahead", () => {
     const log = arcade.createBeatLog();
     const late = beat("late", "ci.green", "one", now - 30_000);
@@ -107,6 +120,7 @@ describe("the Arcade control room", () => {
     const alpha = arcade.boardProjectView(all, project("p"));
     expect(Object.keys(alpha.items)).toEqual(["a"]);
     expect(Object.keys(alpha.issues)).toEqual(["iss-a"]);
+    expect(arcade.visibleFloorIds(alpha, {})).toEqual(new Set(["a", "iss-a"]));
     expect(arcade.chooseDesks(alpha, [])).toEqual(["a"]);
     const fallback = arcade.boardProjectView(all, project("repo:shared", false));
     expect(Object.keys(fallback.items)).toEqual(["b"]);

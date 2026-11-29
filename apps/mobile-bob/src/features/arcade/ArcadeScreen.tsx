@@ -4,9 +4,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { beatLine, beatTone, boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday } from "@bob/arcade";
+import { beatLine, beatTone, boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, feedStatus, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday, visibleFloorIds } from "@bob/arcade";
 import type { AttemptDetailLike, BoardRow, Desk, Hud } from "@bob/arcade";
-import { coordinatedIssueIds, inScope, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
+import { coordinatedIssueIds, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
 import type { CommandOption, Confirmation, EdgeView, Scope, TrackedIssue } from "@bob/sdlc-view";
 
 import { attentionEntries, bannerFor, firstQuestion, releaseReason } from "~/features/sdlc/attention-model";
@@ -351,11 +351,7 @@ function ArcadeView({
 
   const visibleIds = useMemo(() => {
     if (!project && !scope.startupId && !scope.repoKey) return undefined;
-    return new Set(
-      rows(floor)
-        .filter((row) => inScope(row, scope))
-        .map((row) => row.item.itemId),
-    );
+    return visibleFloorIds(floor, scope);
   }, [floor, scope, project]);
 
   // Beats and effects. The first view is a baseline (sdlcBeats never celebrates it).
@@ -491,7 +487,7 @@ function ArcadeView({
           <OfflineBanner banner={banner} now={now} onRetry={onRetry} />
         </View>
       )}
-      <ControlRoom feed={feed} counts={counts} status={status} live={live} reduced={reduced} compact={compact} />
+      <ControlRoom feed={feed} counts={counts} status={feedStatus(status, view.coordinatorSeenAt, now)} live={live} reduced={reduced} compact={compact} />
       <HudStrip counts={counts} today={today} waiting={waiting} overview={showBoard} />
     </View>
   );

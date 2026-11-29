@@ -2,10 +2,8 @@ import { useEffect } from "react";
 import { Image, Platform, StyleSheet, Text, View } from "react-native";
 import type { ImageSourcePropType } from "react-native";
 import Animated, { cancelAnimation, Keyframe, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
-import { beatLine, beatTone } from "@bob/arcade";
+import { activeWorkHeadline, beatLine, beatTone } from "@bob/arcade";
 import type { ControlRoomFeed, Hud } from "@bob/arcade";
-
-import { activeWorkHeadline } from "./arcade-model";
 
 const art = {
   base: require("@bob/arcade/art/work.png"),

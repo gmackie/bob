@@ -76,6 +76,7 @@ export async function runWorker({ coordinator, port, kanbanger, flightdeck, edge
   if (!Number.isInteger(intervalMs) || intervalMs < 10 || intervalMs > 3600000) throw new Error('Invalid interval');
   const relay = tail?.run({ signal }).catch(() => {});
   let failures = 0; const analytics = exporterState(), edgeState = exporterState(), mirrorState = exporterState();
+  let mirrorPass;
   log({ at: new Date().toISOString(), step: 'start', intervalMs });
   while (!signal?.aborted) {
     let worked = false, failed = false;
@@ -104,7 +105,10 @@ export async function runWorker({ coordinator, port, kanbanger, flightdeck, edge
     }
     await flushExporter('flightdeck', flightdeck, analytics, log);
     const edgeResult = await flushExporter('edge', edge, edgeState, log);
-    if (mirror) await stepMirror(mirror, mirrorState, log);
+    // PR reads can outlast the edge heartbeat. Keep one mirror pass in flight beside it.
+    if (mirror && !mirrorPass && !signal?.aborted) {
+      mirrorPass = stepMirror(mirror, mirrorState, log).finally(() => { mirrorPass = undefined; });
+    }
     failures = failed ? failures + 1 : 0;
     // Jittered: errors back off exponentially; idle waits ~intervalMs; work continues promptly.
     let delay = failed ? Math.min(backoffMs(failures - 1, random) / 5, 60000) : worked ? 0 : Math.round(intervalMs * (0.8 + 0.4 * random()));
@@ -113,7 +117,8 @@ export async function runWorker({ coordinator, port, kanbanger, flightdeck, edge
     if (signal?.aborted) break;
     try { await sleep(delay, undefined, { signal }); } catch { break; }
   }
-  tail?.close(); await relay;
+  tail?.close();
+  await Promise.all([relay, mirrorPass]);
   log({ at: new Date().toISOString(), step: 'stop', outcome: 'stopped' });
 }
 

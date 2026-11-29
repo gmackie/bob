@@ -20,7 +20,7 @@ export const MIRROR_FULL_SYNC_MS = 10 * 60_000;
 export const MIRROR_OVERLAP_MS = 2 * 60_000;
 /** Done/Canceled issues stay on the floor this long. */
 export const DONE_WINDOW_MS = 24 * 3_600_000;
-/** An open PR is re-read at most this often unless its issue changes. */
+/** An open PR with settled or unknown checks is re-read at most this often unless its issue changes. */
 export const PR_REFRESH_MS = 5 * 60_000;
 /** Mirrors MAX_ISSUES_PER_BATCH in sdlc-view issues.ts. */
 export const MAX_ISSUES_PER_BATCH = 400;
@@ -34,6 +34,19 @@ const SHA = /^[a-f0-9]{40}$/;
 const clip = (v, max) => (v.length > max ? `${v.slice(0, max - 1)}…` : v);
 const httpsOrNull = v => { if (typeof v !== 'string' || v.length > 2000) return null; try { return new URL(v).protocol === 'https:' ? v : null; } catch { return null; } };
 const ms = iso => { const t = Date.parse(iso); return Number.isFinite(t) ? t : null; };
+
+async function mapPrs(entries, map) {
+  const results = new Array(entries.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < entries.length) {
+      const index = next++;
+      results[index] = await map(entries[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PR_CONCURRENCY, entries.length) }, lane));
+  return results;
+}
 
 /** The issue's team and project are one of the policy's issueProjects (as kanbangerIssueResolver checks). Returns that entry, or null. */
 export function policyProjectFor(policy, node) {
@@ -113,6 +126,7 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
   const url = new URL('/api/sdlc/issues', ingest.origin).href;
   const origin = forgejo ? new URL(forgejo.instanceUrl).origin : null;
   const read = readPr ?? (forgejo ? forgejoPrReader({ ...forgejo, fetch: send, timeoutMs }) : null);
+  const pendingPrRefreshMs = Math.min(intervalMs, PR_REFRESH_MS);
   const db = new DatabaseSync(checkpoint);
   db.exec('CREATE TABLE IF NOT EXISTS issue_mirror_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)');
   // The last copy sent per issue: its version, and the issue itself so an open PR can be re-read without Kanbanger.
@@ -141,7 +155,8 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
     if (!link || !read) return null;
     const cached = db.prepare('SELECT url, issue_updated_at, pr, read_at FROM issue_mirror_pr WHERE issue_id=?').get(issue.id);
     const previous = cached && cached.url === link.url ? JSON.parse(cached.pr) : null;
-    const fresh = previous && cached.issue_updated_at === issue.updatedAt && !force && (previous.state !== 'open' || now() - cached.read_at < PR_REFRESH_MS);
+    const refreshMs = previous?.checks === 'pending' ? pendingPrRefreshMs : PR_REFRESH_MS;
+    const fresh = previous && cached.issue_updated_at === issue.updatedAt && !force && (previous.state !== 'open' || now() - cached.read_at < refreshMs);
     if (fresh) return previous;
     let got;
     try { got = await read(link); } catch { return previous; }
@@ -155,16 +170,8 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
   /** Kanbanger nodes → TrackedIssues with PRs, read ≤ PR_CONCURRENCY at a time; input order kept. */
   async function build(nodes, force = false) {
     const work = nodes.map(node => ({ node, issue: trackedIssueOf(node, policy) })).filter(entry => entry.issue);
-    const out = new Array(work.length);
-    let next = 0;
-    const lane = async () => {
-      while (next < work.length) {
-        const index = next++;
-        const { node, issue } = work[index];
-        out[index] = withPr(issue, await prFor(issue, prLinkOf(node, origin), force));
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(PR_CONCURRENCY, work.length) }, lane));
+    const out = await mapPrs(work, async ({ node, issue }) =>
+      withPr(issue, await prFor(issue, prLinkOf(node, origin), force)));
     // One issue can appear in two pages or passes: keep the newest copy.
     const byId = new Map();
     for (const issue of out) if (!byId.has(issue.id) || byId.get(issue.id).version < issue.version) byId.set(issue.id, issue);
@@ -221,18 +228,26 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
     const windowStart = now() - DONE_WINDOW_MS;
     const shown = nodes.filter(node => !['completed', 'canceled'].includes(node?.state?.type) || (ms(node.updatedAt) ?? 0) > windowStart);
     const issues = await build(shown);
-    // Open PRs whose issue did not change: re-read the ones due, from the last copy sent.
+    // Re-read open PRs on schedule. An unsent cached result is due even after the PR merges.
     const seen = new Set(issues.map(issue => issue.id));
-    const due = db.prepare("SELECT issue_id FROM issue_mirror_pr WHERE read_at < ? AND json_extract(pr, '$.state') = 'open' ORDER BY read_at LIMIT 100").all(now() - PR_REFRESH_MS)
-      .map(row => row.issue_id).filter(id => !seen.has(id));
-    const rechecked = [];
-    for (const id of due) {
-      const row = sentRow(id);
-      if (!row) continue;
+    const at = now();
+    const due = db.prepare(`
+      SELECT p.issue_id, p.pr, s.issue, s.version
+      FROM issue_mirror_pr p JOIN issue_mirror_sent s ON s.id = p.issue_id
+      WHERE json_extract(p.pr, '$.checkedAt') > s.version
+         OR (json_extract(p.pr, '$.state') = 'open'
+             AND (p.read_at <= ? OR (json_extract(p.pr, '$.checks') = 'pending' AND p.read_at <= ?)))
+      ORDER BY p.read_at
+      LIMIT 100
+    `).all(at - PR_REFRESH_MS, at - pendingPrRefreshMs);
+    const refreshed = await mapPrs(due.filter(row => !seen.has(row.issue_id)), async row => {
       const issue = JSON.parse(row.issue);
-      if (!issue.pr) continue;
-      rechecked.push(withPr(issue, await prFor(issue, { repo: issue.pr.repo, number: issue.pr.number, url: issue.pr.url }, true)));
-    }
+      const cached = JSON.parse(row.pr);
+      if (issue.pr?.url !== cached.url) return null;
+      const pr = cached.checkedAt > row.version ? cached : await prFor(issue, cached, true);
+      return withPr(issue, pr);
+    });
+    const rechecked = refreshed.filter(issue => issue !== null);
     const result = await deliver([...issues, ...rechecked]);
     setMeta('cursor', cursorOf(nodes, cursor)); setMeta('incremental_at', now());
     return { kind: 'incremental', listed: issues.length, rechecked: rechecked.length, ...result };

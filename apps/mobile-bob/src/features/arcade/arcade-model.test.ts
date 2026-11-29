@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createBeatLog } from "@bob/arcade";
+import { activeWorkHeadline, createBeatLog } from "@bob/arcade";
 import { reduce } from "@bob/sdlc-view";
 import type { EdgeMessage } from "@bob/sdlc-view";
 
 import { item, plan, viewOf } from "~/features/sdlc/test-fixtures";
 
-import { activeWorkHeadline, arcadeLayout, EFFECT_TTL_MS, MAX_EFFECTS, expire, step, stepAttempts } from "./arcade-model";
+import { arcadeLayout, EFFECT_TTL_MS, MAX_EFFECTS, expire, step, stepAttempts } from "./arcade-model";
 
 describe("arcade overview", () => {
   it("describes active CI on the first snapshot without an event history", () => {

@@ -33,6 +33,8 @@ export type BeatKind =
   | "ci.phase"
   /** Every CI phase of the run is passed or skipped. */
   | "ci.green"
+  /** The combined checks on a tracked pull request changed. */
+  | "ci.checks"
   /** The source skipped events; the view is incomplete until it resyncs. Shown as static. */
   | "gap";
 
