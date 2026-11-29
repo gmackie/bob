@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { emptyView, reduce } from "@bob/sdlc-view";
+import type { EdgeView, TrackedIssue } from "@bob/sdlc-view";
 
 import { sdlcBeats } from "../src/sdlc-beats";
+import { controlRoomFeed } from "../src/control-room";
+import { createBeatLog } from "../src/beat-log";
 import { delta, snapshot, viewOf } from "./fixtures";
 
 const base = viewOf(snapshot([{ itemId: "1", state: "running" }, { itemId: "2", state: "validating" }, { itemId: "3", state: "review" }]));
@@ -9,6 +12,25 @@ const kinds = (prev = base, ...msgs: Parameters<typeof reduce>[1][]) => {
   const next = msgs.reduce(reduce, prev);
   return sdlcBeats(prev, next, 1000).map((b) => `${b.subject.itemId ?? "-"}:${b.kind}${b.data?.milestone ? `:${b.data.milestone}` : ""}`);
 };
+
+function trackedChecks(id: string, checks: NonNullable<TrackedIssue["pr"]>["checks"], version: number): TrackedIssue {
+  return {
+    id,
+    key: "BOB-123",
+    title: "Tracked work",
+    url: null,
+    state: { name: "In progress", type: "started" },
+    project: { id: "p", name: "Bob" },
+    team: null,
+    updatedAt: 1,
+    dispatchable: false,
+    version,
+    pr: { repo: "gmackie/bob", number: 123, url: "https://git.forgegraf.com/gmackie/bob/pulls/123", state: "open", headSha: "a".repeat(40), checks, checkedAt: version },
+  };
+}
+
+const updateChecks = (view: EdgeView, seq: number, ...issues: TrackedIssue[]) =>
+  reduce(view, { type: "delta", seq, plans: [], items: [], coordinatorSeenAt: seq, issues });
 
 describe("sdlcBeats", () => {
   it("treats the first snapshot and a new epoch as a baseline, not as events", () => {
@@ -63,5 +85,38 @@ describe("sdlcBeats", () => {
     const next = reduce(prev, delta(3, [{ itemId: "3", state: "deploying", rv: 3, release: { stage: "deploying", deploymentId: "dep-9", mergeSha: "abc" }, milestones: ["merged"] }]));
     const beat = sdlcBeats(prev, next, 0).find((b) => b.kind === "milestone")!;
     expect(beat.subject).toMatchObject({ itemId: "3", issue: "BOB-3", deploymentId: "dep-9", sha: "abc" });
+  });
+
+  it("lights the CI rack when a tracked PR changes without a coordinator item", () => {
+    const before = updateChecks(base, 2, trackedChecks("tracked", "pending", 1));
+    const after = updateChecks(before, 3, trackedChecks("tracked", "failure", 2));
+    const beats = sdlcBeats(before, after, 100);
+    expect(beats).toEqual([expect.objectContaining({
+      kind: "ci.checks",
+      subject: expect.objectContaining({ itemId: "tracked", issue: "BOB-123", pr: 123 }),
+      data: { from: "pending", to: "failure" },
+    })]);
+    const log = createBeatLog();
+    log.push(beats, 100);
+    expect(controlRoomFeed(log.recent(), 100, new Set(["tracked"])).ci?.id).toBe(beats[0]?.id);
+    expect(controlRoomFeed(log.recent(), 100, new Set(["other"])).events).toEqual([]);
+  });
+
+  it("ignores a refreshed timestamp, duplicate coordinator work, and a gap in tracked history", () => {
+    const before = updateChecks(base, 2, trackedChecks("tracked", "pending", 1), trackedChecks("iss-1", "pending", 1));
+    const after = updateChecks(before, 3, trackedChecks("tracked", "pending", 2), trackedChecks("iss-1", "success", 2));
+    expect(sdlcBeats(before, after, 100)).toEqual([]);
+    const gap = updateChecks(after, 5, trackedChecks("tracked", "success", 3));
+    expect(sdlcBeats(after, gap, 100).map((beat) => beat.kind)).toEqual(["gap"]);
+  });
+
+  it("reports the tracked PR merge without a production milestone", () => {
+    const tracked = trackedChecks("tracked", "success", 1);
+    const before = updateChecks(base, 2, tracked);
+    if (!tracked.pr) throw new Error("Expected a tracked PR");
+    const after = updateChecks(before, 3, { ...tracked, pr: { ...tracked.pr, state: "merged", checks: null }, version: 2 });
+    expect(sdlcBeats(before, after, 100)).toEqual([
+      expect.objectContaining({ kind: "milestone", data: { milestone: "merged" } }),
+    ]);
   });
 });

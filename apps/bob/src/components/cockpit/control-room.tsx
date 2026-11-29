@@ -1,6 +1,6 @@
 "use client";
 
-import { beatLine, beatTone } from "@bob/arcade";
+import { activeWorkHeadline, beatLine, beatTone } from "@bob/arcade";
 import type { ControlRoomFeed, Hud } from "@bob/arcade";
 import "./control-room.css";
 
@@ -20,13 +20,12 @@ export function ControlRoom({
   waiting: boolean;
 }) {
   const ciTone = feed.ci && beatTone(feed.ci);
+  const latest = feed.events[0];
   const stats = [
-    ["Agents", counts.agents],
-    ["In CI", counts.ci],
-    ["In flight", counts.inFlight],
+    ["Started", counts.inFlight],
     ["Needs you", counts.needsYou],
     ["Stalled", counts.stalled],
-    ["Deploying", counts.deploying],
+    ["Awaiting production", counts.awaitingProduction],
     ["Shipped", counts.shipped],
     ["Failed", counts.failed],
     ["Shipped today · all projects", today],
@@ -39,15 +38,13 @@ export function ControlRoom({
             {status}
           </span>
           <h2>Bob Arcade</h2>
-          <p aria-live="polite">
-            {feed.events[0]
-              ? beatLine(feed.events[0])
-              : live
-                ? "Waiting for floor activity"
-                : "Waiting for the live feed"}
-          </p>
+          {live && <p>{activeWorkHeadline(counts)}</p>}
+          <p aria-live="polite">{latest ? beatLine(latest) : null}</p>
         </div>
         <div className="arcade-workshop" aria-hidden="true">
+          {live && counts.agents > 0 && <i className="arcade-plate terminal ambient" />}
+          {live && counts.pendingChecks > 0 && <i className="arcade-plate rack ambient" />}
+          {live && counts.deploying > 0 && <i className="arcade-plate dispatch ambient" />}
           {live && feed.agent && <i key={feed.agent.id} className="arcade-plate terminal" />}
           {live && feed.ci && <i key={feed.ci.id} className="arcade-plate rack" data-tone={ciTone} />}
           {live && feed.shipment && <i key={feed.shipment.id} className="arcade-plate dispatch" />}

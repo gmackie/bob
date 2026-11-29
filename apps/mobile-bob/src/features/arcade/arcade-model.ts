@@ -2,10 +2,18 @@
 // Beats come from successive SDLC edge views and, between transitions, from the attempt
 // detail (tail, CI) the edge sends for watched items; effects are the visible (and felt)
 // part of the beats, kept for a short while and then dropped.
-import { activityAt, attemptBeats, effectFor, sdlcBeats } from "@bob/arcade";
+import { activityAt, attemptBeats, effectFor, sdlcBeats, WIDE_MIN_WIDTH } from "@bob/arcade";
 import type { AttemptDetailLike } from "@bob/arcade";
 import type { Beat, BeatLog, Effect, Haptic } from "@bob/arcade";
 import type { EdgeView } from "@bob/sdlc-view";
+
+export function arcadeLayout({ width, height }: { width: number; height: number }, hasSideContent: boolean) {
+  const panelWidth = 300;
+  return {
+    sideWidth: hasSideContent && width >= panelWidth + WIDE_MIN_WIDTH ? panelWidth : 0,
+    compact: height > 0 && height < (width > height ? 540 : 420),
+  };
+}
 
 export interface LiveEffect extends Effect {
   born: number;

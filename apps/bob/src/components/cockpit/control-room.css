@@ -94,6 +94,13 @@
   background-image: url("@bob/arcade/art/dispatch-light.png");
   animation: arcade-dispatch 1040ms ease-out both;
 }
+.arcade-plate.ambient {
+  animation: arcade-activity-light 950ms ease-in-out infinite alternate;
+}
+@keyframes arcade-activity-light {
+  from { opacity: 0.5; }
+  to { opacity: 1; }
+}
 @keyframes arcade-terminal {
   0%,
   100% {
@@ -267,6 +274,11 @@
 @media (prefers-reduced-motion: reduce) {
   .arcade-plate {
     display: none;
+  }
+  .arcade-plate.ambient {
+    display: block;
+    animation: none;
+    opacity: 0.8;
   }
   .arcade-project {
     transition: none;

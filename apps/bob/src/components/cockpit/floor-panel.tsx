@@ -18,8 +18,7 @@ import type { AttemptState } from "~/components/sdlc/attempt-model";
 import { bannerFor } from "~/components/sdlc/sdlc-page-model";
 import { useSdlcEdge } from "~/components/sdlc/use-sdlc-edge";
 
-import { boardProjectView, controlRoomFeed } from "@bob/arcade";
-import { inScope, rows } from "@bob/sdlc-view";
+import { boardProjectView, controlRoomFeed, feedStatus, visibleFloorIds } from "@bob/arcade";
 import { ControlRoom } from "./control-room";
 import { DesksRow } from "./desks-row";
 import { IssuePanel, ProjectBoard } from "./project-board";
@@ -394,11 +393,7 @@ export function FloorPanel({ onCue }: { onCue?: (kind: BurstKind) => void } = {}
   const stableScope = useStableScope(scope);
   const visibleIds = useMemo(() => {
     if (!project && !scope.startupId && !scope.repoKey) return undefined;
-    return new Set(
-      rows(floor)
-        .filter((row) => inScope(row, stableScope))
-        .map((row) => row.item.itemId),
-    );
+    return visibleFloorIds(floor, stableScope);
   }, [floor, project, scope.startupId, scope.repoKey, stableScope]);
   const deskIds = useDeskIds(floor, Math.floor(now / 60_000) * 60_000, stableScope);
   useEffect(() => watchDesks(deskIds), [watchDesks, deskIds]);
@@ -541,7 +536,7 @@ export function FloorPanel({ onCue }: { onCue?: (kind: BurstKind) => void } = {}
         counts={counts}
         today={today}
         live={live}
-        status={status}
+        status={feedStatus(status, view.coordinatorSeenAt, now)}
         waiting={view.epoch === null}
       />
       {hasIssues || board.rows.length > 1 || project ? (

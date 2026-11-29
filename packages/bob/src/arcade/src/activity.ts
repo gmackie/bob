@@ -107,6 +107,8 @@ export function beatTone(beat: Beat): Tone {
     case "ci.green":
     case "milestone":
       return "good";
+    case "release.stage":
+      return beat.data?.to === "checks-failed" ? "bad" : beat.data?.to === "review-ready" ? "good" : "info";
     default:
       return "info";
   }

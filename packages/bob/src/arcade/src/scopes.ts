@@ -1,4 +1,4 @@
-import { groupRows, repoKey, rows } from "@bob/sdlc-view";
+import { groupRows, inScope, repoKey, rows } from "@bob/sdlc-view";
 import type { EdgeView, Scope } from "@bob/sdlc-view";
 
 import { hueFor } from "./floor";
@@ -50,4 +50,13 @@ export function liveScope(view: EdgeView, scope: Scope): Scope {
   const startupId = scope.startupId && all.some((r) => r.startupId === scope.startupId) ? scope.startupId : undefined;
   const repo = scope.repoKey && all.some((r) => repoKey(r.target.repository) === scope.repoKey && (!startupId || r.startupId === startupId)) ? scope.repoKey : undefined;
   return { ...(startupId ? { startupId } : {}), ...(repo ? { repoKey: repo } : {}) };
+}
+
+/** Parcels visible in a project view after applying any coordinator repo or startup filter. */
+export function visibleFloorIds(view: EdgeView, scope: Scope): ReadonlySet<string> {
+  const ids = new Set(rows(view).filter((row) => inScope(row, scope)).map(({ item }) => item.itemId));
+  if (!scope.startupId && !scope.repoKey) {
+    for (const issueId of Object.keys(view.issues)) ids.add(issueId);
+  }
+  return ids;
 }
