@@ -46,13 +46,27 @@ describe("projectBoard (BOB-99)", () => {
     const row = board.rows.find((r) => r.name === "ForgeGraph")!;
     expect(row.lanes).toEqual({ queue: 1, working: 1, ci: 2, review: 2, deploy: 1 });
     expect(row).toMatchObject({ stale: 2, failed: 1, backlog: 1, active: 6, kanbanger: true });
-    expect(boardRowSummary(row)).toBe("ForgeGraph: 1 to do, 1 in progress, 2 in CI, 2 in review, 1 deploying; 2 stale, 1 failed, 1 in backlog");
+    expect(boardRowSummary(row)).toBe("ForgeGraph: 1 to do, 1 in progress, 2 in CI, 2 in review, 1 in release; 2 stale, 1 failed, 1 in backlog");
   });
 
   it("shows tracked work in the HUD with no coordinator plans", () => {
-    expect(hud(view, {}, NOW)).toMatchObject({ inFlight: 8, ci: 2, deploying: 1, stalled: 2, failed: 1, agents: 0 });
+    expect(hud(view, {}, NOW)).toMatchObject({
+      inFlight: 8, ci: 2, pendingChecks: 1, deploying: 0, awaitingProduction: 1, stalled: 2, failed: 1, agents: 0,
+    });
     const project = board.rows.find(row => row.name === "EducateOS")!;
-    expect(hud(boardProjectView(view, project), {}, NOW)).toMatchObject({ inFlight: 2, ci: 0, failed: 0 });
+    expect(hud(boardProjectView(view, project), {}, NOW)).toMatchObject({
+      inFlight: 2, ci: 0, pendingChecks: 0, failed: 0, awaitingProduction: 0,
+    });
+  });
+
+  it("distinguishes an active deploy from merged work awaiting production", () => {
+    const items = viewOf(snapshot([
+      { itemId: "live", state: "deploying", release: { stage: "deploying" } },
+      { itemId: "merged", state: "deploying", release: { stage: "merged" } },
+    ]));
+    const linkedIssue = issue({ id: "iss-merged", key: "BOB-10", pr: pr("merged", "success") });
+    const snapshotWithIssues = withIssues(items, [...forge, linkedIssue]);
+    expect(hud(snapshotWithIssues, {}, NOW)).toMatchObject({ deploying: 1, awaitingProduction: 2 });
   });
 
   it("sorts stale first, then active work, then name; totals the header", () => {

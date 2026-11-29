@@ -2,13 +2,15 @@
 // The same edge session as the Attention screens (use-sdlc-edge), so opening the Arcade
 // does not open a second socket.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Linking, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
-import { beatLine, beatTone, boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday, WIDE_MIN_WIDTH } from "@bob/arcade";
-import type { AttemptDetailLike, BoardRow, Desk } from "@bob/arcade";
+import { Linking, Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { beatLine, beatTone, boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday } from "@bob/arcade";
+import type { AttemptDetailLike, BoardRow, Desk, Hud } from "@bob/arcade";
 import { coordinatedIssueIds, inScope, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
 import type { CommandOption, Confirmation, EdgeView, Scope, TrackedIssue } from "@bob/sdlc-view";
 
 import { attentionEntries, bannerFor, firstQuestion, releaseReason } from "~/features/sdlc/attention-model";
+import type { AttentionEntry } from "~/features/sdlc/attention-model";
 import type { ActionContext, Banner } from "~/features/sdlc/commands-model";
 import { ActionButtons, ATTENTION_COLOR, OfflineBanner } from "~/features/sdlc/components";
 import { contentFor } from "~/features/sdlc/live-activity";
@@ -17,7 +19,7 @@ import { useSystemReducedMotion } from "~/hooks/use-system-reduced-motion";
 import { colors } from "~/lib/colors";
 
 import type { LiveEffect } from "./arcade-model";
-import { EFFECT_TTL_MS, expire, step, stepAttempts, TONE_COLOR } from "./arcade-model";
+import { arcadeLayout, EFFECT_TTL_MS, expire, step, stepAttempts, TONE_COLOR } from "./arcade-model";
 import { ControlRoom } from "./ControlRoom";
 import { BoardView } from "./BoardView";
 import { demoDeskDetail } from "./demo-feed";
@@ -30,46 +32,40 @@ import { useDemoEdge } from "./use-demo-edge";
 import { useDeskIds } from "./use-desk-ids";
 
 const MONO = "Menlo";
-/**
- * The Needs-you side panel takes 300pt, and the floor wants WIDE_MIN_WIDTH beside it: so
- * iPad landscape gets the panel, iPad portrait keeps the full width for the wide floor.
- */
-const SIDE_PANEL_MIN_WIDTH = 300 + WIDE_MIN_WIDTH;
 
 type Attempts = Readonly<Record<string, AttemptDetailLike | undefined>>;
 const NO_ATTEMPTS: Attempts = {};
 
 function HudStrip({
-  view,
-  scope,
+  counts,
   today,
-  clock,
   waiting,
+  overview,
 }: {
-  view: EdgeView;
-  scope: Scope;
+  counts: Hud;
   today: number | null;
-  clock: number;
   waiting: boolean;
+  overview: boolean;
 }) {
-  const h = hud(view, scope, clock);
   const cells: [string, number | null, string][] = [
-    ["Agents", h.agents, "#b6d7ff"],
-    ["In CI", h.ci, "#a2e2d6"],
-    ["In flight", h.inFlight, "#ffd393"],
-    ["Needs you", h.needsYou, "#f5c879"],
-    ["Stalled", h.stalled, "#ffb581"],
-    ["Deploying", h.deploying, "#d8c3ff"],
-    ["Shipped", h.shipped, "#a6e6c6"],
-    ["Failed", h.failed, "#ffac99"],
-    ["Shipped today · all projects", today, "#a6e6c6"],
+    ["Needs you", counts.needsYou, "#f5c879"],
+    ["Stalled", counts.stalled, "#ffb581"],
+    ["Awaiting production", counts.awaitingProduction, "#d8c3ff"],
+    ["Failed", counts.failed, "#ffac99"],
+    [overview ? "Shipped today" : "Shipped today · all projects", today, "#a6e6c6"],
   ];
+  if (!overview) cells.unshift(["Started", counts.inFlight, "#ffd393"]);
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={{ flexGrow: 0, backgroundColor: "#182021" }}
-      contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 8, gap: 16 }}
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        backgroundColor: "#182021",
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        columnGap: 16,
+        rowGap: 6,
+      }}
       testID="arcade-hud"
     >
       {cells.map(([label, value, color]) => (
@@ -92,7 +88,7 @@ function HudStrip({
           <Text style={{ fontSize: 11, color: "#c3c9bf" }}>{label}</Text>
         </View>
       ))}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -212,27 +208,22 @@ function IssuePanel({ view, issue, now, actions, onClose }: { view: EdgeView; is
   );
 }
 
-function NeedsYou({ view, onSelect }: { view: EdgeView; onSelect: (itemId: string) => void }) {
-  const entries = attentionEntries(view).slice(0, 6);
+function AttentionPanel({ entries, onSelect }: { entries: AttentionEntry[]; onSelect: (itemId: string) => void }) {
   return (
     <View style={{ gap: 6 }}>
-      <Text style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 1, color: STAGE.label }}>NEEDS YOU</Text>
-      {entries.length === 0 ? (
-        <Text style={{ color: colors.muted, fontSize: 13 }}>Nothing is waiting on you. Tap a parcel to inspect it.</Text>
-      ) : (
-        entries.map((e) => (
-          <Pressable key={e.itemId} onPress={() => onSelect(e.itemId)} accessibilityRole="button" accessibilityLabel={`${e.title}, ${e.stateLabel}`} style={({ pressed }) => ({ borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 })}>
-            <Text style={{ color: colors.foreground, fontWeight: "600" }} numberOfLines={1}>{e.title}</Text>
-            <Text style={{ color: ATTENTION_COLOR[e.attention], fontSize: 12 }} numberOfLines={1}>{e.question ? `“${e.question}”` : e.stateLabel}</Text>
-          </Pressable>
-        ))
-      )}
+      <Text accessibilityRole="header" style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 1, color: STAGE.label }}>ATTENTION</Text>
+      {entries.map((e) => (
+        <Pressable key={e.itemId} onPress={() => onSelect(e.itemId)} accessibilityRole="button" accessibilityLabel={`${e.title}, ${e.stateLabel}`} style={({ pressed }) => ({ borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 })}>
+          <Text style={{ color: colors.foreground, fontWeight: "600" }} numberOfLines={1}>{e.title}</Text>
+          <Text style={{ color: ATTENTION_COLOR[e.attention], fontSize: 12 }} numberOfLines={1}>{e.question ? `“${e.question}”` : e.stateLabel}</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
 
 /** The Arcade over the live SDLC edge. */
-export function ArcadeScreen({ onOpenItem }: { onOpenItem?: (itemId: string) => void }) {
+export function ArcadeScreen({ onOpenItem, embedded = false }: { onOpenItem?: (itemId: string) => void; embedded?: boolean }) {
   const { state, retry, send } = useSdlcEdge();
   const now = useNow();
   const { project, setProject, floor, scope, setScope } = useArcadeProject(state.view);
@@ -265,12 +256,13 @@ export function ArcadeScreen({ onOpenItem }: { onOpenItem?: (itemId: string) => 
       onRetry={retry}
       onOpenItem={onOpenItem}
       actions={actions}
+      embedded={embedded}
     />
   );
 }
 
 /** Dev-only: the Arcade over a scripted feed (demo-feed.ts), for screenshots and the wall demo. */
-export function DemoArcadeScreen() {
+export function DemoArcadeScreen({ embedded = false }: { embedded?: boolean }) {
   const view = useDemoEdge();
   const now = useNow(DEMO_TICK_MS);
   const { project, setProject, floor, scope, setScope } = useArcadeProject(view);
@@ -282,7 +274,7 @@ export function DemoArcadeScreen() {
   const today = Object.values(view.items).filter((i) => i.state === "completed").length;
   return (
     <View style={{ flex: 1 }}>
-      <ArcadeView view={view} floor={floor} project={project} onProject={setProject} banner={null} now={now} desks={desks} today={today} attempts={attempts} scope={scope} onScope={setScope} demo />
+      <ArcadeView view={view} floor={floor} project={project} onProject={setProject} banner={null} now={now} desks={desks} today={today} attempts={attempts} scope={scope} onScope={setScope} embedded={embedded} demo />
       <DemoLiveActivityToggle view={view} />
     </View>
   );
@@ -313,7 +305,7 @@ function DemoLiveActivityToggle({ view }: { view: EdgeView }) {
 
 /** The iPad shell's Arcade pane: /arcade, or /arcade/demo for the scripted feed in dev builds. */
 export function TabletArcadePane({ demo = false }: { demo?: boolean }) {
-  return __DEV__ && demo ? <DemoArcadeScreen /> : <ArcadeScreen />;
+  return __DEV__ && demo ? <DemoArcadeScreen embedded /> : <ArcadeScreen embedded />;
 }
 
 function ArcadeView({
@@ -331,6 +323,7 @@ function ArcadeView({
   onRetry,
   onOpenItem,
   actions,
+  embedded,
   demo = false,
 }: {
   view: EdgeView;
@@ -348,6 +341,7 @@ function ArcadeView({
   onRetry?: () => void;
   onOpenItem?: (itemId: string) => void;
   actions?: IssueActions;
+  embedded: boolean;
   demo?: boolean;
 }) {
   const reduced = useSystemReducedMotion();
@@ -424,7 +418,12 @@ function ArcadeView({
   const feed = controlRoomFeed(log.recent(), Date.now(), visibleIds);
 
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  const [screenWidth, setScreenWidth] = useState(0);
+  const [pane, setPane] = useState({ width: 0, height: 0 });
+  const insets = useSafeAreaInsets();
+  // The tablet shell already applies its safe area before laying out the pane.
+  const paddingLeft = embedded ? 0 : insets.left;
+  const paddingRight = embedded ? 0 : insets.right;
+  const contentWidth = Math.max(0, pane.width - paddingLeft - paddingRight);
   // Ages and stalls move by the minute; laying out the floor every tick would re-render every parcel.
   const clock = Math.floor(now / 60_000) * 60_000;
   const scene = useMemo(
@@ -433,11 +432,14 @@ function ArcadeView({
   );
   const board = useMemo(() => projectBoard(view, clock), [view, clock]);
   const showBoard = !project && (hasIssues || board.rows.length > 1);
+  const counts = useMemo(() => hud(floor, scope, clock), [floor, scope, clock]);
+  const attention = useMemo(
+    () => attentionEntries(floor, scope).slice(0, 6),
+    [floor, scope],
+  );
   const [selected, setSelected] = useState<string | null>(null);
   const select = useCallback((itemId: string) => setSelected((cur) => (cur === itemId ? null : itemId)), []);
-  const side = screenWidth >= SIDE_PANEL_MIN_WIDTH;
   const waiting = view.epoch === null;
-  const { height: windowHeight } = useWindowDimensions();
   const live = !waiting && !banner && !view.needsResync;
   const status = demo
     ? "Demo feed"
@@ -454,7 +456,7 @@ function ArcadeView({
               : "Connecting";
 
   const selectedIssue = selected ? floor.issues[selected] : undefined;
-  const panel = selectedIssue ? (
+  const selectedPanel = selectedIssue ? (
     <IssuePanel
       view={floor}
       issue={selectedIssue}
@@ -476,9 +478,11 @@ function ArcadeView({
           : undefined
       }
     />
-  ) : side ? (
-    <NeedsYou view={floor} onSelect={select} />
   ) : null;
+  const { sideWidth, compact } = arcadeLayout(
+    { width: contentWidth, height: pane.height },
+    attention.length > 0,
+  );
 
   const header = (
     <View>
@@ -487,8 +491,8 @@ function ArcadeView({
           <OfflineBanner banner={banner} now={now} onRetry={onRetry} />
         </View>
       )}
-      <ControlRoom feed={feed} status={status} live={live} reduced={reduced} compact={windowHeight < 470} />
-      <HudStrip view={floor} scope={scope} today={today} clock={clock} waiting={waiting} />
+      <ControlRoom feed={feed} counts={counts} status={status} live={live} reduced={reduced} compact={compact} />
+      <HudStrip counts={counts} today={today} waiting={waiting} overview={showBoard} />
     </View>
   );
 
@@ -497,7 +501,7 @@ function ArcadeView({
       {!waiting && (
         <DesksView
           desks={desks}
-          width={screenWidth - (side ? 300 : 0)}
+          width={contentWidth - sideWidth}
           now={now}
           reduced={reduced || !live}
           selectedItemId={selected}
@@ -529,8 +533,10 @@ function ArcadeView({
   return (
     <View
       testID="arcade-screen"
-      style={{ flex: 1, backgroundColor: STAGE.bg, flexDirection: side ? "row" : "column" }}
-      onLayout={(e) => setScreenWidth(e.nativeEvent.layout.width)}
+      style={{ flex: 1, backgroundColor: STAGE.bg, flexDirection: "row", paddingLeft, paddingRight }}
+      onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+        setPane((cur) => (cur.width === width && cur.height === height ? cur : { width, height }));
+      }}
     >
       <View style={{ flex: 1, minWidth: 0 }}>
         {showBoard ? (
@@ -577,9 +583,16 @@ function ArcadeView({
                 )}
               </View>
             )}
-            <ScopeChips view={floor} scope={scope} onScope={onScope} />
+            <ScopeChips
+              view={floor}
+              scope={scope}
+              onScope={(next) => {
+                setSelected(null);
+                onScope(next);
+              }}
+            />
             <View
-              style={{ height: Math.min(490, Math.max(320, windowHeight * 0.52)) }}
+              style={{ height: Math.min(490, Math.max(320, pane.height * 0.52)) }}
               onLayout={(e) => {
                 const { width, height } = e.nativeEvent.layout;
                 setBox((cur) => (cur?.width === width && cur?.height === height ? cur : { width, height }));
@@ -618,14 +631,14 @@ function ArcadeView({
           </ScrollView>
         )}
       </View>
-      {side && panel && (
-        <ScrollView style={{ width: 300, flexGrow: 0 }} contentContainerStyle={{ padding: 12 }}>
-          {panel}
+      {sideWidth > 0 && (
+        <ScrollView style={{ width: sideWidth, flexGrow: 0 }} contentContainerStyle={{ padding: 12 }}>
+          {selectedPanel ?? <AttentionPanel entries={attention} onSelect={select} />}
         </ScrollView>
       )}
-      {!side && !!panel && (
+      {sideWidth === 0 && selectedPanel && (
         <Modal transparent animationType={reduced ? "none" : "fade"} onRequestClose={() => setSelected(null)}>
-          <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "#0009" }}>
+          <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "#0009", paddingLeft: insets.left, paddingRight: insets.right }}>
             <Pressable
               style={{ flex: 1 }}
               onPress={() => setSelected(null)}
@@ -640,9 +653,9 @@ function ArcadeView({
                 borderTopLeftRadius: 18,
                 borderTopRightRadius: 18,
               }}
-              contentContainerStyle={{ padding: 12, paddingBottom: 34 }}
+              contentContainerStyle={{ padding: 12, paddingBottom: Math.max(16, insets.bottom + 12) }}
             >
-              {panel}
+              {selectedPanel}
             </ScrollView>
           </View>
         </Modal>

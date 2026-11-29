@@ -27,6 +27,7 @@ export function ControlRoom({
     ["Needs you", counts.needsYou],
     ["Stalled", counts.stalled],
     ["Deploying", counts.deploying],
+    ["Awaiting production", counts.awaitingProduction],
     ["Shipped", counts.shipped],
     ["Failed", counts.failed],
     ["Shipped today · all projects", today],

@@ -19,10 +19,10 @@ export const BOARD_LANES: readonly BoardLane[] = ["queue", "working", "ci", "rev
 /** Labels and line colours on the project rack, ordered from intake to deployment. */
 export const BOARD_LANE_INK: Record<BoardLane, { label: string; color: string }> = {
   queue: { label: "Queue", color: PARCEL_TONE.queued.fill },
-  working: { label: "Working", color: PARCEL_TONE.agents.fill },
+  working: { label: "In progress", color: PARCEL_TONE.agents.fill },
   ci: { label: "CI", color: PARCEL_TONE.ci.fill },
   review: { label: "Review", color: PARCEL_TONE.review.fill },
-  deploy: { label: "Deploy", color: PARCEL_TONE.deploy.fill },
+  deploy: { label: "Release", color: PARCEL_TONE.deploy.fill },
 };
 
 export interface BoardRow {
@@ -130,7 +130,7 @@ export function boardProjectView(view: EdgeView, project: Pick<BoardRow, "projec
 
 /** The row as one sentence for screen readers. */
 export function boardRowSummary(row: BoardRow): string {
-  const parts = [`${row.lanes.queue} to do`, `${row.lanes.working} in progress`, `${row.lanes.ci} in CI`, `${row.lanes.review} in review`, `${row.lanes.deploy} deploying`];
+  const parts = [`${row.lanes.queue} to do`, `${row.lanes.working} in progress`, `${row.lanes.ci} in CI`, `${row.lanes.review} in review`, `${row.lanes.deploy} in release`];
   return `${row.name}: ${parts.join(", ")}; ${row.stale} stale${row.failed ? `, ${row.failed} failed` : ""}${row.backlog ? `, ${row.backlog} in backlog` : ""}`;
 }
 

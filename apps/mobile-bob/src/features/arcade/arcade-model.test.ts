@@ -5,7 +5,20 @@ import type { EdgeMessage } from "@bob/sdlc-view";
 
 import { item, plan, viewOf } from "~/features/sdlc/test-fixtures";
 
-import { EFFECT_TTL_MS, MAX_EFFECTS, expire, step, stepAttempts } from "./arcade-model";
+import { activeWorkHeadline, arcadeLayout, EFFECT_TTL_MS, MAX_EFFECTS, expire, step, stepAttempts } from "./arcade-model";
+
+describe("arcade overview", () => {
+  it("describes active CI on the first snapshot without an event history", () => {
+    expect(activeWorkHeadline({ agents: 0, pendingChecks: 3, deploying: 0 })).toBe("3 items in CI");
+  });
+
+  it("uses the full landscape width when there is nothing needing attention", () => {
+    expect(arcadeLayout({ width: 920, height: 520 }, false)).toEqual({ sideWidth: 0, compact: true });
+    expect(arcadeLayout({ width: 920, height: 620 }, true)).toEqual({ sideWidth: 300, compact: false });
+    expect(arcadeLayout({ width: 820, height: 390 }, true)).toEqual({ sideWidth: 0, compact: true });
+    expect(arcadeLayout({ width: 390, height: 500 }, false)).toEqual({ sideWidth: 0, compact: false });
+  });
+});
 
 const base = viewOf([{ planId: "p1", items: [{ itemId: "a", state: "running" }, { itemId: "b", state: "validating" }] }]);
 const delta = (seq: number, specs: Parameters<typeof item>[1][]): EdgeMessage => ({

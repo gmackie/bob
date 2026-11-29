@@ -10,6 +10,7 @@ function ProjectCard({ row, open }: { row: BoardRow; open: (row: BoardRow) => vo
       onPress={() => open(row)}
       accessibilityRole="button"
       accessibilityLabel={boardRowSummary(row)}
+      accessibilityHint="Opens this project's floor"
       testID={`arcade-board-row-${row.projectId}`}
       style={({ pressed }) => [s.card, pressed && s.pressed]}
     >
@@ -17,8 +18,8 @@ function ProjectCard({ row, open }: { row: BoardRow; open: (row: BoardRow) => vo
         <Text numberOfLines={2} style={s.name}>
           {row.name}
         </Text>
-        <Text style={s.arrow} accessibilityElementsHidden>
-          ↗
+        <Text style={s.floorLink} accessibilityElementsHidden>
+          View floor ›
         </Text>
       </View>
       <View style={s.lanes}>
@@ -120,7 +121,7 @@ const s = StyleSheet.create({
   pressed: { backgroundColor: "#2c3833", borderColor: "#bcab82" },
   top: { flexDirection: "row", alignItems: "center", gap: 7 },
   name: { flex: 1, color: "#fff0d5", fontSize: 17, fontWeight: "700" },
-  arrow: { color: "#b6cfbe", fontSize: 17 },
+  floorLink: { color: "#b6cfbe", fontSize: 12, fontWeight: "600" },
   lanes: { flexDirection: "row", gap: 5 },
   lane: { flex: 1, minWidth: 0 },
   track: { height: 3, borderRadius: 2, marginBottom: 4 },
