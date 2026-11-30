@@ -98,3 +98,34 @@ test('edge failure does not stop dispatch or leak its exception', async () => {
   assert(lines.some(line => line.step === 'edge' && line.outcome === 'unavailable'));
   assert(!JSON.stringify(lines).includes('SECRET'));
 });
+
+test('continues sending edge updates while PR refresh is waiting for Forgejo', async () => {
+  const controller = new AbortController();
+  const mirrorPending = Promise.withResolvers();
+  const nextEdgeFlush = Promise.withResolvers();
+  let edgeFlushes = 0, mirrorCalls = 0, stopped = false;
+  const worker = runWorker({
+    coordinator: { dispatchOne: async () => ({ dispatched: false }) },
+    port: {},
+    intervalMs: 10,
+    signal: controller.signal,
+    edge: { flush: async () => { if (++edgeFlushes === 2) nextEdgeFlush.resolve(); } },
+    mirror: { step: () => { mirrorCalls++; return mirrorPending.promise; } },
+    log: () => {},
+  }).then(() => { stopped = true; });
+  let timeout;
+  try {
+    await Promise.race([
+      nextEdgeFlush.promise,
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Edge waited for the mirror')), 1_000); }),
+    ]);
+    assert.equal(mirrorCalls, 1);
+    controller.abort();
+    assert.equal(stopped, false);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+    mirrorPending.resolve();
+    await worker;
+  }
+});

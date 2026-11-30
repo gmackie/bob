@@ -1,0 +1,13 @@
+[Unit]
+Description=Send Updatebot repair requests to Bob
+
+[Socket]
+ListenStream=/run/updatebot-bob-transport.sock
+SocketUser=root
+SocketGroup=updatebot-runner
+SocketMode=0660
+Accept=yes
+MaxConnections=3
+
+[Install]
+WantedBy=sockets.target

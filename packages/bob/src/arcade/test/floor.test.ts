@@ -78,7 +78,10 @@ describe("floorScene", () => {
 
 describe("hud", () => {
   it("counts live items", () => {
-    expect(hud(view)).toEqual({ agents: 1, inFlight: 4, ci: 1, needsYou: 2, stalled: 0, deploying: 0, shipped: 1, failed: 1 });
+    expect(hud(view)).toEqual({
+      agents: 1, inFlight: 4, ci: 1, pendingChecks: 1, needsYou: 2, stalled: 0,
+      deploying: 0, awaitingProduction: 0, shipped: 1, failed: 1,
+    });
   });
 });
 

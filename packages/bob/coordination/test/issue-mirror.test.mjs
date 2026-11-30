@@ -158,10 +158,11 @@ test('PR join: open (pending, success, failure, no statuses), merged; a failed r
   assert.deepEqual(Object.fromEntries(Object.entries(sent).map(([k, p]) => [k, [p.state, p.checks]])), { 'BOB-11': ['open', 'pending'], 'BOB-12': ['open', 'success'], 'BOB-13': ['open', 'failure'], 'BOB-14': ['open', null], 'BOB-15': ['merged', null] });
   assert.deepEqual(sent['BOB-12'], { repo: 'gmackie/bob', number: 12, url: 'https://git.forgegraf.com/gmackie/bob/pulls/12', state: 'open', checks: 'success', headSha: 'b'.repeat(40), checkedAt: T0 });
   assert.equal(f.posts[0].upserts.find(i => i.key === 'BOB-12').version, T0, 'version = max(updatedAt, pr.checkedAt)');
-  // Within 5 min nothing is re-read; after, open PRs are (merged ones are final).
+  // Pending checks are refreshed first. Settled checks keep the previous cadence.
   reads.length = 0; f.posts.length = 0;
   f.tick(MIRROR_INTERVAL_MS); await f.mirror.step();
-  assert.deepEqual(reads, []);
+  assert.deepEqual(reads, [11]);
+  reads.length = 0;
   answers[11] = { state: 'open', checks: 'success', headSha: 'a'.repeat(40) };
   f.tick(PR_REFRESH_MS); await f.mirror.step();
   assert.deepEqual(reads.sort(), [11, 12, 13, 14]);
@@ -180,6 +181,57 @@ test('without Forgejo configured, pr stays null and the mirror still runs', asyn
   const f = mirrorFixture(t, { nodes: [node(1, { attachments: { nodes: [{ url: 'https://git.forgegraf.com/gmackie/bob/pulls/1' }] } })], forgejo: null });
   await f.mirror.step();
   assert.equal(f.posts[0].upserts[0].pr, null);
+});
+
+test('refreshes pending checks on the next mirror pass and keeps settled checks cached', async t => {
+  const attached = (n) => ({
+    nodes: [{ url: `https://git.forgegraf.com/gmackie/bob/pulls/${n}` }],
+  });
+  const reads = [];
+  let checks = 'pending';
+  const f = mirrorFixture(t, {
+    nodes: [
+      node(1, { updatedAt: new Date(T0 - 3_600_000).toISOString(), attachments: attached(1) }),
+      node(2, { updatedAt: new Date(T0 - 3_600_000).toISOString(), attachments: attached(2) }),
+      node(3),
+    ],
+    readPr: async ({ number }) => {
+      reads.push(number);
+      return { state: 'open', checks: number === 1 ? checks : 'success', headSha: 'a'.repeat(40) };
+    },
+  });
+  await f.mirror.step();
+  reads.length = 0;
+  f.posts.length = 0;
+  checks = 'success';
+  f.tick(MIRROR_INTERVAL_MS);
+  await f.mirror.step();
+  assert.deepEqual(reads, [1]);
+  assert.deepEqual(f.posts.map(p => p.upserts.map(i => [i.key, i.pr.checks])), [[['BOB-1', 'success']]]);
+});
+
+test('resends a cached merge when the edge refused its first delivery', async t => {
+  let state = 'open';
+  let available = true;
+  const f = mirrorFixture(t, {
+    nodes: [
+      node(1, { updatedAt: new Date(T0 - 3_600_000).toISOString(), attachments: {
+        nodes: [{ url: 'https://git.forgegraf.com/gmackie/bob/pulls/1' }],
+      } }),
+      node(2),
+    ],
+    readPr: async () => ({ state, checks: state === 'open' ? 'pending' : null, headSha: 'a'.repeat(40) }),
+    reply: () => ({ accepted: available }),
+  });
+  await f.mirror.step();
+  state = 'merged';
+  available = false;
+  f.tick(MIRROR_INTERVAL_MS);
+  await assert.rejects(f.mirror.step(), /did not accept/);
+  available = true;
+  const [retried] = await f.mirror.step();
+  assert.equal(retried.sent, 1);
+  assert.equal(f.posts.at(-1).upserts[0].pr.state, 'merged');
 });
 
 test('forgejoPrReader maps PR state and the combined status of the head', async t => {

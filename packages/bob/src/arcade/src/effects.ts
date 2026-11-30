@@ -103,6 +103,10 @@ export function effectFor(beat: Beat): Effect | null {
     }
     case "ci.green":
       return { ...base, kind: "burst", text: "GREEN", tone: "good", haptic: "success" };
+    case "ci.checks":
+      if (data.to === "success") return { ...base, kind: "pulse", text: "CHECKS PASSED", tone: "good", haptic: null };
+      if (data.to === "failure") return { ...base, kind: "stamp", text: "CHECKS FAILED", tone: "bad", haptic: null };
+      return { ...base, kind: "spark", text: "CHECKS PENDING", tone: "info", haptic: null };
     case "item.advanced":
     case "item.left":
       return null;
@@ -140,5 +144,7 @@ export function beatLine(beat: Beat): string {
       return `${who} · CI ${String(d.phase)} ${d.from ? `${String(d.from)} → ` : ""}${String(d.to)}`;
     case "ci.green":
       return `${who} · CI green (${String(d.phases)} phases)`;
+    case "ci.checks":
+      return `${who} · PR #${beat.subject.pr} checks ${d.to === "success" ? "passed" : d.to === "failure" ? "failed" : "pending"}`;
   }
 }

@@ -162,7 +162,9 @@ export class ExecutionCoordinator extends Coordinator {
         itemId = body.itemId; value = requestDeployment(this, body, options);
       } else { itemId = body.itemId; this.verifyAdmission(name, body, options); value = this.reserve(body, body.requestId); }
       this.fault('after-execution-state');
-      this.db.prepare('INSERT INTO forge_receipt VALUES (?,?,?,?,?,?,?)').run(this.tenant, namespace, key, hash, 200, canonical({ itemId, value }), new Date().toISOString());
+      const receipt = { itemId, value };
+      if (name === 'RecordExecutionReceipt' && this.context.receiptSubject) receipt.receivedFrom = this.context.receiptSubject;
+      this.db.prepare('INSERT INTO forge_receipt VALUES (?,?,?,?,?,?,?)').run(this.tenant, namespace, key, hash, 200, canonical(receipt), new Date().toISOString());
       if (name !== 'RecordExecutionReceipt') this.logCommand(name, key, options, { resourceId: itemId, operationId: value.operationId, outcome: value.state });
       this.fault('before-execution-commit');
       return value;

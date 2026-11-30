@@ -1,0 +1,21 @@
+[Unit]
+Description=Resolve a single Updatebot request through Bob
+
+[Service]
+User=bob
+Group=bob
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+WorkingDirectory=/opt/updatebot-bob-host/current
+ExecStart=/opt/bob-coordinator/node/bin/node runner/bob-host.mjs /etc/bob-updatebot/host.json
+RuntimeMaxSec=60
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/bob/.bob/updatebot-projects/linear-clone /home/bob/.t3-bob/userdata/environment-id /home/bob/.t3-bob/userdata/bob-coordination.json
+InaccessiblePaths=-/etc/bob/coordination -/etc/kanbanger-bob-relay
+ReadWritePaths=/var/lib/bob-updatebot
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

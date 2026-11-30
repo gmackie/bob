@@ -3,32 +3,43 @@ import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "../schema/index.js";
 import fs from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Create an in-memory PGlite + Drizzle client for tests.
-// Returns a disposable db + a teardown fn.
-// By default, applies all generated migrations in packages/core/drizzle/.
-export async function createTestDb(opts?: { applyMigrations?: boolean }) {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gmacko-db-test-"));
-  const pglite = new PGlite(tmpDir);
-  const db = drizzle(pglite, { schema });
+// Capture only initdb's output. Each fixture restores its own filesystem and
+// runs migrations independently. Vitest's module isolation bounds the cache.
+let emptyCluster: Promise<Blob> | undefined;
 
-  if (opts?.applyMigrations ?? true) {
-    await applyTestMigrations(pglite);
+async function snapshotEmptyCluster() {
+  const seed = await PGlite.create();
+  try {
+    return await seed.dumpDataDir("none");
+  } finally {
+    await seed.close();
   }
+}
 
-  return {
-    db,
-    pglite,
-    teardown: async () => {
-      await pglite.close();
-      await fs.rm(tmpDir, { recursive: true, force: true });
-    },
-  };
+export async function createTestDb(opts?: { applyMigrations?: boolean }) {
+  emptyCluster ??= snapshotEmptyCluster().catch((error) => {
+    emptyCluster = undefined;
+    throw error;
+  });
+  const pglite = await PGlite.create({ loadDataDir: await emptyCluster });
+  try {
+    if (opts?.applyMigrations ?? true) {
+      await applyTestMigrations(pglite);
+    }
+    return {
+      db: drizzle(pglite, { schema }),
+      pglite,
+      teardown: () => pglite.close(),
+    };
+  } catch (error) {
+    await pglite.close();
+    throw error;
+  }
 }
 
 // Sort drizzle migration filenames by their leading numeric prefix.

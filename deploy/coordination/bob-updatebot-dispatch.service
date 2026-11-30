@@ -1,0 +1,21 @@
+[Unit]
+Description=Dispatch one reserved Updatebot repair on Bob
+After=network-online.target t3code-bob.service
+
+[Service]
+Type=oneshot
+User=bob-updatebot
+Group=bob-updatebot
+WorkingDirectory=/opt/bob-coordinator/current
+LoadCredential=t3-binding.json:/etc/bob-updatebot/t3-binding.json
+ExecStart=/opt/bob-coordinator/node/bin/node runtime/cli.mjs DispatchOnce --database /var/lib/bob-updatebot/coordination.sqlite --context /etc/bob-updatebot/context.json --bindings %d/t3-binding.json
+TimeoutStartSec=60
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bob-updatebot
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost

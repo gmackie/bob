@@ -14,6 +14,7 @@ import {
 } from "vinext/server/image-optimization";
 import type { ImageConfig } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { mcpSdlcEnv } from "../src/server/mcp/sdlc";
 import { runWithDb } from "../src/lib/db-client-lazy";
 import {
   isAllowedHermesServiceRequest,
@@ -88,8 +89,14 @@ interface Env {
   // one instance, the exporter's bearer token (a secret), and the viewer allow-list.
   SDLC_EDGE?: DurableObjectNamespace;
   SDLC_EDGE_WORKSPACE_ID?: string;
+  /** Bob workspace whose grants can access this coordinator. Defaults to the edge ID. */
+  SDLC_BOB_WORKSPACE_ID?: string;
   SDLC_EDGE_INGEST_TOKEN?: string;
   SDLC_VIEWER_USER_IDS?: string;
+  // Orphaned-claim reconciler gate (handlers/orphanReconcileSweep).
+  BOB_ORPHAN_RECONCILE_MODE?: string;
+  BOB_ORPHAN_RECONCILE_IDLE_MS?: string;
+  BOB_ORPHAN_RECONCILE_LIMIT?: string;
   [key: string]: unknown;
 }
 
@@ -337,6 +344,29 @@ export default Sentry.withSentry(
             } catch (err) {
               console.error("[session-reap] failed:", err);
             }
+          }
+
+          // The session reaper reaches a work item through its session, so it
+          // cannot see an item claimed but never dispatched, or one whose runs
+          // all ended without moving it. 454 production items sat "In Progress"
+          // that way with zero live runs, the oldest for a month.
+          //
+          // OFF unless BOB_ORPHAN_RECONCILE_MODE is "dry-run" (log what it would
+          // release, write nothing) or "on" (move them back to todo, where the
+          // autoDrain call below runs them). Off by default because enabling it
+          // requeues every stale claim at once. Best-effort, like the reaper.
+          try {
+            const { runOrphanReconcileSweep } = await import(
+              "@bob/api/handlers/orphanReconcileSweep"
+            );
+            await runOrphanReconcileSweep(runtimeEnv, async () => {
+              const { reconcileOrphanedClaims } = await import(
+                "@bob/api/handlers/reconcileOrphanedClaims"
+              );
+              return reconcileOrphanedClaims;
+            });
+          } catch (err) {
+            console.error("[orphan-reconcile] sweep failed:", err);
           }
 
           const { autoDrainBacklog } = await import(
@@ -755,16 +785,17 @@ export default Sentry.withSentry(
               );
               return apiKeyAuth ? { userId: apiKeyAuth.userId, permissions: apiKeyAuth.permissions } : null;
             },
-            async (ticket) => {
+            async (ticket, workspaceId) => {
               const { connectionString, isHyperdrive } =
                 getHyperdriveConnectionString(runtimeEnv);
               return runWithDb(connectionString, isHyperdrive, async () => {
-                const [{ db }, { makeOAuthStore }, { consumeSdlcTicket }] = await Promise.all([
+                const [{ db }, { makeOAuthStore }, { consumeSdlcTicket }, { hasWorkspaceAccess }] = await Promise.all([
                   import("@bob/db/client"),
                   import("../src/server/mcp/store"),
                   import("../src/server/mcp/sdlc-ticket"),
+                  import("../src/server/mcp/identity"),
                 ]);
-                return consumeSdlcTicket(makeOAuthStore(db), ticket);
+                return consumeSdlcTicket(makeOAuthStore(db), ticket, workspaceId, (userId, workspace) => hasWorkspaceAccess(db, userId, workspace, true));
               });
             },
           );
@@ -954,8 +985,9 @@ export default Sentry.withSentry(
         // Run vinext with a request-scoped DB client.
         const { connectionString, isHyperdrive } =
           getHyperdriveConnectionString(runtimeEnv);
+        const serve = () => handler.fetch(request, runtimeEnv, ctx);
         return runWithDb(connectionString, isHyperdrive, () =>
-          handler.fetch(request, runtimeEnv, ctx),
+          url.pathname === "/mcp" ? mcpSdlcEnv.run(runtimeEnv, serve) : serve(),
         );
       },
       { serviceName: "bob" },
