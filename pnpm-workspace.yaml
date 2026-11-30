@@ -128,6 +128,8 @@ allowBuilds:
 
 blockExoticSubdeps: true
 minimumReleaseAge: 5760
+minimumReleaseAgeExclude:
+  - '@forgegraph/opium@0.1.0' # first-party (npm.forgegraf.com), published 2026-11-22; drop once it is older than minimumReleaseAge
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
 strictDepBuilds: true

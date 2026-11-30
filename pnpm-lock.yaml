@@ -382,6 +382,9 @@ importers:
       '@elevenlabs/client':
         specifier: 1.37.1
         version: 1.37.1(@types/dom-mediacapture-record@1.0.22)
+      '@forgegraph/opium':
+        specifier: 0.1.0
+        version: 0.1.0(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))
       '@gmacko/bob':
         specifier: workspace:*
         version: link:../../packages/bob
@@ -3959,6 +3962,17 @@ packages:
 
   '@forgegraph/log@0.1.2':
     resolution: {integrity: sha512-Eu2t2j+3ETyhqwsyzjgbOMMfn748ZSHkGDzKya0WwbcTeZCRMxkijv+u2Jt92h7Q/qHFnrXSqv0i5yCaXrBYhg==}
+
+  '@forgegraph/opium@0.1.0':
+    resolution: {integrity: sha512-YXwzWLkItXmsQs4Ng9HvN8do2acuNCqmyxQ+DRYA0leCYQKgMeaUXDxyj6GKwYflIW9XpbYVSXz0+TEso1U3Pg==}
+    engines: {node: '>=22.18'}
+    hasBin: true
+    peerDependencies:
+      '@better-auth/oauth-provider': '>=1.7.14 <2'
+      '@modelcontextprotocol/sdk': '>=1.25.2 <2'
+    peerDependenciesMeta:
+      '@better-auth/oauth-provider':
+        optional: true
 
   '@forgegraph/otel@0.1.9':
     resolution: {integrity: sha512-ZHivVb/eSbQ8+5Isie1J5gtT05mJ77ttapEcIsaErB3klTmdjsgFLF0xhhNjGUDk2yx4crB/NGcRuf5dVebK+g==}
@@ -15500,6 +15514,10 @@ snapshots:
   '@forgegraph/check-events@0.1.7': {}
 
   '@forgegraph/log@0.1.2': {}
+
+  '@forgegraph/opium@0.1.0(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))':
+    dependencies:
+      '@modelcontextprotocol/sdk': 1.32.2(supports-color@10.2.2)(zod@4.6.7)
 
   '@forgegraph/otel@0.1.9':
     dependencies:

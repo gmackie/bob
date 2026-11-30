@@ -30,6 +30,7 @@
     "@gmacko/bob": "workspace:*",
     "@gmacko/bob-client": "workspace:*",
     "@gmacko/core": "workspace:*",
+    "@forgegraph/opium": "0.1.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
     "@opentelemetry/resources": "3.1.1",
     "@opentelemetry/sdk-node": "0.301.2",
