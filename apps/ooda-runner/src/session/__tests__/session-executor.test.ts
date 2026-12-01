@@ -398,3 +398,41 @@ describe("SessionExecutor Skillfleet journal", () => {
     expect(existsSync(journalPath)).toBe(false);
   });
 });
+
+describe("SessionExecutor permission mode (BOB-129)", () => {
+  class RecordingAdapter extends MockAdapter {
+    seen: Record<string, unknown>[] = [];
+    override buildCommand(opts: {
+      prompt: string;
+      workspaceRoot: string;
+      systemPrompt?: string;
+    }): AdapterCommand {
+      this.seen.push(opts as Record<string, unknown>);
+      return super.buildCommand(opts);
+    }
+  }
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    dirs.length = 0;
+  });
+
+  it("passes the session's permission mode to the adapter, and nothing when unset", async () => {
+    for (const permissionMode of ["skip", undefined] as const) {
+      const storageRoot = mkdtempSync(join(tmpdir(), "ooda-perm-"));
+      dirs.push(storageRoot);
+      initVaultRepo(storageRoot);
+      const adapter = new RecordingAdapter();
+      await new SessionExecutor({ adapter, storageRoot }).execute({
+        threadSlug: "visual-review",
+        threadTitle: "Visual review",
+        sessionId: `session_${permissionMode ?? "default"}`,
+        prompt: "Play the build.",
+        toolProfileId: "default",
+        ...(permissionMode ? { permissionMode } : {}),
+        onEvent: () => {},
+      });
+      expect(adapter.seen[0]?.permissionMode).toBe(permissionMode);
+    }
+  });
+});

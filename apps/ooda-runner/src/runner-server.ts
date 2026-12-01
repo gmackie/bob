@@ -14,6 +14,7 @@ import type { AgentAdapter, PromptImage } from "@gmacko/ooda/agent-adapters";
 import { generateRunnerToken } from "./auth/auth";
 import { promoteRunnerNote, type RunnerVaultPublication } from "./vault-promotion";
 import { resolveThreadPath } from "@gmacko/ooda/thread-model";
+import { sessionDispatch } from "./session/session-dispatch";
 import { buildOutcomeNote } from "./ooda-callback.js";
 import {
   createRunnerTRPCClient,
@@ -795,6 +796,11 @@ export class RunnerServer {
         }
       }
 
+      // Per-session dispatch options (BOB-129). A session may ask for an
+      // unattended permission mode only on a runner whose cap allows it;
+      // otherwise this throws and the session fails with the reason.
+      const dispatch = sessionDispatch(events);
+
       // Get thread info for workspace creation
       const thread = await this.trpc.threads.byId.query({
         id: session.threadId,
@@ -810,6 +816,9 @@ export class RunnerServer {
         agentType: session.adapterId,
         title: thread.title,
       });
+      if (bobRunId && dispatch.links.length) {
+        await this.bobReporter.pushLinks(bobRunId, dispatch.links);
+      }
       if (bobRunId) {
         bobFlush = setInterval(() => {
           void this.bobReporter.pushLog(bobRunId, bobLog);
@@ -833,6 +842,9 @@ export class RunnerServer {
         ...(session.model ? { model: session.model } : {}),
         ...(isReasoningEffort(session.reasoningEffort)
           ? { reasoningEffort: session.reasoningEffort }
+          : {}),
+        ...(dispatch.permissionMode
+          ? { permissionMode: dispatch.permissionMode }
           : {}),
         onEvent: (event) => {
           if (event.type === "stdout") {
