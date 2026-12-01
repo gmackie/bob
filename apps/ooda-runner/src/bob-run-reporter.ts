@@ -130,6 +130,25 @@ export class BobRunReporter {
    * Output is stored inline in artifact metadata (tailed to MAX_LOG_CHARS) so
    * no blob storage is required.
    */
+  /**
+   * Links back to what the run is for (BOB-129), e.g. the LevelForge turn a
+   * visual review belongs to. Recorded like trace references: an artifact
+   * whose metadata.kind says how the run page shows it.
+   */
+  async pushLinks(
+    runId: string | null,
+    links: readonly { label: string; url: string }[],
+  ): Promise<void> {
+    if (!runId || !this.enabled) return;
+    for (const [index, link] of links.entries()) {
+      await this.call("POST", `/api/v1/runs/${runId}/artifacts`, {
+        type: "file-snapshot",
+        storageKey: `link:${runId}:${index}`,
+        metadata: { kind: "link", label: link.label, url: link.url },
+      });
+    }
+  }
+
   async pushLog(runId: string | null, output: string): Promise<void> {
     if (!runId || !this.enabled || !output) return;
     const tail =

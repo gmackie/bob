@@ -31,6 +31,7 @@ import {
 import { useBobQueryClient } from "~/rpc/react";
 import { TraceStorageLink } from "~/components/runs/trace-storage-link";
 import type { RunTraceStatus } from "~/lib/traces/run-trace-status";
+import { linkArtifactOf } from "./link-artifact";
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -608,6 +609,7 @@ function DiffTab({ run }: { run: any }) {
 
 // ── Artifacts Tab ─────────────────────────────────────────────────────
 
+
 function ArtifactsTab({ run }: { run: any }) {
   const hasTraces = run.artifacts?.some(
     (artifact: any) => artifact.metadata?.kind === "trace_reference",
@@ -656,6 +658,16 @@ function ArtifactsTab({ run }: { run: any }) {
               {new Date(artifact.createdAt).toLocaleTimeString()}
             </span>
           </div>
+          {linkArtifactOf(artifact) && (
+            <a
+              href={linkArtifactOf(artifact)!.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-2"
+            >
+              {linkArtifactOf(artifact)!.label}
+            </a>
+          )}
           {artifact.metadata?.kind === "trace_reference" && (
             <TraceStorageLink
               runId={run.id}
@@ -673,7 +685,9 @@ function ArtifactsTab({ run }: { run: any }) {
               }}
             />
           )}
-          {artifact.metadata && Object.keys(artifact.metadata).length > 0 && (
+          {!linkArtifactOf(artifact) &&
+            artifact.metadata &&
+            Object.keys(artifact.metadata).length > 0 && (
             <div className="mt-3 rounded bg-muted/50 p-3">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {Object.entries(artifact.metadata).map(([key, value]) => (

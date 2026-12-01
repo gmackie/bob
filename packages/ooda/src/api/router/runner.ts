@@ -4,7 +4,16 @@ import { z } from "zod";
 import { eq, and, gt, sql } from "@gmacko/ooda/db";
 import { runnerDevice, runnerSession, sessionEvent } from "@gmacko/ooda/db/schema";
 
+import {
+  DISPATCH_OPTIONS_EVENT,
+  DispatchOptionsSchema,
+} from "../../runner-protocol/dispatch-options";
 import { authedProcedure, publicProcedure, runnerProcedure } from "../trpc";
+import {
+  finishSession,
+  notifySessionCallbacks,
+  TERMINAL_STATUSES,
+} from "./session-callback";
 
 // Per-adapter credential health map reported by the runner, e.g.
 // { claude: { status: "EXPIRED", detail: "OAuth session expired" }, grok: { status: "OK" } }
@@ -181,6 +190,9 @@ export const runnerRouter = {
           )
           .max(6)
           .optional(),
+        // BOB-129: permission mode, completion callback and links back to
+        // the caller. Optional; stored as a dispatch_options event.
+        ...DispatchOptionsSchema.shape,
       }),
     )
     .output(z.any())
@@ -212,6 +224,18 @@ export const runnerRouter = {
             sessionId: session.id,
             type: "prompt_images",
             content: JSON.stringify(input.images),
+          });
+        }
+        const options = {
+          ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
+          ...(input.callback ? { callback: input.callback } : {}),
+          ...(input.links?.length ? { links: input.links } : {}),
+        };
+        if (Object.keys(options).length > 0) {
+          await ctx.db.insert(sessionEvent).values({
+            sessionId: session.id,
+            type: DISPATCH_OPTIONS_EVENT,
+            content: JSON.stringify(options),
           });
         }
       }
@@ -296,6 +320,25 @@ export const runnerRouter = {
     )
     .output(z.any())
     .mutation(async ({ ctx, input }) => {
+      // A terminal status is set once (BOB-129): a repeat report or a reaper
+      // race leaves the first outcome, and only the transition notifies the
+      // dispatcher's callback.
+      const terminal = TERMINAL_STATUSES.find((s) => s === input.status);
+      if (terminal) {
+        const finished = await finishSession(ctx.db, {
+          sessionId: input.sessionId,
+          status: terminal,
+          ...(input.exitCode !== undefined ? { exitCode: input.exitCode } : {}),
+        });
+        if (finished) {
+          await notifySessionCallbacks(ctx.db, [finished]);
+          return [finished];
+        }
+        return ctx.db
+          .select()
+          .from(runnerSession)
+          .where(eq(runnerSession.id, input.sessionId));
+      }
       const updates: Record<string, unknown> = { status: input.status };
       if (input.status === "running") {
         updates.startedAt = new Date();
@@ -424,11 +467,12 @@ export const runnerRouter = {
         .update(runnerSession)
         .set({ status: "failed", completedAt: new Date() })
         .where(buildStaleRunnerSessionPredicate(cutoff))
-        .returning({ id: runnerSession.id });
+        .returning();
       if (reaped.length > 0) {
         console.log(
           `[runner] Reaped ${reaped.length} stale runner_session(s) past ${graceMs / 60_000}m grace`,
         );
+        await notifySessionCallbacks(ctx.db, reaped);
       }
       return { reaped: reaped.length, ids: reaped.map((r) => r.id) };
     }),

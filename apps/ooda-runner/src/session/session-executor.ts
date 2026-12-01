@@ -93,6 +93,11 @@ export interface ExecuteSessionInput {
   model?: string;
   /** Dispatcher-requested reasoning effort for this session. */
   reasoningEffort?: "low" | "medium" | "high";
+  /**
+   * Dispatcher-requested permission mode (BOB-129), already checked against
+   * the runner's cap. Absent: the adapter default ("prompt").
+   */
+  permissionMode?: "prompt" | "skip";
   signal?: AbortSignal;
   onEvent: (event: AdapterEvent) => void;
 }
@@ -178,6 +183,7 @@ export class SessionExecutor {
         images: input.images,
         model: input.model,
         ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
+        ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       });
 
       // Capture output
