@@ -8,7 +8,7 @@
     "build": "vinext build",
     "start": "vinext start",
     "predeploy": "bash ../../scripts/migrate-hetzner.sh",
-    "deploy": "vinext-cloudflare deploy",
+    "deploy": "bash ../../deploy/cloudflare/bob/deploy.sh",
     "preflight": "bash ../../scripts/preflight-deploy.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

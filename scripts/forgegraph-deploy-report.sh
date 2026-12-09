@@ -12,7 +12,7 @@
 # failed check, or a non-2xx callback, exits non-zero.
 #
 # Cloudflare can report the previous version as serving for a few seconds
-# after `wrangler deploy` returns (GMA-775: run 1672 deployed 28e68c5 and was
+# after the upload returns (GMA-775: run 1672 deployed 28e68c5 and was
 # recorded failed). The serving-version and stamp check is retried
 # STAMP_ATTEMPTS times (default 12), STAMP_RETRY_SECONDS apart (default 5),
 # and fails only if this commit never serves.
