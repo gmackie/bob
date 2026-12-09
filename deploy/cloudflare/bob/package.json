@@ -1,0 +1,14 @@
+{
+  "name": "@bob/cloudflare-deploy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:worker": "cf deploy --no-provision"
+  },
+  "devDependencies": {
+    "cf": "1.0.0",
+    "node": "26.13.1",
+    "pnpm": "12.21.0",
+    "wrangler": "4.172.1"
+  }
+}

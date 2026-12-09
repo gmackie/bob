@@ -11,7 +11,7 @@ legacy VPS/nginx/systemd paths for production.
 
 | Layer | Target | Notes |
 |-------|--------|-------|
-| Web + API | CF Worker `blder-bot` @ `bob.blder.bot` | `apps/bob/wrangler.jsonc` |
+| Web + API | CF Worker `blder-bot` @ `bob.blder.bot` | `deploy/cloudflare/bob` |
 | Database | Hetzner Postgres via Hyperdrive | `hetzner-master`, binding in wrangler |
 | Realtime | `bob-ws-gateway` @ `ws.blder.bot` | systemd on `hetzner-master` |
 | Agent runner | `ooda-runner` / execution daemon | `hetzner-bob` / `labnuc` |
@@ -26,8 +26,8 @@ From a Tailscale-connected host (for schema migrations) or CI (code-only):
 cd apps/bob && pnpm predeploy
 # or: DATABASE_URL=$(forge db url --app bob) pnpm -F @bob/db migrate
 
-# 2. Ship the worker
-cd apps/bob && pnpm exec vinext-cloudflare deploy
+# 2. Ship the Worker from apps/bob after installing the workspace
+BOB_DEPLOY_COMMIT=<full-commit-sha> bash ../../deploy/cloudflare/bob/deploy.sh
 ```
 
 CI (`.forgejo/workflows/ci.yml`) runs step 2 automatically on `master` after
@@ -42,8 +42,8 @@ production` shows the merged commit as active. Do not follow a merge with
 Use the ForgeGraph target only for schema releases (below) and rollbacks.
 
 The ForgeGraph `production-cf` target performs the guarded migration as the
-final build step on the Tailscale-connected deployment node, before the normal
-Wrangler upload. `python3 ../../scripts/migrate-production.py` obtains Bob's
+final step of `deploy/cloudflare/bob/build.sh schema` on the Tailscale-connected
+deployment node, before the `cf` upload. `scripts/migrate-production.py` obtains Bob's
 production direct URL from the node's scoped agent secret broker and passes it
 only to the migration subprocess. Credentials are never stored in the checkout.
 A broker, database, schema, ledger, or migration failure stops the build and
@@ -71,7 +71,8 @@ when unset.
 
 ## Configuration
 
-Canonical worker config: `apps/bob/wrangler.jsonc`
+Vinext reads `apps/bob/wrangler.jsonc` at build time. The deploy script runs
+`cf migrate` against the generated Worker configuration after each build.
 
 Integration configuration is validated when Node starts or a Worker invocation
 receives its bindings. Settings > Integrations and authenticated
