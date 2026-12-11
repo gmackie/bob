@@ -1,7 +1,7 @@
 import { coordinatedIssueIds, itemAttention, rows, STATE_EDGES } from "@bob/sdlc-view";
 import type { EdgeView, ItemSnapshot, ItemState, PlanSnapshot } from "@bob/sdlc-view";
 
-import type { Beat, BeatKind } from "./beat";
+import type { Beat, BeatKind, BeatSubject } from "./beat";
 
 const LOOP_EDGES = new Set(STATE_EDGES.filter((e) => e.loop).map((e) => `${e.from}>${e.to}`));
 const KIND_ORDER: Record<BeatKind, number> = {
@@ -19,7 +19,8 @@ const KIND_ORDER: Record<BeatKind, number> = {
   "agent.action": 10,
   "ci.phase": 11,
   "ci.green": 12,
-  "ci.checks": 13,
+  "issue.state": 13,
+  "ci.checks": 14,
 };
 
 const issueOf = (plan: PlanSnapshot | undefined, itemId: string) =>
@@ -40,7 +41,7 @@ function stateKind(from: ItemState, item: ItemSnapshot): BeatKind {
  *   snapshot from a reset edge (a new epoch), are a new baseline: nothing is celebrated
  *   just because the screen opened or the edge restarted.
  * - A view that starts needing a resync (the edge skipped a seq) yields one gap beat.
- * - Tracked PRs outside coordinator plans report changes to checks and merges.
+ * - Tracked issues outside coordinator plans report workflow changes, PR checks and merges.
  */
 export function sdlcBeats(prev: EdgeView, next: EdgeView, at: number): Beat[] {
   if (next.epoch === null || prev.epoch !== next.epoch || next.seq <= prev.seq) return [];
@@ -97,28 +98,35 @@ export function sdlcBeats(prev: EdgeView, next: EdgeView, at: number): Beat[] {
     let coordinated: ReadonlySet<string> | undefined;
     for (const issue of Object.values(next.issues)) {
       const before = prev.issues[issue.id];
+      if (!before || before.version >= issue.version) continue;
       const pr = issue.pr;
-      if (!before || before.version >= issue.version || !pr) continue;
       const previous = before.pr;
-      const samePr = previous?.repo === pr.repo && previous.number === pr.number;
+      const stateChanged = before.state.type !== issue.state.type || before.state.name !== issue.state.name;
+      const samePr = pr && previous?.repo === pr.repo && previous.number === pr.number;
       const sameOpenPr = samePr && previous.state === "open";
-      const merged = sameOpenPr && pr.state === "merged";
+      const merged = sameOpenPr && pr?.state === "merged";
       const from = sameOpenPr && previous.headSha === pr.headSha ? previous.checks : null;
-      const checksChanged = issue.state.type === "started" && pr.state === "open" && pr.checks && pr.checks !== from;
-      if (!merged && !checksChanged) continue;
+      const checks = issue.state.type === "started" && pr?.state === "open" ? pr.checks : null;
+      const checksChanged = checks && checks !== from;
+      if (!stateChanged && !merged && !checksChanged) continue;
       coordinated ??= coordinatedIssueIds([...rows(prev), ...rows(next)]);
       if (coordinated.has(issue.id)) continue;
-      const kind = merged ? "milestone" : "ci.checks";
-      out.push({
+      const subject: BeatSubject = { itemId: issue.id, issue: issue.key };
+      if (pr) subject.pr = pr.number;
+      if (pr?.headSha) subject.sha = pr.headSha;
+      const pushTracked = (kind: BeatKind, source: Beat["source"], data: Beat["data"]) => out.push({
         id: `sdlc:${epoch}:${seq}:issue:${issue.id}:${kind}`,
-        source: "forgegraph",
+        source,
         epoch,
         seq,
         at,
         kind,
-        subject: { itemId: issue.id, issue: issue.key, pr: pr.number, ...(pr.headSha ? { sha: pr.headSha } : {}) },
-        data: merged ? { milestone: "merged" } : { from, to: pr.checks },
+        subject,
+        data,
       });
+      if (stateChanged) pushTracked("issue.state", "kanbanger", { from: before.state.name, to: issue.state.name });
+      if (merged) pushTracked("milestone", "forgegraph", { milestone: "merged" });
+      if (checksChanged) pushTracked("ci.checks", "forgegraph", { from, to: checks });
     }
   }
 

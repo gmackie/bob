@@ -6,8 +6,10 @@ export interface ControlRoomFeed {
   agent: Beat | null;
   ci: Beat | null;
   shipment: Beat | null;
-  events: Beat[];
+  events: RecordedBeat[];
 }
+
+export const LIVE_BEAT_MS = 2_200;
 
 /** The log is newest first. A busy terminal must not drown out a CI result from the same frame. */
 export function controlRoomFeed(
@@ -16,15 +18,22 @@ export function controlRoomFeed(
   itemIds?: ReadonlySet<string>,
 ): ControlRoomFeed {
   const result: ControlRoomFeed = { agent: null, ci: null, shipment: null, events: [] };
-  let lastActivity: Beat | undefined;
+  let lastActivity: RecordedBeat | undefined;
   let releaseChecks: Beat | null = null;
   for (const beat of recent) {
     if (itemIds && beat.subject.itemId && !itemIds.has(beat.subject.itemId)) continue;
     if (beat.kind === "agent.activity") lastActivity ??= beat;
     else if (result.events.length < 3) result.events.push(beat);
     const age = now - beat.receivedAt;
-    if (age < 0 || age >= 2_200) continue;
+    if (age < 0 || age >= LIVE_BEAT_MS) continue;
     switch (beat.kind) {
+      case "item.entered":
+        if (beat.data?.state === "running") result.agent ??= beat;
+        break;
+      case "item.advanced":
+      case "item.looped":
+        if (beat.data?.to === "running") result.agent ??= beat;
+        break;
       case "agent.activity":
       case "agent.action":
         result.agent ??= beat;
@@ -45,7 +54,12 @@ export function controlRoomFeed(
         break;
     }
   }
-  if (!result.events.length && lastActivity) result.events.push(lastActivity);
+  // Keep one terminal update visible during a quiet stretch without displacing a nearby outcome.
+  const latestEvent = result.events[0];
+  if (lastActivity && (!latestEvent || lastActivity.receivedAt - latestEvent.receivedAt >= LIVE_BEAT_MS)) {
+    result.events.unshift(lastActivity);
+    if (result.events.length > 3) result.events.pop();
+  }
   result.ci ??= releaseChecks;
   return result;
 }

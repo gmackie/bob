@@ -1,9 +1,11 @@
 import { useEffect } from "react";
-import { Image, Platform, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ImageSourcePropType } from "react-native";
-import Animated, { cancelAnimation, Keyframe, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
-import { activeWorkHeadline, beatLine, beatTone } from "@bob/arcade";
+import Animated, { cancelAnimation, FadeInDown, Keyframe, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import { activeWorkHeadline, beatLine, beatTone, LIVE_BEAT_MS } from "@bob/arcade";
 import type { ControlRoomFeed, Hud } from "@bob/arcade";
+
+import { TONE_COLOR } from "./arcade-model";
 
 const art = {
   base: require("@bob/arcade/art/work.png"),
@@ -32,6 +34,7 @@ const dispatch = new Keyframe({
   20: { opacity: 1 },
   100: { opacity: 0, transform: [{ translateX: 4 }] },
 }).duration(1040);
+const eventEntrance = FadeInDown.duration(220);
 
 function ActiveLight({ source, reduced }: { source: ImageSourcePropType; reduced: boolean }) {
   const opacity = useSharedValue(0.5);
@@ -64,7 +67,6 @@ export function ControlRoom({
   compact: boolean;
 }) {
   const tone = feed.ci && beatTone(feed.ci);
-  const latest = feed.events[0];
   const glow = live ? "#9bdbb9" : "#f4bf72";
   return (
     <View style={[s.cabinet, compact && s.compact]} testID="arcade-control-room">
@@ -76,11 +78,6 @@ export function ControlRoom({
         {live && (
           <Text accessibilityRole="header" style={[s.title, compact && s.smallTitle]}>
             {activeWorkHeadline(counts)}
-          </Text>
-        )}
-        {latest && (
-          <Text numberOfLines={compact ? 1 : 2} style={s.event}>
-            {beatLine(latest)}
           </Text>
         )}
       </View>
@@ -126,6 +123,62 @@ export function ControlRoom({
   );
 }
 
+export function ActivityStrip({
+  events,
+  now,
+  compact,
+  animate,
+  canOpen,
+  onOpen,
+}: {
+  events: ControlRoomFeed["events"];
+  now: number;
+  compact: boolean;
+  animate: boolean;
+  canOpen: (itemId: string) => boolean;
+  onOpen: (itemId: string) => void;
+}) {
+  if (!events.length) return null;
+  return (
+    <View style={s.activity} testID="arcade-ticker">
+      {!compact && <Text accessibilityRole="header" style={s.activityTitle}>Recent activity</Text>}
+      {events.slice(0, compact ? 1 : 3).map((event) => {
+        const itemId = event.subject.itemId;
+        const line = beatLine(event);
+        const age = now - event.receivedAt;
+        const content = (
+          <>
+            <View style={[s.eventLight, { backgroundColor: TONE_COLOR[beatTone(event)] }]} />
+            <Text style={s.event} numberOfLines={compact ? 1 : 2}>{line}</Text>
+          </>
+        );
+        return (
+          <Animated.View
+            key={event.id}
+            entering={animate && age >= 0 && age < LIVE_BEAT_MS ? eventEntrance : undefined}
+          >
+            {itemId && canOpen(itemId) ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={line}
+                accessibilityHint="Opens details"
+                onPress={() => onOpen(itemId)}
+                style={({ pressed }) => [s.eventRow, pressed && s.eventPressed]}
+                testID={`arcade-activity-${itemId}`}
+              >
+                {content}
+                <Text style={s.chevron} accessibilityElementsHidden>›</Text>
+              </Pressable>
+            ) : (
+              <View style={s.eventRow}>{content}</View>
+            )}
+          </Animated.View>
+        );
+      })}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   cabinet: {
     backgroundColor: "#192729",
@@ -152,7 +205,18 @@ const s = StyleSheet.create({
   },
   title: { color: "#fff2d5", fontSize: 28, fontWeight: "900", letterSpacing: -1, lineHeight: 34 },
   smallTitle: { fontSize: 21, lineHeight: 26, letterSpacing: -0.5 },
-  event: { color: "#c8d5cf", fontSize: 13, lineHeight: 17 },
+  activity: {
+    backgroundColor: "#111b21",
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    borderColor: "#374954",
+  },
+  activityTitle: { color: "#e8dbc1", paddingTop: 8, fontSize: 13, fontWeight: "700" },
+  eventRow: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 9 },
+  eventPressed: { opacity: 0.65 },
+  eventLight: { width: 4, height: 14, borderRadius: 2 },
+  event: { flex: 1, color: "#c8d5cf", fontSize: 13, lineHeight: 17, paddingVertical: 5 },
+  chevron: { color: "#b9d1c1", fontSize: 20 },
   art: { width: "39%", maxWidth: 217, aspectRatio: 480 / 296 },
   smallArt: { width: 106 },
   plate: { position: "absolute", width: "100%", height: "100%", left: 0, top: 0 },
