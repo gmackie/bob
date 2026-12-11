@@ -21,6 +21,8 @@ export type BeatKind =
   | "item.failed"
   /** An item left the floor (its plan completed or was cancelled). */
   | "item.left"
+  /** A tracked issue changed workflow state outside coordinator work. */
+  | "issue.state"
   /** The item's release moved stage (BOB-82): checks, review-ready, merged, deploying… */
   | "release.stage"
   /** The item achieved a milestone (execution-succeeded … production-verified). */

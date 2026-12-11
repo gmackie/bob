@@ -42,6 +42,8 @@ describe("the Arcade control room", () => {
     const scope = new Set(["one"]);
     expect(arcade.controlRoomFeed([busy, active], now, scope).events).toEqual([active]);
     expect(arcade.controlRoomFeed([busy, active, pending], now, scope).events).toEqual([pending]);
+    const old = beat("older-check", "ci.phase", "one", now - 4000);
+    expect(arcade.controlRoomFeed([busy, active, old], now, scope).events).toEqual([active, old]);
   });
 
   it("uses a coordinator release transition when that item's phase detail is not watched", () => {
@@ -49,6 +51,14 @@ describe("the Arcade control room", () => {
     const phase = beat("phase", "ci.phase", "two");
     expect(arcade.controlRoomFeed([release], now).ci).toBe(release);
     expect(arcade.controlRoomFeed([release, phase], now).ci).toBe(phase);
+  });
+
+  it("lights the terminal as soon as an agent starts, before any tail lines arrive", () => {
+    const started = { ...beat("started", "item.advanced", "one"), data: { from: "reserved", to: "running" } };
+    const admitted = { ...beat("admitted", "item.entered", "two"), data: { state: "running" } };
+    const queued = { ...beat("queued", "item.entered", "three"), data: { state: "ready" } };
+    expect(arcade.controlRoomFeed([queued, admitted, started], now, new Set(["one"])).agent).toBe(started);
+    expect(arcade.controlRoomFeed([queued, admitted, started], now).agent).toBe(admitted);
   });
 
   it("shows the age of the last edge signal even when the connection is stale", () => {

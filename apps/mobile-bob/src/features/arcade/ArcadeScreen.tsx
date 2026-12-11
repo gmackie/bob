@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { beatLine, beatTone, boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, feedStatus, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday, visibleFloorIds } from "@bob/arcade";
+import { boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, feedStatus, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday, visibleFloorIds } from "@bob/arcade";
 import type { AttemptDetailLike, BoardRow, Desk, Hud } from "@bob/arcade";
 import { coordinatedIssueIds, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
 import type { CommandOption, Confirmation, EdgeView, Scope, TrackedIssue } from "@bob/sdlc-view";
@@ -19,8 +19,8 @@ import { useSystemReducedMotion } from "~/hooks/use-system-reduced-motion";
 import { colors } from "~/lib/colors";
 
 import type { LiveEffect } from "./arcade-model";
-import { arcadeLayout, EFFECT_TTL_MS, expire, step, stepAttempts, TONE_COLOR } from "./arcade-model";
-import { ControlRoom } from "./ControlRoom";
+import { arcadeLayout, EFFECT_TTL_MS, expire, step, stepAttempts } from "./arcade-model";
+import { ActivityStrip, ControlRoom } from "./ControlRoom";
 import { BoardView } from "./BoardView";
 import { demoDeskDetail } from "./demo-feed";
 import { DesksView } from "./DesksView";
@@ -411,7 +411,8 @@ function ArcadeView({
   const subscribeLog = useCallback((listener: () => void) => log.subscribe(listener), [log]);
   const logVersion = useCallback(() => log.version(), [log]);
   useSyncExternalStore(subscribeLog, logVersion);
-  const feed = controlRoomFeed(log.recent(), Date.now(), visibleIds);
+  const receivedNow = Date.now();
+  const feed = controlRoomFeed(log.recent(), receivedNow, visibleIds);
 
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const [pane, setPane] = useState({ width: 0, height: 0 });
@@ -435,6 +436,7 @@ function ArcadeView({
   );
   const [selected, setSelected] = useState<string | null>(null);
   const select = useCallback((itemId: string) => setSelected((cur) => (cur === itemId ? null : itemId)), []);
+  const canOpenEvent = (itemId: string) => Boolean(floor.items[itemId] || floor.issues[itemId]);
   const waiting = view.epoch === null;
   const live = !waiting && !banner && !view.needsResync;
   const status = demo
@@ -489,6 +491,14 @@ function ArcadeView({
       )}
       <ControlRoom feed={feed} counts={counts} status={feedStatus(status, view.coordinatorSeenAt, now)} live={live} reduced={reduced} compact={compact} />
       <HudStrip counts={counts} today={today} waiting={waiting} overview={showBoard} />
+      <ActivityStrip
+        events={feed.events}
+        now={receivedNow}
+        compact={compact}
+        animate={live && !reduced}
+        canOpen={canOpenEvent}
+        onOpen={setSelected}
+      />
     </View>
   );
 
@@ -504,25 +514,6 @@ function ArcadeView({
           onPressDesk={select}
         />
       )}
-      <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 6 }} testID="arcade-ticker">
-        <Text accessibilityRole="header" style={{ color: "#efe3cb", fontSize: 16, fontWeight: "700" }}>
-          Recent activity
-        </Text>
-        {feed.events.length ? (
-          feed.events.map((b) => (
-            <View key={b.id} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-              <View
-                style={{ backgroundColor: TONE_COLOR[beatTone(b)], width: 4, height: 12, borderRadius: 2 }}
-              />
-              <Text numberOfLines={2} style={{ flex: 1, color: "#cccbc1", fontFamily: MONO, fontSize: 12 }}>
-                {beatLine(b)}
-              </Text>
-            </View>
-          ))
-        ) : (
-          <Text style={{ color: "#b6b4a8", fontSize: 13 }}>No recent floor events.</Text>
-        )}
-      </View>
     </View>
   );
 

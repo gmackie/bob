@@ -5,6 +5,7 @@ import type { EdgeView, TrackedIssue } from "@bob/sdlc-view";
 import { sdlcBeats } from "../src/sdlc-beats";
 import { controlRoomFeed } from "../src/control-room";
 import { createBeatLog } from "../src/beat-log";
+import { beatLine } from "../src/effects";
 import { delta, snapshot, viewOf } from "./fixtures";
 
 const base = viewOf(snapshot([{ itemId: "1", state: "running" }, { itemId: "2", state: "validating" }, { itemId: "3", state: "review" }]));
@@ -99,6 +100,28 @@ describe("sdlcBeats", () => {
     const log = createBeatLog();
     log.push(beats, 100);
     expect(controlRoomFeed(log.recent(), 100, new Set(["tracked"])).ci?.id).toBe(beats[0]?.id);
+    expect(controlRoomFeed(log.recent(), 100, new Set(["other"])).events).toEqual([]);
+  });
+
+  it("reports tracked issue moves without a PR and scopes them to their own floor", () => {
+    const queued = {
+      ...trackedChecks("tracked", null, 1),
+      pr: null,
+      state: { name: "Todo", type: "unstarted" } as const,
+    };
+    const before = updateChecks(base, 2, queued, { ...queued, id: "iss-1" });
+    const started = { ...queued, state: { name: "In progress", type: "started" } as const, version: 2 };
+    const after = updateChecks(before, 3, started, { ...started, id: "iss-1" });
+    const beats = sdlcBeats(before, after, 100);
+    expect(beats).toHaveLength(1);
+    expect(beats[0]).toMatchObject({
+      kind: "issue.state",
+      subject: { itemId: "tracked", issue: "BOB-123" },
+    });
+    expect(beats.map(beatLine)).toEqual(["BOB-123 · Todo → In progress"]);
+    const log = createBeatLog();
+    log.push(beats, 100);
+    expect(controlRoomFeed(log.recent(), 100, new Set(["tracked"])).events).toHaveLength(1);
     expect(controlRoomFeed(log.recent(), 100, new Set(["other"])).events).toEqual([]);
   });
 

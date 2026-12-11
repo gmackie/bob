@@ -107,6 +107,7 @@ export function effectFor(beat: Beat): Effect | null {
       if (data.to === "success") return { ...base, kind: "pulse", text: "CHECKS PASSED", tone: "good", haptic: null };
       if (data.to === "failure") return { ...base, kind: "stamp", text: "CHECKS FAILED", tone: "bad", haptic: null };
       return { ...base, kind: "spark", text: "CHECKS PENDING", tone: "info", haptic: null };
+    case "issue.state":
     case "item.advanced":
     case "item.left":
       return null;
@@ -126,6 +127,8 @@ export function beatLine(beat: Beat): string {
       return `${who} · joined the floor (${state(d.state)})`;
     case "item.left":
       return `${who} · left the floor`;
+    case "issue.state":
+      return `${who} · ${String(d.from)} → ${String(d.to)}`;
     case "item.advanced":
     case "item.looped":
     case "item.needs_human":
