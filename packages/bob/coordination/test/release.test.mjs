@@ -6,10 +6,9 @@ import { tmpdir } from 'node:os';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { outputValidators } from '../runtime/coordinator.mjs';
 import { advanceReleases, itemStateFor, repoSlug, releaseTimings, pullRequestTitle } from '../runtime/release.mjs';
-import { forgePort } from '../runtime/forge-port.mjs';
 import { deliverIssueEffect, releaseCommentFor } from '../runtime/issue-effects.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const baseContext = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob', release: { autoMergeDefault: true, repositories: { bob: 'gmackie/bob' } } };
 const item = (itemId = 'item-1', completionTarget = 'production') => ({ itemId, issue: { ...project, issueId: itemId, identifier: 'BOB-' + itemId.split('-')[1] }, issueSnapshotRef: 'snapshot', target, completionTarget });
@@ -31,7 +30,7 @@ const request = (f, suffix = '1', itemId = 'item-1') => ({ contractVersion: '1',
 const admission = r => ({ contractVersion: '1', requestId: r.requestId, executionId: 'execution-' + r.attemptId, attemptId: r.attemptId, target: r.target, thread: { environmentId: 'bob', projectId: 'bob', threadId: 'thread-' + r.attemptId } });
 const port = { requireCapabilities: async () => {}, submit: async r => admission(r), find: async () => null };
 const receipt = (r, extra = {}) => ({ contractVersion: '1', eventId: 'event-' + r.attemptId, environmentId: 'bob', executionId: 'execution-' + r.attemptId, attemptId: r.attemptId, sequence: 1, occurredAt: '2026-11-15T12:00:00Z', outcome: 'succeeded', thread: admission(r).thread, sourceSnapshot: { repository: target.repository, commitSha: sha('b'), treeDigest: 'c'.repeat(64), dirty: false }, evidenceRefs: ['execution-log'], ...extra });
-const published = (head = sha('d'), number = 7) => ({ publishedHead: { branch: 'bob/BOB-1-task', commitSha: head, pullRequest: { repository: target.repository, number, url: `https://git.forgegraf.com/gmackie/bob/pulls/${number}` } } });
+const published = (head = sha('d'), number = 7) => ({ publishedHead: { branch: 'bob/BOB-1-task', commitSha: head, pullRequest: { repository: target.repository, number, url: `https://github.com/gmackie/bob/pull/${number}` } } });
 
 /** Runs item through execution and records a succeeded receipt. */
 async function succeed(f, { suffix = '1', itemId = 'item-1', extra = published() } = {}) {
@@ -47,7 +46,7 @@ const getItem = (f, id = 'item-1') => {
   return value.item;
 };
 
-/** An in-memory Forgejo + ForgeGraph. */
+/** An in-memory GitHub + Atlas + Runway. */
 function fakeForge(overrides = {}) {
   const state = {
     branches: { 'bob/BOB-1-task': sha('d') },
@@ -64,7 +63,7 @@ function fakeForge(overrides = {}) {
     async branchHead(repo, branch) { state.calls.push(['branchHead', repo, branch]); return state.branches[branch] ?? null; },
     async defaultBranch() { return 'master'; },
     async findPullRequest(repo, branch) { state.calls.push(['findPullRequest', branch]); return Object.entries(state.prs).find(([, pr]) => pr.branch === branch && pr.state === 'open')?.[0] ? { number: 9 } : null; },
-    async openPullRequest(repo, body) { state.calls.push(['openPullRequest', body]); state.prs[9] = { state: 'open', merged: false, mergeSha: null, headSha: state.branches[body.head], mergeable: true, branch: body.head }; return { number: 9, url: 'https://git.forgegraf.com/gmackie/bob/pulls/9' }; },
+    async openPullRequest(repo, body) { state.calls.push(['openPullRequest', body]); state.prs[9] = { state: 'open', merged: false, mergeSha: null, headSha: state.branches[body.head], mergeable: true, branch: body.head }; return { number: 9, url: 'https://github.com/gmackie/bob/pull/9' }; },
     async pullRequest(repo, number) { return { ...state.prs[number] }; },
     async closePullRequest(repo, number, comment) { state.calls.push(['closePullRequest', number, comment]); state.prs[number].state = 'closed'; },
     async combinedStatus(repo, head) { return state.statuses[head] ?? { state: 'none', total: 0 }; },
@@ -76,7 +75,7 @@ function fakeForge(overrides = {}) {
       Object.assign(pr, { merged: true, state: 'closed', mergeSha: sha('e') });
       return { merged: true, mergeSha: sha('e') };
     },
-    async forgegraphApp() { return state.app; },
+    async catalogApp() { return state.app; },
     async containsCommit(repo, head, wanted) { return (state.ancestors[head] ?? []).includes(wanted); },
     async deployments() { return state.deployments; },
     async health() { return state.health; },
@@ -187,7 +186,7 @@ test('a moved head goes back to checks and a stale merge request fails', async t
   assert.equal(forge.state.calls.some(c => c[0] === 'merge'), false);
 });
 
-test('without publishedHead the branch is read from Forgejo and a PR is opened; nothing published blocks', async t => {
+test('without publishedHead the branch is read from GitHub and a PR is opened; nothing published blocks', async t => {
   const f = setup(t, { items: [item('item-1'), item('item-2')] }), forge = fakeForge();
   await succeed(f, { extra: {} });
   await pass(f, forge);
@@ -232,7 +231,7 @@ test('a dependency on merged readies the downstream item once the upstream merge
   assert.equal(getItem(f, 'item-2').state, 'ready');
 });
 
-test('completionTarget merged completes at merge; no ForgeGraph app blocks production verification', async t => {
+test('completionTarget merged completes at merge; no Atlas System blocks production verification', async t => {
   const f = setup(t, { items: [item('item-1', 'merged'), item('item-2', 'production')] }), forge = fakeForge();
   await succeed(f);
   for (let i = 0; i < 4; i++) await pass(f, forge);
@@ -245,10 +244,10 @@ test('completionTarget merged completes at merge; no ForgeGraph app blocks produ
   const snapshot = getItem(f, 'item-2');
   assert.equal(snapshot.state, 'deploying');
   assert.equal(snapshot.release.stage, 'blocked');
-  assert.match(snapshot.release.note, /No ForgeGraph app/);
+  assert.match(snapshot.release.note, /No Atlas System/);
 });
 
-test('rollback runs through ForgeGraph only for the recorded deployment', async t => {
+test('a recovery-capable port handles rollback only for the recorded deployment', async t => {
   const f = setup(t), forge = fakeForge();
   forge.state.deployments = [{ id: 'dep-1', status: 'active', historyStatus: 'active', commitSha: sha('e'), createdAt: '2026-11-15T12:05:00Z', storePath: null, versionId: 'v1' }];
   await succeed(f);
@@ -287,37 +286,12 @@ test('itemStateFor and repoSlug', () => {
   assert.equal(itemStateFor('merged', 'merged', 'review'), 'completed');
   assert.equal(itemStateFor('merged', 'production', 'review'), 'deploying');
   assert.equal(itemStateFor('blocked', 'production', 'review'), 'review');
-  assert.equal(repoSlug({ integrationId: 'forgegraph', repositoryId: 'gmackie/bob' }), 'gmackie/bob');
-  assert.equal(repoSlug({ integrationId: 'forgegraph', repositoryId: 'bob' }, { repositories: { bob: 'gmackie/bob' } }), 'gmackie/bob');
-  assert.equal(repoSlug({ integrationId: 'forgegraph', repositoryId: 'bob' }), null);
-  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'a/b' }), null);
+  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'gmackie/bob' }), 'gmackie/bob');
+  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'bob' }, { repositories: { bob: 'gmackie/bob' } }), 'gmackie/bob');
+  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'bob' }), null);
+  assert.equal(repoSlug({ integrationId: 'retired', repositoryId: 'a/b' }), null);
 });
 
-test('forgePort sends tokens only to configured hosts, never follows redirects, and maps Forgejo shapes', async () => {
-  const seen = [];
-  const transport = async (url, init) => {
-    seen.push({ url, auth: init.headers.authorization, redirect: init.redirect, method: init.method, body: init.body ? JSON.parse(init.body) : null });
-    if (url.endsWith('/branches/bob%2FBOB-1')) return Response.json({ commit: { id: sha('d') } });
-    if (url.includes('/commits/' + sha('d') + '/status')) return Response.json({ state: 'success', total_count: 2 });
-    if (url.endsWith('/pulls/7/reviews')) return new Response('{}', { status: 422 });
-    if (url.endsWith('/pulls/7/merge')) return new Response(null, { status: 200 });
-    if (url.endsWith('/pulls/7')) return Response.json({ state: 'closed', merged: true, merge_commit_sha: sha('e'), head: { sha: sha('d') } });
-    if (url.includes('/api/fg/apps/blder-bot/health')) return Response.json({ app: 'blder-bot', health: { production: { status: 'degraded' } } });
-    return new Response(null, { status: 404 });
-  };
-  const forge = forgePort({ forgejo: { instanceUrl: 'https://git.example', token: 'git-token' }, forgegraph: { baseUrl: 'https://fg.example', token: 'fg-token' }, fetch: transport });
-  assert.equal(await forge.branchHead('gmackie/bob', 'bob/BOB-1'), sha('d'));
-  assert.equal(await forge.branchHead('gmackie/bob', 'missing'), null);
-  assert.deepEqual(await forge.combinedStatus('gmackie/bob', sha('d')), { state: 'success', total: 2 });
-  assert.deepEqual(await forge.approve('gmackie/bob', 7, sha('d')), { approved: false, reason: 'approval refused (HTTP 422)' });
-  assert.deepEqual(await forge.merge('gmackie/bob', 7, sha('d')), { merged: true, mergeSha: sha('e') });
-  assert.equal(await forge.health('blder-bot', 'production'), 'degraded');
-  assert.equal(await forge.forgegraphApp('gmackie/bob'), null);
-  assert(seen.every(s => s.redirect === 'manual'));
-  assert(seen.filter(s => s.url.startsWith('https://git.example')).every(s => s.auth === 'token git-token'));
-  assert(seen.filter(s => s.url.startsWith('https://fg.example')).every(s => s.auth === 'Bearer fg-token'));
-  assert.deepEqual(seen.find(s => s.url.endsWith('/merge')).body, { Do: 'merge', head_commit_id: sha('d'), delete_branch_after_merge: true });
-});
 
 test('release facts move Kanbanger to review and done, never regressing a closed issue', async t => {
   const f = setup(t), forge = fakeForge();
@@ -441,17 +415,6 @@ test('a retry that publishes nothing new does not adopt the previous attempt\'s 
   assert.equal(getItem(f).release.headSha, sha('5'));
 });
 
-test('forgePort treats a 405 on an already merged PR as merged and ignores fork PRs', async () => {
-  const transport = async url => {
-    if (url.endsWith('/pulls/7/merge')) return new Response(null, { status: 405 });
-    if (url.endsWith('/pulls/7')) return Response.json({ state: 'closed', merged: true, merge_commit_sha: sha('e'), head: { sha: sha('d'), repo: { full_name: 'gmackie/bob' } } });
-    if (url.includes('/pulls?state=open')) return Response.json([{ number: 3, head: { ref: 'b', repo: { full_name: 'evil/bob' } }, base: { ref: 'master' } }, { number: 4, head: { ref: 'b', repo: { full_name: 'gmackie/bob' } }, base: { ref: 'master' } }]);
-    return new Response(null, { status: 404 });
-  };
-  const forge = forgePort({ forgejo: { instanceUrl: 'https://git.example', token: 't' }, fetch: transport });
-  assert.deepEqual(await forge.merge('gmackie/bob', 7, sha('d')), { merged: true, mergeSha: sha('e') });
-  assert.equal((await forge.findPullRequest('gmackie/bob', 'b', 'master')).number, 4);
-});
 
 /** CI fails on attempt-1's PR #7, then RetryItem supersedes it. Returns the new attempt id. */
 async function failAndRetry(f, forge) {
@@ -538,44 +501,6 @@ test('the PR title carries the issue key once', async t => {
   assert.equal(forge.state.calls.find(c => c[0] === 'openPullRequest')[1].title, 'BOB-1: Task 1');
 });
 
-test('forgePort closePullRequest closes, then comments best-effort, and errors carry only the HTTP status', async () => {
-  const seen = [];
-  let fail = {};
-  const transport = async (url, init) => {
-    seen.push({ url, method: init.method, auth: init.headers.authorization, redirect: init.redirect, signal: init.signal instanceof AbortSignal, body: init.body ? JSON.parse(init.body) : null });
-    const hit = Object.keys(fail).find(path => url.endsWith(path));
-    if (hit && fail[hit] === 'network') throw new TypeError('fetch failed');
-    if (hit) return new Response('{"message":"secret-token git-token leaked"}', { status: fail[hit], headers: { 'x-token': 'git-token' } });
-    if (url.endsWith('/issues/7/comments')) return Response.json({ id: 1 }, { status: 201 });
-    if (url.endsWith('/pulls/7')) return Response.json({ number: 7, state: 'closed' });
-    return new Response(null, { status: 404 });
-  };
-  const forge = forgePort({ forgejo: { instanceUrl: 'https://git.example/', token: 'git-token' }, fetch: transport });
-  assert.deepEqual(await forge.closePullRequest('gmackie/bob', 7, 'Superseded by attempt a2 (retry). Closed by Bob coordination.'), { comment: 'posted' });
-  assert.deepEqual(seen.map(s => [s.method, s.url, s.body]), [
-    ['PATCH', 'https://git.example/api/v1/repos/gmackie/bob/pulls/7', { state: 'closed' }],
-    ['POST', 'https://git.example/api/v1/repos/gmackie/bob/issues/7/comments', { body: 'Superseded by attempt a2 (retry). Closed by Bob coordination.' }],
-  ]);
-  assert(seen.every(s => s.redirect === 'manual' && s.signal && s.auth === 'token git-token'));
-
-  // A failed close throws (the driver retries) and does not comment.
-  fail = { '/pulls/7': 500 }; seen.length = 0;
-  const error = await forge.closePullRequest('gmackie/bob', 7, 'x').then(() => null, e => e);
-  assert.equal(error.message, 'close pull request: HTTP 500');
-  assert.equal(error.status, 500);
-  assert.doesNotMatch(JSON.stringify({ ...error, message: error.message, stack: error.stack }), /git-token|secret/);
-  assert.equal(seen.length, 1, 'no comment after a failed close');
-
-  // A refused or failed comment never undoes or blocks the close (production: a
-  // write:repository token without write:issue gets 403 on comments).
-  for (const [status, expected] of [[403, 'skipped (HTTP 403)'], [500, 'skipped (HTTP 500)'], ['network', 'skipped (network error)']]) {
-    fail = { '/issues/7/comments': status }; seen.length = 0;
-    const result = await forge.closePullRequest('gmackie/bob', 7, 'x');
-    assert.deepEqual(result, { comment: expected });
-    assert.doesNotMatch(JSON.stringify(result), /git-token|secret/);
-    assert.deepEqual(seen.map(s => s.method), ['PATCH', 'POST']);
-  }
-});
 
 test('a superseded PR is still closed when the comment is refused, and the skip is recorded', async t => {
   const f = setup(t);
@@ -728,4 +653,21 @@ for (const expired of [false, true]) test(`in-flight closure is repaired after r
   assert.equal(retired.outcome, 'skipped');
   assert.equal(retired.fact, 'rolled-back');
   assert.equal(issue.state.id, 'done', 'an old rollback cannot change the new attempt lifecycle');
+});
+
+test('external merge of a different head settles the pending operation and allows reconciliation', async t => {
+  const f = setup(t, { autoMerge: false }), forge = fakeForge();
+  await succeed(f);
+  await pass(f, forge); await pass(f, forge);
+  const op = call(f.service, 'RequestRelease', { contractVersion: '1', commandId: 'merge-race',
+    attemptId: 'attempt-1', action: 'merge', sourceRevision: sha('d') });
+  Object.assign(forge.state.prs[7], { merged: true, headSha: sha('8'), mergeSha: sha('9') });
+  await pass(f, forge);
+  assert.equal(getItem(f).release.stage, 'blocked');
+  const failed = f.service.call('GetOperation', query(op.operationId));
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.error.code, 'RevisionConflict');
+  assert.equal(JSON.parse(releaseOf(f, 'attempt-1').data).command, null);
+  call(f.service, 'RequestRelease', { contractVersion: '1', commandId: 'retry-review',
+    attemptId: 'attempt-1', action: 'open-pr', sourceRevision: sha('d') });
 });

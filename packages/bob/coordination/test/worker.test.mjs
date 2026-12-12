@@ -11,7 +11,7 @@ import { kanbangerClient } from '../runtime/kanbanger.mjs';
 import { runWorker } from '../runtime/worker.mjs';
 import { fakeKanbanger, projectId, issueUuid, states } from './fixtures/fake-kanbanger.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'BOB', projectId };
 const context = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project] };
 const request = planId => ({ contractVersion: '1', requestId: 'request-1', attemptId: 'attempt-1', itemId: 'item-1', planId, planVersion: 2, issueSnapshotRef: 'snapshot', target, work: { title: 'Task', instructions: 'Do work', acceptanceCriteria: ['Check result'] }, workspace: { baseRevision: 'a'.repeat(40), branch: 'BOB-54' }, executionProfileId: 'pistache' });
@@ -69,8 +69,10 @@ test('bob-coordinate-worker logs JSON per step and exits cleanly on SIGTERM', as
   writeFileSync(files.context, JSON.stringify(context));
   writeFileSync(files.bindings, JSON.stringify([{ target, baseUrl: `http://127.0.0.1:${environment.address().port}`, authToken: 'environment-secret-token' }]));
   writeFileSync(files.kanbanger, JSON.stringify({ endpoint: fake.endpoint, tokenEnv: 'BOB_TEST_KANBANGER_TOKEN', integrationId: 'kanbanger' }));
+  const release = join(dir, 'release.json');
+  writeFileSync(release, JSON.stringify({ github: { token: 'github-fixture-token' } }));
   const child = spawn(process.execPath, [new URL('../runtime/worker.mjs', import.meta.url).pathname, '--database', database, '--context', files.context, '--bindings', files.bindings, '--kanbanger', files.kanbanger, '--interval-ms', '50'],
-    { env: { ...process.env, BOB_TEST_KANBANGER_TOKEN: fake.token }, stdio: ['ignore', 'pipe', 'pipe'] });
+    { env: { ...process.env, BOB_RELEASE_CONFIG: release, BOB_TEST_KANBANGER_TOKEN: fake.token }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   const delivered = new Promise(resolve => child.stdout.on('data', chunk => {
@@ -84,7 +86,7 @@ test('bob-coordinate-worker logs JSON per step and exits cleanly on SIGTERM', as
   const lines = stdout.trim().split('\n').map(line => JSON.parse(line));
   assert(lines.some(line => line.step === 'dispatch' && line.outcome === 'dispatched' && line.attemptId === body.attemptId));
   assert.equal(lines.at(-1).step, 'stop');
-  for (const secret of [fake.token, 'environment-secret-token']) assert(!(stdout + stderr).includes(secret));
+  for (const secret of [fake.token, 'environment-secret-token', 'github-fixture-token']) assert(!(stdout + stderr).includes(secret));
   const c = new ExecutionCoordinator({ database, context }); t.after(() => c.close());
   assert.equal(c.attempt(body.attemptId).state, 'admitted');
   assert.equal(c.db.prepare("SELECT status FROM coordination_issue_effect").get().status, 'delivered');
@@ -99,7 +101,7 @@ test('edge failure does not stop dispatch or leak its exception', async () => {
   assert(!JSON.stringify(lines).includes('SECRET'));
 });
 
-test('continues sending edge updates while PR refresh is waiting for Forgejo', async () => {
+test('continues sending edge updates while PR refresh is waiting for GitHub', async () => {
   const controller = new AbortController();
   const mirrorPending = Promise.withResolvers();
   const nextEdgeFlush = Promise.withResolvers();

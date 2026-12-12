@@ -1,4 +1,4 @@
-import { currentPolicy, resolveRun } from './agent-sdlc.mjs';
+import { currentPolicy, githubRepository, resolveRun } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -262,8 +262,10 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
   async function setIssueState(commandId, { issueId, target }) {
     const kanbanger = issues.kanbanger;
     const issue = await kanbanger.resolveIssue(issueId);
-    if (principal.context.agentSdlc !== undefined && (target === 'done' || issue.id !== issueId ||
-        policyProjectFor(principal.context, issue)?.workspaceId !== principal.context.workspaceId)) {
+    if (issue.id !== issueId || !policyProjectFor(principal.context, issue)) {
+      return failure(commandId, 'Forbidden', 'The issue is outside the workspace policy');
+    }
+    if (principal.context.agentSdlc !== undefined && target === 'done') {
       return failure(commandId, 'Forbidden', 'Managed completion requires independent acceptance in Kanbanger');
     }
     const state = pickWorkflowState(await kanbanger.workflowStates(issue.team.id), target);
@@ -296,21 +298,25 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
     if (!node) return failure(commandId, 'IssueNotFound', 'Kanbanger issue not found', false);
     if (['completed', 'canceled'].includes(node.state?.type)) return failure(commandId, 'InvalidTransition', 'The issue is already closed', false);
     const project = policyProjectFor(policy, node);
-    if (!project) return failure(commandId, 'Forbidden', "The issue's project is outside the coordinator policy", false);
+    if (!project || node.id !== issueId) return failure(commandId, 'Forbidden', "The issue's project is outside the coordinator policy", false);
     const repositories = { ...(policy.release?.repositories ?? {}), ...(issues.repositories ?? {}) };
     const itemId = `issue-${node.identifier}-${h.slice(0, 12)}`;
     const issueRef = { integrationId: 'kanbanger', workspaceId: project.workspaceId, teamId: project.teamId, projectId: project.projectId, issueId: node.id, identifier: node.identifier };
     if (managed) {
-      if (node.id !== issueId || project.workspaceId !== policy.workspaceId) return failure(commandId, 'Forbidden', 'Issue identity mismatch');
       const run = await resolveRun({ policy: currentPolicy(principal, issues.readPolicy), node, runtime, expectedVersion, actor, kanbanger, forge, repositories });
       const operation = await principal.assignRun({ ...run, h, itemId, issue: issueRef, actor,
         branch: dispatchBranch(node.identifier, node.title) + '-' + h.slice(0, 8) });
       issues.mirror?.refresh(issueId);
       return { commandId, ok: true, operation };
     }
-    const target = (policy.targets ?? []).find(t => t.repository?.integrationId === 'forgegraph');
-    const repo = target && (dispatch.repository ?? repositories[target.repository.repositoryId] ?? (target.repository.repositoryId.includes('/') ? target.repository.repositoryId : null));
-    if (!target || !repo) return failure(commandId, 'NotSupported', 'No ForgeGraph target with a known repository in the coordinator policy', false);
+    // Dispatch may narrow the trusted targets, never substitute another repository.
+    const matches = policy.targets.filter(t => {
+      const repo = githubRepository(t.repository, repositories);
+      return repo && (!dispatch.repository || repo === dispatch.repository);
+    });
+    if (matches.length !== 1) return failure(commandId, 'NotSupported', 'Dispatch requires one unambiguous GitHub target in the coordinator policy', false);
+    const [target] = matches;
+    const repo = githubRepository(target.repository, repositories);
     const issueSnapshotRef = `kanbanger:${node.identifier}:${h.slice(0, 12)}`;
     const admit = (name, body, key) => (principal.admit ?? principal.call).call(principal, name, { contractVersion: '1', ...body }, { idempotencyKey: key, actor });
     const created = await admit('CreatePlan', { commandId: `dispatch-${h}-create`, plan: { items: [{ itemId, issue: issueRef, target, issueSnapshotRef, completionTarget: 'production' }], dependencies: [], concurrencyLimit: 1 } }, `dispatch-${h}-create`);

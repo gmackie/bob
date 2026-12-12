@@ -1,0 +1,29 @@
+name: Bob coordination
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/bob-coordination.yml'
+      - 'packages/bob/coordination/**'
+      - 'deploy/coordination/**'
+permissions:
+  contents: read
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/bob/coordination
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test && npm run typecheck
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm test
+        working-directory: packages/bob/coordination/cloudflare

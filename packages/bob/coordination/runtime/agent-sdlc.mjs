@@ -10,7 +10,17 @@ const routes = new Set(['t3', 'cloudflare']);
 export const sha = value => 'sha256:' + digest(value);
 export const contentDigest = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 
-function authorization(policy, node) {
+/** Only opaque IDs may be mapped. A qualified target already pins its repository. */
+export function githubRepository(repository, repositories = {}) {
+  const key = repository?.repositoryId;
+  if (repository?.integrationId !== 'github' || !id(key) || !repositories) return null;
+  const repo = Object.hasOwn(repositories, key) ? repositories[key] : key;
+  if (key.includes('/') && repo !== key) return null;
+  return typeof repo === 'string' && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/.test(repo) &&
+    !/^\.{1,2}$/.test(repo.split('/')[1]) ? repo : null;
+}
+
+function authorization(policy, node, repositories) {
   if (!Array.isArray(policy.agentSdlc)) return null;
   const matches = policy.agentSdlc.filter(g => g?.issueId === node.id);
   const [grant] = matches;
@@ -25,7 +35,7 @@ function authorization(policy, node) {
   const seen = new Set(), targets = new Set();
   for (const route of grant.routes) {
     if (!routes.has(route?.runtime) || seen.has(route.runtime) || !id(route.executionProfileId) ||
-        !id(route.profileRevision) || targets.has(canonical(route.target)) || route.target?.repository?.integrationId !== 'forgegraph' ||
+        !id(route.profileRevision) || targets.has(canonical(route.target)) || !githubRepository(route.target?.repository, repositories) ||
         !policy.targets.some(target => canonical(target) === canonical(route.target))) return null;
     seen.add(route.runtime);
     targets.add(canonical(route.target));
@@ -33,8 +43,8 @@ function authorization(policy, node) {
   return grant;
 }
 
-export function offeredRuntimes(policy, node) {
-  const grant = authorization(policy, node);
+export function offeredRuntimes(policy, node, repositories = policy?.release?.repositories) {
+  const grant = authorization(policy, node, repositories);
   return grant && String(Date.parse(node.updatedAt)) === grant.expectedVersion
     ? grant.routes.map(route => route.runtime) : [];
 }
@@ -65,7 +75,7 @@ export function resolveRun(options) {
 }
 
 async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbanger, forge, repositories = {} }, guideVersion) {
-  const grant = authorization(policy, node);
+  const grant = authorization(policy, node, repositories);
   const route = grant?.routes.find(route => route.runtime === runtime);
   if (!route || !text(actor, 200)) fail('Forbidden', 'No current grant for this issue and runtime', 403);
   if (node.archivedAt || ['completed', 'canceled'].includes(node.state?.type) ||
@@ -74,8 +84,8 @@ async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbang
   }
   const { target, executionProfileId, profileRevision } = route;
   const workspaceId = policy.workspaceId;
-  const repo = repositories[target.repository.repositoryId] ?? target.repository.repositoryId;
-  if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || repo.split('/').some(x => /^\.{1,2}$/.test(x))) fail('TargetMismatch', 'No registered repository');
+  const repo = githubRepository(target.repository, repositories);
+  if (!repo) fail('TargetMismatch', 'No registered repository');
   const raw = await kanbanger.readIntent(workspaceId, grant);
   if (typeof raw !== 'string' || contentDigest(raw) !== grant.digest) fail('VersionConflict', 'Intent digest changed');
   let document;
@@ -106,7 +116,7 @@ async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbang
     intent, runtime, target, executionProfileId, profileRevision, expiresAt,
     ...(guideVersion === 1 ? { turnGuideVersion: guideVersion } : {}),
     actor: { ...scope, provider: 'bob', kind: 'principal', id: actor },
-    source: { subject: { ...scope, provider: 'forgegraph', kind: 'repository', id: target.repository.repositoryId },
+    source: { subject: { ...scope, provider: 'github', kind: 'repository', id: target.repository.repositoryId },
       revision: grant.baseRevision },
     repository: repo, projectId: grant.projectId, teamId: grant.teamId, workDigest: sha(work),
   };
