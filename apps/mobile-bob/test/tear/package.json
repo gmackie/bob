@@ -1,0 +1,15 @@
+{
+  "name": "@bob/mobile-chat-tear",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "test:tear": "tear test --jobs 1",
+    "replay:voice": "tear test --jobs 1 voice.tear.ts --test voice-barge-in --replay tpbt1_VFBCVAEBKF0RD4F5daICAAECAAAAAQACAAAAAQAAAAEAAgDzRuk2 --twice",
+    "replay:outbox": "tear test --jobs 1 outbox.tear.ts --test chat-outbox --replay tpbt1_VFBCVAEB4gU53tq262QEAAADAAAAAQACAAAAAwAAAAEAAgAAAAMAAAABAAIAAAAEAAAAAgECAAIEAJ1ViLw --twice"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "0.3.1",
+    "uuid": "14.0.3"
+  }
+}
