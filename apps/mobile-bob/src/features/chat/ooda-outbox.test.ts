@@ -188,6 +188,54 @@ describe("OODA conversation outbox", () => {
     });
   });
 
+  it.each([1, -1])(
+    "blocks later turns across flushes and restart until retry (clock step %i ms)",
+    async (clockStep) => {
+      const { storage } = memoryStorage();
+      const delivered: string[] = [];
+      let online = false;
+      let time = Date.UTC(2026, 11, 12);
+      const options = {
+        storage,
+        now: () => {
+          time += clockStep;
+          return new Date(time).toISOString();
+        },
+        createId: ids("first", "c1", "second", "c2", "other", "c3"),
+        appendEvent: async (input: AppendConversationEventInputV1) => {
+          if (!online) throw Object.assign(new Error("offline"), { status: 503 });
+          delivered.push(input.idempotencyKey);
+          return deliveryResult(input);
+        },
+      };
+      const outbox = new OodaConversationOutbox(options);
+      const thread = { conversationId: "one", branchId: "main" };
+      const first = await outbox.enqueueTurn({ ...thread, text: "First" });
+      await outbox.enqueueTurn({ ...thread, text: "Second" });
+      for (let i = 0; i < 3; i++) await outbox.flush();
+
+      online = true;
+      await outbox.enqueueTurn({ ...thread, conversationId: "two", text: "Independent" });
+      await outbox.flush();
+      expect(delivered).toEqual(["other"]);
+
+      const restored = new OodaConversationOutbox(options);
+      await restored.hydrate();
+      await restored.flush();
+      expect(delivered).toEqual(["other"]);
+      expect(restored.snapshot()).toMatchObject([
+        { id: "first", status: "failed", attempts: 3 },
+        { id: "second", status: "queued", attempts: 0 },
+      ]);
+
+      await restored.retry(first.id);
+      await restored.flush();
+      await restored.flush();
+      expect(delivered).toEqual(["other", first.idempotencyKey, "second"]);
+      expect(restored.snapshot()).toEqual([]);
+    },
+  );
+
   it("coalesces concurrent flushes so an idempotency key is sent once", async () => {
     const persisted = memoryStorage();
     let release: (() => void) | undefined;

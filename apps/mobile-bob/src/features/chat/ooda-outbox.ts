@@ -196,15 +196,17 @@ export class OodaConversationOutbox {
   private async flushInternal(): Promise<OodaOutboxDeliveryReceipt[]> {
     const receipts: OodaOutboxDeliveryReceipt[] = [];
     const blockedConversations = new Set<string>();
-    const pendingIds = this.items
-      .filter((item) => item.status === "queued")
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map((item) => item.id);
+    // The persisted array is in acceptance order, even if the device clock changes.
+    const pendingIds = this.items.map((item) => item.id);
 
     for (const id of pendingIds) {
       const item = this.items.find((candidate) => candidate.id === id);
-      if (item?.status !== "queued") continue;
-      if (blockedConversations.has(item.conversationId)) continue;
+      if (!item || blockedConversations.has(item.conversationId)) continue;
+      // A failed turn stays at the head of its conversation until manual retry.
+      if (item.status !== "queued") {
+        blockedConversations.add(item.conversationId);
+        continue;
+      }
 
       item.status = "syncing";
       item.attempts += 1;
