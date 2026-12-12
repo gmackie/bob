@@ -17,6 +17,7 @@ export interface OodaTtsPlayer {
 export class OodaTtsController {
   private activeEventId: string | null = null;
   private rate: OodaTtsPlaybackRate = 1;
+  private requestId = 0;
 
   constructor(
     private readonly player: OodaTtsPlayer,
@@ -38,21 +39,40 @@ export class OodaTtsController {
     this.player.setPlaybackRate(rate, "medium");
   }
 
-  async stop(): Promise<void> {
+  cancelPending(): void {
+    this.requestId++;
+  }
+
+  stop(): Promise<void> {
+    this.cancelPending();
+    return this.pauseAndRewind();
+  }
+
+  private async pauseAndRewind(): Promise<void> {
     this.player.pause();
     await this.player.seekTo(0);
   }
 
+  /** A stop or newer Listen can supersede either the seek or the grant. */
   async play(
     eventId: string,
     requestMode: OodaTtsRequestMode = "manual",
-  ): Promise<void> {
-    await this.stop();
-    const source = await this.requestSource(eventId, requestMode);
-    this.player.replace(source);
-    this.player.setPlaybackRate(this.rate, "medium");
-    this.activeEventId = eventId;
-    this.player.play();
+  ): Promise<boolean> {
+    const requestId = ++this.requestId;
+    try {
+      await this.pauseAndRewind();
+      if (requestId !== this.requestId) return false;
+      const source = await this.requestSource(eventId, requestMode);
+      if (requestId !== this.requestId) return false;
+      this.player.replace(source);
+      this.player.setPlaybackRate(this.rate, "medium");
+      this.player.play();
+      this.activeEventId = eventId;
+      return true;
+    } catch (error) {
+      if (requestId !== this.requestId) return false;
+      throw error;
+    }
   }
 
   async replay(): Promise<void> {
