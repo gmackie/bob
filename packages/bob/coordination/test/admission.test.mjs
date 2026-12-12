@@ -9,7 +9,7 @@ import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { Coordinator, supportedOperations } from '../runtime/coordinator.mjs';
 
-const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'gmacko', actorId: 'graham', targets: [target], issueProjects: [project] };
 const request = (commandId = 'create-1', itemId = 'item-1') => ({ contractVersion: '1', commandId, plan: { items: [{ itemId, issue: { ...project, issueId: 'issue-43' }, target, issueSnapshotRef: 'snapshot-43', completionTarget: 'production' }], dependencies: [], concurrencyLimit: 2 } });

@@ -215,36 +215,21 @@ cancellation remains unimplemented; no execution receipt closes a production iss
 
 A succeeded receipt for a review-ready, merged or production item opens a row in
 `coordination_release` (storage version 6) in the receipt transaction and
-projects it as `ItemSnapshot.release`. The worker, started with `--release`,
-carries it forward one step per pass (`runtime/release.mjs`, Forgejo and
-ForgeGraph through `runtime/forge-port.mjs`):
+projects it as `ItemSnapshot.release`. The opt-in worker advances one stage per pass using GitHub, Atlas and Runway.
 
-| Stage | Item state | Moves on when |
-| --- | --- | --- |
-| `awaiting-publish` | validating | the branch head is known: the receipt's `publishedHead` (T3 pushed it), else the branch on Forgejo. The PR from the receipt is used, else an open PR for the branch, else one is opened. 15 min without a branch, or a `publishSkippedReason`, blocks. |
-| `checks-running` | validating | Forgejo's combined status for the exact head is `success` with at least one status (→ `review-ready`, milestone `review-ready`), or `failure`/`error` (→ `checks-failed`, item `failed`; RetryItem starts a new attempt). 30 min with no status blocks. |
-| `review-ready` | review | the plan's `autoMerge` (else the policy's `release.autoMergeDefault`) is on, or a RequestRelease `merge` names the current head: approve at the head (a refused self-approval is noted, not fatal), then merge with `head_commit_id` (milestone `merged`). A moved head goes back to `checks-running`. A PR merged by hand is followed. |
-| `merged` | completed (target merged) or deploying | the repository's `.forgegraph.yaml` names an app; without one the release blocks. |
-| `deploying` | deploying | a ForgeGraph production deployment that is `active` contains the merge commit (equal, or among the head's 200 newest ancestors) has a nonempty artifact reference, remains active across the health read, and app health is `healthy` (→ `production-verified`, item completed, milestone `production-verified`). A failed deployment, or none after 3 h, blocks. |
+| Stage | Evidence and next action |
+| --- | --- |
+| `awaiting-publish` | Resolve the published branch on GitHub. Find or open a pull request into the default branch. A retry cannot adopt an earlier attempt's head. |
+| `checks-running` | Require successful check runs and commit statuses on the tracked SHA. Empty or incomplete results cannot certify production. |
+| `review-ready` | A merge requires the current revision, an independent approval and fresh green checks. Auto-merge applies only to the trusted published head. A moved head requires fresh review. Keep branch protection enabled. |
+| `merged` | For production targets, resolve the upstream repository against the workspace's Backstage System. Missing bindings block the release. |
+| `deploying` | Verify the operator-pinned flight, its staging and production clearances and exact merge SHA. Compare the serving version before and after a separate health read. Record the live production receipt ID, immutable artifact digest and verification time before completing the item. |
+| `blocked` | Reconcile the binding, evidence or pending operation. Use `RequestRelease open-pr` to retry the blocked stage. |
 
-autoMerge only merges the head the environment published (or the first head
-found on the branch); a head pushed by anyone else needs an explicit
-RequestRelease merge naming it. A retry ignores heads earlier attempts
-published. Only the deployment live in production now counts as evidence; one
-replaced by a rollback never does.
-
-Safety assumption: "green" is Forgejo's combined status, which is only as
-complete as the statuses posted so far. Repositories run with autoMerge should
-make their CI checks required in branch protection, so a fast early status
-cannot stand in for the full run. Review and merge milestones stay true when a head later moves. An explicit
-rollback revokes the production milestone and returns unadmitted dependents
-from ready to pending. Previously admitted execution is not interrupted.
-
-`blocked` keeps the item's state with a `note`. `RequestRelease open-pr`
-retries publishing, or resumes a blocked release at the stage it blocked in; `RequestDeployment rollback` (tier 3 on the edge) rolls the
-recorded deployment back through ForgeGraph and blocks the release. Commands
-stay `accepted` until the worker carries them out. A superseded or cancelled
-attempt's release is retired.
+The release driver reads production evidence. Only Runway can execute a
+promotion. A rollback command returns `NotSupported`. Use a separately
+authorized recovery flight and reconcile the active version and issue state.
+A superseded or cancelled attempt's release is retired.
 
 Retries (BOB-88): RetryItem gives the new attempt its own branch, the item's
 first attempt's branch plus `-a<N>` (N is the attempt's 1-based number for the
@@ -254,9 +239,8 @@ created. The superseded attempt's release becomes due at once; the driver
 retires it and, on the next pass, re-reads the PR it recorded: an open,
 unmerged PR is closed, then gets a comment (`Superseded by attempt <id>
 (retry). Closed by Bob coordination.`); a merged or already closed PR is left
-alone. The comment is best-effort: Forgejo needs `write:issue` for PR comments,
-and a release token scoped only to `write:repository` gets HTTP 403, so the
-close goes ahead and `comment: "skipped (HTTP 403)"` is recorded. The outcome is
+alone. A failed comment does not undo the close.
+The outcome is
 recorded on the release (`supersededPullRequest`) so it happens once; a failed
 close keeps the release retired and retries with back-off.
 Cancellation alone never closes a PR. PR titles carry the issue key once: a
@@ -380,7 +364,7 @@ FindExecution before any replay, unknown state on ambiguity), then drains up to
 off exponentially with jitter up to 60 s. Each step prints one JSON line
 (`start`, `dispatch`, `drain`, `stop`) to stdout; tokens never appear in logs.
 SIGTERM/SIGINT stop the loop after the current step settles its lease, then the
-database closes. The worker records no receipts. Without `--release` it does not
+database closes. The worker records no receipts. Without release configuration it does not
 validate, merge, deploy or close issues; with it, it runs the release driver
 after the drain (see "Releases").
 
@@ -390,8 +374,9 @@ Config files, all operator-owned:
   With Kanbanger, `teamId` is the team UUID or key and `projectId` the project UUID.
 - `environment-bindings.json`: `[{ target: ExecutionTarget, baseUrl, authToken? }]`.
 - `kanbanger.json`: shown above.
-- `release.json` (optional, BOB-82): `{ forgejo: { instanceUrl, token, reviewToken? }, forgegraph?: { baseUrl, token }, repositories?: { "<repositoryId>": "owner/repo" } }`.
-  https only. The Forgejo token needs repository read/write on the target repositories (branches, PRs, merge); `reviewToken`, if set, approves as a different user. The ForgeGraph token reads deployments and health and can roll back. `policy.json` may carry `release: { autoMergeDefault, repositories }`.
+- `release.json` (optional) follows [the hosted release guide](HOSTED-RELEASE.md).
+  Set `BOB_RELEASE_CONFIG` to the private file path or pass `--release` explicitly.
+  The CLI option takes precedence. Leave both unset to disable the driver.
 
 ### Flightdeck lifecycle export (BOB-62)
 
@@ -445,7 +430,7 @@ a nonempty store path or version ID, and healthy production health. A second
 deployment read checks that deployment identity, revision and artifact did not
 change during the health read. The durable issue effect retains the deployed
 revision, artifact, health and verification time alongside attempt/PR/deployment
-links. This is an observation across APIs, not an atomic ForgeGraph health receipt.
+links. This is an observation across APIs, not a Runway production receipt.
 A queued closure is skipped if its attempt or verified deployment is no longer
 current. Explicit rollback removes production readiness and queues reopening.
 Issue effects serialize by integration/workspace/issue identity while a delivery

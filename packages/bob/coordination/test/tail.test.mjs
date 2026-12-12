@@ -9,7 +9,7 @@ import { tailRelay, tailLines, pendingInputFrom, sanitizeText, TAIL_LIMITS } fro
 import { inputCommandId } from '../runtime/input.mjs';
 import { fakeT3 } from './fixtures/fake-t3.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'edge-principal', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob' };
 const call = (c, name, body, extra = {}) => c.call(name, { contractVersion: '1', ...body }, { idempotencyKey: body.commandId ?? body.requestId, ...extra });
