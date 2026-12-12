@@ -30,7 +30,7 @@ function fail(message: string, code: "CONFLICT" | "FORBIDDEN" = "CONFLICT"): nev
   throw new TRPCError({ code, message });
 }
 function segment(id: string) {
-  if (!id || id === "." || id === ".." || /[\/\\]/.test(id)) fail("Invalid KanBanger identifier.");
+  if (!id || id === "." || id === ".." || /[/\\]/.test(id)) fail("Invalid KanBanger identifier.");
   return encodeURIComponent(id);
 }
 function query(fields: Record<string, string | undefined>) {

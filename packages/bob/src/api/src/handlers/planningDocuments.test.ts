@@ -8,6 +8,17 @@ function context(role: string | undefined, linearApiUrl: string) {
       workspaceMembers: { findFirst: vi.fn(async () => (role ? { role } : undefined)) },
       workspaceIntegrations: { findFirst: vi.fn(async () => ({ apiKey: "secret", linearApiUrl })) },
       projects: { findMany: vi.fn(async () => []) },
+      workItems: {
+        findMany: vi.fn(async () => [
+          { id: "missing", externalId: null, title: "Unlinked", sourceMetadata: null },
+          {
+            id: "linked",
+            externalId: "00000000-0000-4000-8000-000000000001",
+            title: "Release",
+            sourceMetadata: { trackerIdentifier: "BOB-1" },
+          },
+        ]),
+      },
     },
   };
   return { db, ctx: { db, userId: "member" } as unknown as HandlerContext };
@@ -41,4 +52,18 @@ it("checks the Bob role even when the key can write", async () => {
       resolved: true,
     }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+it("omits work items without a KanBanger ID from link choices", async () => {
+  const { ctx } = context("member", "https://kb.example/graphql");
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ data: { organization: { id: "remote" } } }),
+  );
+  try {
+    await expect(
+      planningDocuments(ctx, { op: "issues", workspaceId: "bob", search: "" }),
+    ).resolves.toEqual({ type: "choices", items: [{ id: "linked", name: "BOB-1 · Release" }] });
+  } finally {
+    request.mockRestore();
+  }
 });

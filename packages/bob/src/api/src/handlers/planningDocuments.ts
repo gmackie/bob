@@ -55,13 +55,14 @@ export async function planningDocuments({ db, userId }: HandlerContext, input: D
           columns: { id: true, title: true, externalId: true, sourceMetadata: true },
           limit: 40,
         });
-        return rows.map((row) => {
+        return rows.flatMap((row) => {
+          if (!row.externalId) return [];
           const identifier = (row.sourceMetadata as { trackerIdentifier?: string } | null)
             ?.trackerIdentifier;
           return {
             id: row.id,
             name: (identifier ? identifier + " · " : "") + row.title,
-            externalId: row.externalId!,
+            externalId: row.externalId,
           };
         });
       },

@@ -62,7 +62,9 @@ it("maps projects and credentials and hides private and foreign documents", asyn
     redirect: "error",
     headers: { Authorization: "secret" },
   });
-  const [url, init] = config.send.mock.calls[2]!;
+  const call = config.send.mock.calls[2];
+  if (!call) throw new Error("Expected a KanBanger documents request");
+  const [url, init] = call;
   expect(url).toContain("/api/workspaces/remote/documents?");
   expect(new URL(url).searchParams.get("projectId")).toBe("project");
   expect(new URL(url).searchParams.get("search")).toBe("a & b");
@@ -143,7 +145,9 @@ it("uses the mapped project and never forwards extra create properties", async (
     documentId: "d",
     revisionId: "r1",
   });
-  const [url, init] = config.send.mock.calls[1]!;
+  const call = config.send.mock.calls[1];
+  if (!call) throw new Error("Expected a KanBanger documents request");
+  const [url, init] = call;
   expect(url).toBe("https://tasks.example/api/workspaces/remote/documents");
   expect(JSON.parse(String(init.body))).toEqual({
     projectId: "project",
