@@ -12,7 +12,6 @@ import {
   DEFAULT_DEVICE_SIZES,
   DEFAULT_IMAGE_SIZES,
 } from "vinext/server/image-optimization";
-import type { ImageConfig } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { mcpSdlcEnv } from "../src/server/mcp/sdlc";
 import { runWithDb } from "../src/lib/db-client-lazy";
@@ -110,7 +109,7 @@ interface ExecutionContext {
 // optimization endpoint on the client side (served directly, no proxy).
 // To route SVGs through the optimizer (with security headers), set
 // dangerouslyAllowSVG: true in next.config.js and uncomment below:
-// const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
+// const imageConfig = { dangerouslyAllowSVG: true };
 
 export default Sentry.withSentry(
   (env: Record<string, unknown> | undefined) => getSentryOptions(env),
@@ -126,20 +125,23 @@ export default Sentry.withSentry(
     ): Promise<void> => {
       const runtimeEnv = (rawEnv ?? {}) as Env;
       applyRuntimeIntegrationEnv(rawEnv);
-      const autoDrainOn =
+      // One owner for the whole deployment. Individual switches may only
+      // narrow the legacy driver's work, including default-on reconciliation.
+      const legacy = runtimeEnv.BOB_AUTOMATION_OWNER === "legacy";
+      const autoDrainOn = legacy &&
         String(runtimeEnv.BOB_AUTO_DRAIN_ENABLED ?? "") === "true";
       // Review is done by a runner agent (dispatchReviewSession), not a model
       // API — so this no longer requires ANTHROPIC_API_KEY.
-      const autoMergeOn =
+      const autoMergeOn = legacy &&
         String(runtimeEnv.BOB_AUTO_MERGE_ENABLED ?? "") === "true";
       // Checklist-driven execution driver. Dark by default (off): flip
       // BOB_ADVANCE_CHECKLIST_ENABLED=true to roll it out, same lever as the
       // other drivers — no redeploy needed to disable.
-      const advanceChecklistOn =
+      const advanceChecklistOn = legacy &&
         String(runtimeEnv.BOB_ADVANCE_CHECKLIST_ENABLED ?? "") === "true";
       // Deploy-stage tracker: reads Forgejo Actions + ForgeGraph deployment
       // evidence for each merge and writes it back to the card/work item.
-      const deployTrackingOn =
+      const deployTrackingOn = legacy &&
         String(runtimeEnv.BOB_DEPLOY_TRACKING_ENABLED ?? "") === "true";
       // Keep the Linear backlog fresh server-side (default on) — the sync was
       // webhook-only, so new Linear tasks stopped reaching Bob when the webhook
@@ -497,7 +499,7 @@ export default Sentry.withSentry(
         // Runs before auto-merge so a PR recorded here is reviewed this tick.
         // Default on; BOB_TRACKER_PR_RECONCILE_ENABLED=false turns it off.
         if (
-          String(runtimeEnv.BOB_TRACKER_PR_RECONCILE_ENABLED ?? "true") !== "false"
+          legacy && String(runtimeEnv.BOB_TRACKER_PR_RECONCILE_ENABLED ?? "true") !== "false"
         ) {
           try {
             const { db } = await import("@bob/db/client");

@@ -9,6 +9,7 @@
 // commit is reviewed once; a new push re-reviews.
 //
 // Env:
+//   BOB_AUTOMATION_OWNER  must be legacy even for dry runs (they post reviews)
 //   FORGEJO_TOKEN   (required)  gmackie token for the Forgejo API
 //   REAPER_DRY_RUN  ("true"|"false", default "true")  review+post verdict, never merge
 //   REAPER_MAX      (default 8)  max PRs to process per run (paces review time + merges)
@@ -18,6 +19,11 @@ import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+if (process.env.BOB_AUTOMATION_OWNER !== "legacy") {
+  console.log("[pr-reaper] legacy automation paused");
+  process.exit(0);
+}
 
 const BASE = "https://git.forgegraf.com";
 const OWNER = "gmackie";
