@@ -12,7 +12,7 @@ import { createClient } from '../generated/client.mjs';
 import { issueQuery, signedIssueResolver } from '../runtime/kanbanger.mjs';
 
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'team', projectId: 'project' };
-const target = { environmentId: 'runtime', projectId: 'checkout', repository: { integrationId: 'forgegraph', repositoryId: 'example/service' } };
+const target = { environmentId: 'runtime', projectId: 'checkout', repository: { integrationId: 'github', repositoryId: 'example/service' } };
 const policy = { workspaceId: project.workspaceId, actorId: 'workload', targets: [target], issueProjects: [project] };
 const issue = { ...project, issueId: '00000000-0000-4000-8000-000000000001', identifier: 'EX-1', url: 'https://tracker.example/issue/EX-1' };
 const endpoint = 'https://tracker.example/api/workspaces/workspace/projects/project/reporter/v1/graphql';

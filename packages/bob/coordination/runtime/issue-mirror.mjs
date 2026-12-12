@@ -1,8 +1,9 @@
-import { offeredRuntimes } from './agent-sdlc.mjs';
+import { githubPort } from './github-port.mjs';
+import { githubRepository, offeredRuntimes } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 /**
- * BOB-99: mirrors every open Kanbanger issue onto Bob's SDLC edge, with each issue's Forgejo
+ * BOB-99: mirrors every open Kanbanger issue onto Bob's SDLC edge, with each issue's GitHub
  * pull request (CI checks, merged). The shape it posts is IssueBatch / TrackedIssue in
  * packages/bob/src/sdlc-view/src/issues.ts; keep the two in step.
  *
@@ -11,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
  * Done/Canceled from the last 24 h) every fullSyncMs, ending with `complete: { ids }` so the
  * edge drops what Kanbanger no longer lists. Only issues whose version changed are posted.
  *
- * Read-only towards Kanbanger and Forgejo. State lives in its own tables in the edge
+ * Read-only towards Kanbanger and GitHub. State lives in its own tables in the edge
  * checkpoint database, never in the coordinator's. Logs counts only: no titles, tokens or
  * user ids.
  */
@@ -30,7 +31,6 @@ export const TITLE_MAX = 160;
 const PAGE = 100, MAX_PAGES = 200, PR_CONCURRENCY = 4;
 const STATE_TYPES = new Set(['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled']);
 const KEY = /^[A-Z][A-Z0-9]{0,19}-\d{1,9}$/;
-const SHA = /^[a-f0-9]{40}$/;
 
 const clip = (v, max) => (v.length > max ? `${v.slice(0, max - 1)}…` : v);
 const httpsOrNull = v => { if (typeof v !== 'string' || v.length > 2000) return null; try { return new URL(v).protocol === 'https:' ? v : null; } catch { return null; } };
@@ -52,39 +52,41 @@ async function mapPrs(entries, map) {
 /** The issue's team and project are one of the policy's issueProjects (as kanbangerIssueResolver checks). Returns that entry, or null. */
 export function policyProjectFor(policy, node) {
   const projectId = node?.project?.id;
-  if (!projectId) return null;
-  return (policy?.issueProjects ?? []).find(p => p.integrationId === 'kanbanger' && p.projectId === projectId && (p.teamId === node.team?.id || (node.team?.key != null && p.teamId === node.team.key))) ?? null;
+  if (!projectId || !policy?.workspaceId || !node.team) return null;
+  return (policy.issueProjects ?? []).find(p => p.integrationId === 'kanbanger' &&
+    p.workspaceId === policy.workspaceId && p.projectId === projectId && p.teamId &&
+    (p.teamId === node.team.id || p.teamId === node.team.key)) ?? null;
 }
-export const dispatchableUnder = (policy, node) => policyProjectFor(policy, node) !== null;
+export const dispatchableUnder = (policy, node, repositories = policy?.release?.repositories) =>
+  policyProjectFor(policy, node) !== null && (policy.targets ?? []).some(t => githubRepository(t.repository, repositories));
 
-/** The first attachment that is a pull request on this Forgejo instance: { repo, number, url } or null. */
-export function prLinkOf(node, origin) {
-  if (!origin) return null;
-  for (const attachment of node?.attachments?.nodes ?? []) {
+/** Match the canonical web URL verbatim. Never turn an arbitrary attachment into a token-bearing request. */
+export function prLinkOf(node, policy, repositories = policy?.release?.repositories) {
+  if (!policyProjectFor(policy, node)) return null;
+  const allowed = new Set((policy.targets ?? []).map(t => githubRepository(t.repository, repositories)));
+  for (const attachment of node.attachments?.nodes ?? []) {
     const url = attachment?.url;
     if (typeof url !== 'string') continue;
-    let parsed; try { parsed = new URL(url); } catch { continue; }
-    if (parsed.origin !== origin) continue;
-    const match = /^\/([\w.-]{1,100})\/([\w.-]{1,100})\/pulls\/(\d{1,9})\/?$/.exec(parsed.pathname);
-    if (match) return { repo: `${match[1]}/${match[2]}`, number: Number(match[3]), url: `${origin}/${match[1]}/${match[2]}/pulls/${match[3]}` };
+    const match = /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9]\d{0,8})$/.exec(url);
+    if (match && allowed.has(match[1])) return { repo: match[1], number: Number(match[2]), url };
   }
   return null;
 }
 
 /** Kanbanger node → TrackedIssue (pr null; see withPr). Null when it cannot be shown. */
-export function trackedIssueOf(node, policy) {
+export function trackedIssueOf(node, policy, repositories) {
   if (!node || typeof node.id !== 'string' || !node.id || node.id.length > 200 || typeof node.identifier !== 'string' || !KEY.test(node.identifier)) return null;
   if (node.archivedAt) return null;
   const type = node.state?.type;
   const updatedAt = ms(node.updatedAt);
-  const runtimes = policy?.agentSdlc === undefined ? undefined : offeredRuntimes(policy, node);
+  const runtimes = policy?.agentSdlc === undefined ? undefined : offeredRuntimes(policy, node, repositories);
   if (!STATE_TYPES.has(type) || typeof node.state?.name !== 'string' || updatedAt === null) return null;
   return {
     id: node.id, key: node.identifier, title: clip(typeof node.title === 'string' ? node.title : '', TITLE_MAX), url: httpsOrNull(node.url),
     state: { name: clip(node.state.name, 100), type },
     project: node.project?.id ? { id: node.project.id, name: clip(typeof node.project.name === 'string' ? node.project.name : '', 100) } : null,
     team: typeof node.team?.key === 'string' ? node.team.key.slice(0, 20) : null,
-    updatedAt, pr: null, dispatchable: dispatchableUnder(policy, node) && (runtimes === undefined || runtimes.length > 0),
+    updatedAt, pr: null, dispatchable: dispatchableUnder(policy, node, repositories) && (runtimes === undefined || runtimes.length > 0),
     ...(runtimes && { runtimes }), version: updatedAt,
   };
 }
@@ -93,42 +95,30 @@ export const withPr = (issue, pr) => ({ ...issue, pr, version: Math.max(issue.up
 /** The PR's content, without when it was read: what decides whether anything changed. */
 const prContent = pr => (pr ? JSON.stringify([pr.repo, pr.number, pr.state, pr.checks, pr.headSha]) : 'null');
 
-/** Forgejo reader for one PR: { state, checks, headSha }, or throws. Checks only for open PRs. */
-export function forgejoPrReader({ instanceUrl, token, fetch: transport = fetch, timeoutMs = 10_000 }) {
-  const base = instanceUrl.replace(/\/+$/, '');
-  const get = async path => {
-    const response = await transport(`${base}${path}`, { headers: { authorization: `token ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-    if (!response.ok) { await response.body?.cancel(); throw Object.assign(new Error(`Forgejo HTTP ${response.status}`), { status: response.status }); }
-    return response.json();
-  };
-  const repoPath = repo => repo.split('/').map(encodeURIComponent).join('/');
+/** Use the same repository, branch, head and CI checks as the release coordinator. */
+export function githubPrReader({ token, fetch, timeoutMs = 10_000 }) {
+  const source = githubPort({ github: { token }, fetch, timeoutMs });
   return async ({ repo, number }) => {
-    const pr = await get(`/api/v1/repos/${repoPath(repo)}/pulls/${number}`);
-    const state = pr?.merged === true ? 'merged' : pr?.state === 'closed' ? 'closed' : 'open';
-    const headSha = SHA.test(pr?.head?.sha ?? '') ? pr.head.sha : null;
-    let checks = null;
-    if (state === 'open' && headSha) {
-      const status = await get(`/api/v1/repos/${repoPath(repo)}/commits/${headSha}/status`);
-      const any = Array.isArray(status?.statuses) && status.statuses.length > 0;
-      checks = !any ? null : status.state === 'success' || status.state === 'warning' ? 'success' : status.state === 'failure' || status.state === 'error' ? 'failure' : 'pending';
-    }
-    return { state, checks, headSha };
+    const pr = await source.pullRequest(repo, number);
+    const state = pr.merged ? 'merged' : pr.state;
+    const status = state === 'open' ? await source.combinedStatus(repo, pr.headSha) : null;
+    const checks = !status || status.state === 'none' ? null : status.state === 'error' ? 'failure' : status.state;
+    return { state, checks, headSha: pr.headSha };
   };
 }
 
 /**
  * kanbanger: kanbangerClient (listIssues, mirrorIssue). policy: the coordinator's context
  * (issueProjects). endpoint: the edge's /api/sdlc/ingest URL; batches go to /api/sdlc/issues
- * at the same origin. forgejo: { instanceUrl, token } or null (then pr stays null).
- * readPr overrides the Forgejo reader (tests).
+ * at the same origin. github: { token } or null (then pr stays null).
+ * readPr overrides the GitHub reader (tests).
  */
-export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, forgejo = null, readPr, fetch: send = fetch, now = Date.now, intervalMs = MIRROR_INTERVAL_MS, fullSyncMs = MIRROR_FULL_SYNC_MS, timeoutMs = 10_000, log = line => console.error(JSON.stringify(line)) }) {
+export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, github = null, repositories, readPr, fetch: send = fetch, now = Date.now, intervalMs = MIRROR_INTERVAL_MS, fullSyncMs = MIRROR_FULL_SYNC_MS, timeoutMs = 10_000, log = line => console.error(JSON.stringify(line)) }) {
   const ingest = new URL(endpoint);
   if (ingest.protocol !== 'https:' || ingest.pathname !== '/api/sdlc/ingest') throw new Error('Issue mirror needs the edge\'s HTTPS /api/sdlc/ingest endpoint');
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(token ?? '') || !checkpoint || checkpoint === ':memory:') throw new Error('Invalid issue mirror configuration');
   const url = new URL('/api/sdlc/issues', ingest.origin).href;
-  const origin = forgejo ? new URL(forgejo.instanceUrl).origin : null;
-  const read = readPr ?? (forgejo ? forgejoPrReader({ ...forgejo, fetch: send, timeoutMs }) : null);
+  const read = github ? readPr ?? githubPrReader({ token: github.token, fetch: send, timeoutMs }) : null;
   const pendingPrRefreshMs = Math.min(intervalMs, PR_REFRESH_MS);
   const db = new DatabaseSync(checkpoint);
   db.exec('CREATE TABLE IF NOT EXISTS issue_mirror_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)');
@@ -140,6 +130,7 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
   const setMeta = (key, value) => db.prepare('INSERT INTO issue_mirror_meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
   const sentRow = id => db.prepare('SELECT version, issue FROM issue_mirror_sent WHERE id=?').get(id);
   const refreshQueue = new Set();
+  let initialSync = true;
 
   async function pages(filter) {
     const out = [];
@@ -155,7 +146,10 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
 
   /** The PR for one issue: cached while fresh, else read. A failed read keeps the cached PR. */
   async function prFor(issue, link, force) {
-    if (!link || !read) return null;
+    if (!link || !read) {
+      db.prepare('DELETE FROM issue_mirror_pr WHERE issue_id=?').run(issue.id);
+      return null;
+    }
     const cached = db.prepare('SELECT url, issue_updated_at, pr, read_at FROM issue_mirror_pr WHERE issue_id=?').get(issue.id);
     const previous = cached && cached.url === link.url ? JSON.parse(cached.pr) : null;
     const refreshMs = previous?.checks === 'pending' ? pendingPrRefreshMs : PR_REFRESH_MS;
@@ -172,9 +166,9 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
 
   /** Kanbanger nodes → TrackedIssues with PRs, read ≤ PR_CONCURRENCY at a time; input order kept. */
   async function build(nodes, force = false) {
-    const work = nodes.map(node => ({ node, issue: trackedIssueOf(node, policy) })).filter(entry => entry.issue);
+    const work = nodes.map(node => ({ node, issue: trackedIssueOf(node, policy, repositories) })).filter(entry => entry.issue);
     const out = await mapPrs(work, async ({ node, issue }) =>
-      withPr(issue, await prFor(issue, prLinkOf(node, origin), force)));
+      withPr(issue, await prFor(issue, prLinkOf(node, policy, repositories), force)));
     // One issue can appear in two pages or passes: keep the newest copy.
     const byId = new Map();
     for (const issue of out) if (!byId.has(issue.id) || byId.get(issue.id).version < issue.version) byId.set(issue.id, issue);
@@ -197,7 +191,7 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
       if (!row || row.version < issue.version) return true;
       const old = JSON.parse(row.issue);
       if (old.updatedAt > issue.updatedAt) return false;
-      if (old.dispatchable !== issue.dispatchable || JSON.stringify(old.runtimes) !== JSON.stringify(issue.runtimes)
+      if (old.pr?.url !== issue.pr?.url || old.dispatchable !== issue.dispatchable || JSON.stringify(old.runtimes) !== JSON.stringify(issue.runtimes)
           || issue.updatedAt > old.updatedAt) {
         issue.version = row.version + 1;
         return true;
@@ -284,8 +278,11 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
       if (refreshQueue.size) results.push(await refreshQueued());
       const t = now();
       const fullAt = meta('full_at'), incrementalAt = meta('incremental_at');
-      if (fullAt === null || t - fullAt >= fullSyncMs) results.push(await fullSync());
-      else if (incrementalAt === null || t - incrementalAt >= intervalMs) results.push(await incremental());
+      if (initialSync || fullAt === null || t - fullAt >= fullSyncMs) {
+        // Revalidate attached URLs and targets after each restart, including a source-host cutover.
+        results.push(await fullSync());
+        initialSync = false;
+      } else if (incrementalAt === null || t - incrementalAt >= intervalMs) results.push(await incremental());
       for (const r of results) if (r.sent || r.removed) log({ at: new Date(now()).toISOString(), step: 'issues', outcome: r.kind, listed: r.listed, sent: r.sent, removed: r.removed, ...(r.rechecked ? { rechecked: r.rechecked } : {}) });
       return results;
     },
@@ -307,7 +304,7 @@ export function parseIssuesConfig(issues) {
     const d = issues.dispatch;
     if (!isRecord(d) || Object.keys(d).some(key => !['executionProfileId', 'repository'].includes(key))) throw new Error('Edge issues.dispatch must be { executionProfileId, repository? }');
     if (typeof d.executionProfileId !== 'string' || !d.executionProfileId || d.executionProfileId.length > 200) throw new Error('Edge issues.dispatch.executionProfileId is required');
-    if (d.repository !== undefined && (typeof d.repository !== 'string' || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(d.repository))) throw new Error('Edge issues.dispatch.repository must be owner/repo');
+    if (d.repository !== undefined && !githubRepository({ integrationId: 'github', repositoryId: d.repository })) throw new Error('Edge issues.dispatch.repository must be owner/repo');
     dispatch = { executionProfileId: d.executionProfileId, ...(d.repository ? { repository: d.repository } : {}) };
   }
   return { intervalMs: issues.intervalMs ?? MIRROR_INTERVAL_MS, fullSyncMs: issues.fullSyncMs ?? MIRROR_FULL_SYNC_MS, ...(dispatch ? { dispatch } : {}) };

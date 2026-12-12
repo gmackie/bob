@@ -68,13 +68,13 @@ Pin the exact text's SHA-256 including whitespace. Use the issue's GraphQL `upda
         "runtime": "t3",
         "executionProfileId": "t3-bob",
         "profileRevision": "v1",
-        "target": {"environmentId":"t3-bob","projectId":"bob","repository":{"integrationId":"forgegraph","repositoryId":"example/bob"}}
+        "target": {"environmentId":"t3-bob","projectId":"bob","repository":{"integrationId":"github","repositoryId":"example/bob"}}
       },
       {
         "runtime": "cloudflare",
         "executionProfileId": "pi-bob",
         "profileRevision": "v1",
-        "target": {"environmentId":"cloudflare-bob","projectId":"bob","repository":{"integrationId":"forgegraph","repositoryId":"example/bob"}}
+        "target": {"environmentId":"cloudflare-bob","projectId":"bob","repository":{"integrationId":"github","repositoryId":"example/bob"}}
       }
     ]
   }]
@@ -88,7 +88,7 @@ Use one route to offer a single runtime. Each route needs a unique full target. 
   "runtime": "cloudflare",
   "workspaceId": "example",
   "profiles": {"pi-bob": "v1"},
-  "target": {"environmentId":"cloudflare-bob","projectId":"bob","repository":{"integrationId":"forgegraph","repositoryId":"example/bob"}},
+  "target": {"environmentId":"cloudflare-bob","projectId":"bob","repository":{"integrationId":"github","repositoryId":"example/bob"}},
   "baseUrl": "https://executor.example.com",
   "authToken": "<worker bearer secret>"
 }
@@ -119,11 +119,11 @@ Keep the existing workspace binding and viewer allow-list. Configure the followi
 
 | Setting | Value |
 | --- | --- |
-| `SDLC_PIPELINES` | JSON keyed by exact ForgeGraph owner/repo, e.g. `{"org/bob":{"runway":"source-bob","verify":"verify-bob","scope":"unit"}}`. Replace the IDs with the Runway candidate repository and enrolled Verify repository and scope. Either integration can be omitted. |
+| `SDLC_PIPELINES` | JSON keyed by exact GitHub owner/repo, e.g. `{"org/bob":{"runway":"source-bob","verify":"verify-bob","scope":"unit"}}`. Replace the IDs with the Runway candidate repository and enrolled Verify repository and scope. Either integration can be omitted. |
 | `SDLC_RUNWAY_ORIGIN`, `SDLC_RUNWAY_WORKSPACE` | HTTPS delivery API origin and workspace ID |
 | `SDLC_RUNWAY_TOKEN`, `SDLC_RUNWAY_GATEKEEPER_TOKEN` | Separate secrets for the Nathan application grant and Gatekeeper PDP grant permitted to list workspace flights. Rotate before expiry. |
 | `SDLC_VERIFY_ORIGIN`, `SDLC_VERIFY_TOKEN` | HTTPS Verify customer API origin and a secret with read access to report history |
-| `SDLC_VERIFY_STREAM_KEYS` | Secret JSON object keyed by ForgeGraph owner/repo. Give each repository a unique random bearer of at least 32 characters. Never reuse the coordinator ingest token or any provider credential. |
+| `SDLC_VERIFY_STREAM_KEYS` | Secret JSON object keyed by GitHub owner/repo. Give each repository a unique random bearer of at least 32 characters. Never reuse the coordinator ingest token or any provider credential. |
 
 Origins have no path, query or credentials. Bob polls while watched, normally every 30 seconds, and filters by repository and exact published SHA. It displays up to eight matching flights with up to 24 current legs each and up to twelve matching receipts from the latest 50 reports in the configured scope. An unavailable provider is shown separately from an empty result. Runs on the same repository and SHA share the same evidence, including reruns. A matching SHA alone does not identify which T3 turn started a build.
 

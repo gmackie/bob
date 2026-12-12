@@ -17,7 +17,7 @@
   "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "bob-agent-evidence" }],
   "vars": {
     "WORKSPACE": "example",
-    "TARGET": { "environmentId": "cloudflare-bob", "projectId": "bob", "repository": { "integrationId": "forgegraph", "repositoryId": "example/bob" } },
+    "TARGET": { "environmentId": "cloudflare-bob", "projectId": "bob", "repository": { "integrationId": "github", "repositoryId": "example/bob" } },
     "REPOSITORY": "example/bob",
     "FORGE_ORIGIN": "https://forge.example.com",
     "PROFILE": "pi-bob",

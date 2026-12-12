@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { executionPort } from '../runtime/execution-port.mjs';
 import { outputValidators, storageVersion } from '../runtime/coordinator.mjs';
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob' };
 const item = (itemId = 'item-1', completionTarget = 'execution') => ({ itemId, issue: { ...project, issueId: itemId }, issueSnapshotRef: 'snapshot', target, completionTarget });

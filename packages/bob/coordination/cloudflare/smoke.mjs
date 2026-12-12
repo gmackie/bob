@@ -2,7 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import assert from 'node:assert/strict';
 
 const token = 't'.repeat(40);
-const target = { environmentId: 'cf', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'example/bob' } };
+const target = { environmentId: 'cf', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'example/bob' } };
 let calls = 0;
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules: [

@@ -57,7 +57,7 @@ export function releaseCommentFor(id, payload, issue) {
   const lines = [`**Bob release: ${releaseFacts[payload.fact].title}** for ${issue.identifier}`, '', `- Attempt: \`${payload.attemptId}\``, `- Pull request: ${pr}`];
   if (payload.headSha) lines.push(`- Head: \`${payload.headSha}\``);
   if (payload.mergeSha) lines.push(`- Merge commit: \`${payload.mergeSha}\``);
-  if (payload.appSlug) lines.push(`- ForgeGraph app: \`${payload.appSlug}\`${payload.deploymentId ? `, production deployment \`${payload.deploymentId}\`` : ''}`);
+  if (payload.appSlug) lines.push(`- Atlas System: \`${payload.appSlug}\`${payload.deploymentId ? `, production deployment \`${payload.deploymentId}\`` : ''}`);
   if (payload.artifactRef) lines.push(`- Artifact: \`${payload.artifactRef}\``);
   if (payload.deployedSha) lines.push(`- Deployed commit: \`${payload.deployedSha}\``);
   if (payload.verifiedAt) lines.push(`- Health: ${payload.health} at ${payload.verifiedAt}`);

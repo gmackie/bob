@@ -9,7 +9,7 @@ import { CoordinationError, outputValidators, storageVersion } from '../runtime/
 import { classifyCommandError, edgeExporter, loadEdgeConfig, FAST_POLL_MS, INTERNAL_ERROR, MAX_RESULTS_PER_BATCH, RELAYED_OPERATIONS } from '../runtime/edge.mjs';
 import { runWorker } from '../runtime/worker.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'edge-principal', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob' };
 const item = (itemId, completionTarget = 'execution') => ({ itemId, issue: { ...project, issueId: itemId }, issueSnapshotRef: 'snapshot', target, completionTarget });

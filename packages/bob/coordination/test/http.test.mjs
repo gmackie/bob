@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { coordinationServer } from '../runtime/http.mjs';
 import { createClient } from '../generated/client.mjs';
-const target = { environmentId: 'mini', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'mini', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project] };
 const token = 'test-only-credential-with-at-least-32-characters';

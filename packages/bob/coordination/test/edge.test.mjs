@@ -8,8 +8,8 @@ import { Coordinator } from '../runtime/coordinator.mjs';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { edgeExporter, loadEdgeConfig, MAX_BATCH_BYTES, parseCommandInput, RELAYED_OPERATIONS } from '../runtime/edge.mjs';
 
-const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
-const retired = { environmentId: 'hetzner-old', projectId: 'old', repository: { integrationId: 'forgegraph', repositoryId: 'old' } };
+const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
+const retired = { environmentId: 'hetzner-old', projectId: 'old', repository: { integrationId: 'github', repositoryId: 'old' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'gmacko', actorId: 'graham', targets: [target], issueProjects: [project] };
 const TOKEN = 't'.repeat(40), ENDPOINT = 'https://bob.test/api/sdlc/ingest';

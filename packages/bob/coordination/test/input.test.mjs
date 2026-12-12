@@ -8,7 +8,7 @@ import { outputValidators, pendingInputValidator, storageVersion, validators } f
 import { edgeExporter, parseCommandInput } from '../runtime/edge.mjs';
 import { answersMatch, decodeAnswers, inputCommandId } from '../runtime/input.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'edge-principal', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob' };
 const item = itemId => ({ itemId, issue: { ...project, issueId: itemId }, issueSnapshotRef: 'snapshot', target, completionTarget: 'execution' });

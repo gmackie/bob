@@ -21,7 +21,7 @@ function valid(name, value, response = false) {
   assert(check(value), JSON.stringify(check.errors));
 }
 function invalid(name, value) { assert.equal(validator(name)(value), false); }
-const repository = { integrationId: 'forgegraph', repositoryId: 'bob' };
+const repository = { integrationId: 'github', repositoryId: 'bob' };
 const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository };
 const thread = { environmentId: 'hetzner-bob', projectId: 'bob', threadId: 'thread-1' };
 const issue = { integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'bob', issueId: 'issue-42', identifier: 'BOB-42' };

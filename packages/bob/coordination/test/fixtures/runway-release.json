@@ -1,0 +1,416 @@
+{
+  "id": "test-flight",
+  "workspaceId": "00000000-0000-4000-8000-000000000001",
+  "version": 7,
+  "status": "succeeded",
+  "plan": {
+    "id": "runway-launch",
+    "workspaceId": "00000000-0000-4000-8000-000000000001",
+    "name": "Runway",
+    "maxConcurrentLegs": 1,
+    "legs": [
+      {
+        "id": "stage",
+        "name": "registered-stage",
+        "kind": "deploy",
+        "environmentId": "registered-stage",
+        "dependsOn": [],
+        "requiredChecks": [
+          "ci"
+        ],
+        "maxAttempts": 1,
+        "adapter": {
+          "id": "fixture",
+          "revision": "v1"
+        },
+        "clearance": {
+          "mode": "auto",
+          "maxAgeSeconds": 300,
+          "policyRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "requiredApprovals": 0
+        }
+      },
+      {
+        "id": "promote",
+        "name": "registered-prod",
+        "kind": "deploy",
+        "environmentId": "registered-prod",
+        "dependsOn": [
+          "stage"
+        ],
+        "requiredChecks": [
+          "ci"
+        ],
+        "maxAttempts": 1,
+        "adapter": {
+          "id": "fixture",
+          "revision": "v1"
+        },
+        "clearance": {
+          "mode": "manual",
+          "maxAgeSeconds": 300,
+          "policyRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "requiredApprovals": 1
+        }
+      }
+    ],
+    "revision": "sha256:466136e23e3d26ddd6afab479c5521deecc47da19bdfedbf7fccc2d84cadcb72"
+  },
+  "inputs": {
+    "artifact": {
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceTreeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "buildRecipeDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "manifestRef": {
+        "workspaceId": "00000000-0000-4000-8000-000000000001",
+        "authority": "artifacts",
+        "kind": "manifest",
+        "id": "package",
+        "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    "candidate": {
+      "repositoryId": "gmackie/flightdeck",
+      "baseRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headRevision": "dddddddddddddddddddddddddddddddddddddddd",
+      "treeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "specification": {
+      "workspaceId": "00000000-0000-4000-8000-000000000001",
+      "authority": "kanbanger",
+      "kind": "specification",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "revision": "2"
+    },
+    "configurationDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "initiatedBy": {
+    "issuer": "https://id.test",
+    "subject": "operator"
+  },
+  "createdAt": 1800000000000,
+  "updatedAt": 1800000000000,
+  "legs": [
+    {
+      "id": "stage",
+      "current": {
+        "attempt": 1,
+        "status": "succeeded",
+        "operationId": "operation:test-flight:stage:1",
+        "startedAt": 1800000000000,
+        "finishedAt": 1800000000000,
+        "clearance": {
+          "id": "clearance:stage-grant",
+          "subjectDigest": "sha256:0bd8e3c8600a9ef2bb0e5919007087ce439de2920ae35ff5fe87642307b4c6ea",
+          "subject": {
+            "schemaVersion": 1,
+            "workspaceId": "00000000-0000-4000-8000-000000000001",
+            "runId": "test-flight",
+            "plan": {
+              "id": "runway-launch",
+              "revision": "sha256:466136e23e3d26ddd6afab479c5521deecc47da19bdfedbf7fccc2d84cadcb72"
+            },
+            "leg": {
+              "id": "stage",
+              "attempt": 1,
+              "kind": "deploy",
+              "adapter": {
+                "id": "fixture",
+                "revision": "v1"
+              }
+            },
+            "specification": {
+              "workspaceId": "00000000-0000-4000-8000-000000000001",
+              "authority": "kanbanger",
+              "kind": "specification",
+              "id": "00000000-0000-4000-8000-000000000002",
+              "revision": "2"
+            },
+            "candidate": {
+              "repositoryId": "gmackie/flightdeck",
+              "baseRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "headRevision": "dddddddddddddddddddddddddddddddddddddddd",
+              "treeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            },
+            "artifact": {
+              "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "sourceTreeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "buildRecipeDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "manifestRef": {
+                "workspaceId": "00000000-0000-4000-8000-000000000001",
+                "authority": "artifacts",
+                "kind": "manifest",
+                "id": "package",
+                "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+              }
+            },
+            "configurationDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "environment": {
+              "id": "registered-stage",
+              "epoch": 12
+            },
+            "predecessors": [],
+            "policy": {
+              "mode": "auto",
+              "maxAgeSeconds": 300,
+              "policyRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "requiredApprovals": 0
+            },
+            "requiredChecks": [
+              "ci"
+            ]
+          },
+          "status": "consumed",
+          "createdAt": 1800000000000,
+          "expiresAt": 1800000120000,
+          "verdictId": "verdict-stage",
+          "approvalIds": [],
+          "actor": {
+            "issuer": "https://id.test",
+            "subject": "operator"
+          },
+          "consumedAt": 1800000000000,
+          "authorizationId": "gk-observation:stage",
+          "authorizationExpiresAt": 1800000030000,
+          "operationId": "operation:test-flight:stage:1",
+          "openApproval": {
+            "schema": "runway.openapproval-decision/v1",
+            "requestId": "rwc_0000000000000000000000000000000000000000000000000000000000000000",
+            "decisionId": "approval-stage",
+            "workspaceId": "00000000-0000-4000-8000-000000000001",
+            "subjectDigest": "sha256:0bd8e3c8600a9ef2bb0e5919007087ce439de2920ae35ff5fe87642307b4c6ea",
+            "action": "flightdeck.leg.dispatch",
+            "policy": {
+              "id": "policy",
+              "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            },
+            "mode": "auto",
+            "requester": {
+              "issuer": "https://id.test",
+              "subject": "operator"
+            },
+            "initiator": {
+              "issuer": "https://id.test",
+              "subject": "operator"
+            },
+            "verification": {
+              "verdictId": "verdict-stage",
+              "verdictDigest": "sha256:2b9061fd94903b33933c284d26777475fa6b9a33fb247d31193930d24ef5e4ae"
+            },
+            "evidenceDigest": "sha256:2b9061fd94903b33933c284d26777475fa6b9a33fb247d31193930d24ef5e4ae",
+            "authorityEpoch": "authority-1",
+            "requiredApprovals": 0,
+            "approvals": [],
+            "issuedAt": 1800000000000,
+            "expiresAt": 1800000120000
+          }
+        },
+        "clearanceHistory": [],
+        "receipt": {
+          "id": "receipt-stage",
+          "operationId": "operation:test-flight:stage:1",
+          "workspaceId": "00000000-0000-4000-8000-000000000001",
+          "runId": "test-flight",
+          "legId": "stage",
+          "attempt": 1,
+          "subjectDigest": "sha256:0bd8e3c8600a9ef2bb0e5919007087ce439de2920ae35ff5fe87642307b4c6ea",
+          "adapter": {
+            "id": "fixture",
+            "revision": "v1"
+          },
+          "status": "succeeded",
+          "observedAt": 1800000000000,
+          "artifact": {
+            "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sourceTreeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "buildRecipeDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "manifestRef": {
+              "workspaceId": "00000000-0000-4000-8000-000000000001",
+              "authority": "artifacts",
+              "kind": "manifest",
+              "id": "package",
+              "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          },
+          "environmentEpoch": 12,
+          "externalReference": "fixture-provider:stage",
+          "details": "{\"phase\":\"verified\",\"cloudflareVersionId\":\"00000000-0000-4000-8000-000000000003\"}",
+          "effects": "applied",
+          "digest": "sha256:8bf561cc628b35047e1898d1e908958594e32ffb27ddd9e1407ed5e15cd23d09"
+        }
+      },
+      "history": []
+    },
+    {
+      "id": "promote",
+      "current": {
+        "attempt": 1,
+        "status": "succeeded",
+        "operationId": "operation:test-flight:promote:1",
+        "startedAt": 1800000000000,
+        "finishedAt": 1800000000000,
+        "clearance": {
+          "id": "clearance:promote-grant",
+          "subjectDigest": "sha256:843d469bd5139de2afe19924d92d5b5746fad8fb4b1fc477394df2e67506eff3",
+          "subject": {
+            "schemaVersion": 1,
+            "workspaceId": "00000000-0000-4000-8000-000000000001",
+            "runId": "test-flight",
+            "plan": {
+              "id": "runway-launch",
+              "revision": "sha256:466136e23e3d26ddd6afab479c5521deecc47da19bdfedbf7fccc2d84cadcb72"
+            },
+            "leg": {
+              "id": "promote",
+              "attempt": 1,
+              "kind": "deploy",
+              "adapter": {
+                "id": "fixture",
+                "revision": "v1"
+              }
+            },
+            "specification": {
+              "workspaceId": "00000000-0000-4000-8000-000000000001",
+              "authority": "kanbanger",
+              "kind": "specification",
+              "id": "00000000-0000-4000-8000-000000000002",
+              "revision": "2"
+            },
+            "candidate": {
+              "repositoryId": "gmackie/flightdeck",
+              "baseRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "headRevision": "dddddddddddddddddddddddddddddddddddddddd",
+              "treeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            },
+            "artifact": {
+              "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "sourceTreeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "buildRecipeDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "manifestRef": {
+                "workspaceId": "00000000-0000-4000-8000-000000000001",
+                "authority": "artifacts",
+                "kind": "manifest",
+                "id": "package",
+                "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+              }
+            },
+            "configurationDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "environment": {
+              "id": "registered-prod",
+              "epoch": 13
+            },
+            "predecessors": [
+              {
+                "legId": "stage",
+                "attempt": 1,
+                "receiptDigest": "sha256:8bf561cc628b35047e1898d1e908958594e32ffb27ddd9e1407ed5e15cd23d09"
+              }
+            ],
+            "policy": {
+              "mode": "manual",
+              "maxAgeSeconds": 300,
+              "policyRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "requiredApprovals": 1
+            },
+            "requiredChecks": [
+              "ci"
+            ]
+          },
+          "status": "consumed",
+          "createdAt": 1800000000000,
+          "expiresAt": 1800000120000,
+          "verdictId": "verdict-promote",
+          "approvalIds": [],
+          "actor": {
+            "issuer": "https://id.test",
+            "subject": "operator"
+          },
+          "consumedAt": 1800000000000,
+          "authorizationId": "gk-observation:promote",
+          "authorizationExpiresAt": 1800000030000,
+          "operationId": "operation:test-flight:promote:1",
+          "openApproval": {
+            "schema": "runway.openapproval-decision/v1",
+            "requestId": "rwc_1111111111111111111111111111111111111111111111111111111111111111",
+            "decisionId": "approval-promote",
+            "workspaceId": "00000000-0000-4000-8000-000000000001",
+            "subjectDigest": "sha256:843d469bd5139de2afe19924d92d5b5746fad8fb4b1fc477394df2e67506eff3",
+            "action": "flightdeck.leg.dispatch",
+            "policy": {
+              "id": "policy",
+              "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            },
+            "mode": "manual",
+            "requester": {
+              "issuer": "https://id.test",
+              "subject": "operator"
+            },
+            "initiator": {
+              "issuer": "https://id.test",
+              "subject": "operator"
+            },
+            "verification": {
+              "verdictId": "verdict-promote",
+              "verdictDigest": "sha256:9b287be2bdb76f6d7b4d8ff52dbc29d41dea1e164215d7f39b000e25e4f16ec4"
+            },
+            "evidenceDigest": "sha256:9b287be2bdb76f6d7b4d8ff52dbc29d41dea1e164215d7f39b000e25e4f16ec4",
+            "authorityEpoch": "authority-1",
+            "requiredApprovals": 1,
+            "approvals": [
+              {
+                "actor": {
+                  "issuer": "https://id.test",
+                  "subject": "reviewer"
+                },
+                "id": "vote",
+                "personId": "reviewer",
+                "decidedAt": 1800000000000,
+                "authorityRevision": "r1",
+                "assuranceProfile": "manual"
+              }
+            ],
+            "issuedAt": 1800000000000,
+            "expiresAt": 1800000120000
+          }
+        },
+        "clearanceHistory": [],
+        "receipt": {
+          "id": "receipt-promote",
+          "operationId": "operation:test-flight:promote:1",
+          "workspaceId": "00000000-0000-4000-8000-000000000001",
+          "runId": "test-flight",
+          "legId": "promote",
+          "attempt": 1,
+          "subjectDigest": "sha256:843d469bd5139de2afe19924d92d5b5746fad8fb4b1fc477394df2e67506eff3",
+          "adapter": {
+            "id": "fixture",
+            "revision": "v1"
+          },
+          "status": "succeeded",
+          "observedAt": 1800000000000,
+          "artifact": {
+            "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sourceTreeDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "buildRecipeDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "manifestRef": {
+              "workspaceId": "00000000-0000-4000-8000-000000000001",
+              "authority": "artifacts",
+              "kind": "manifest",
+              "id": "package",
+              "revision": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          },
+          "environmentEpoch": 13,
+          "externalReference": "fixture-provider:promote",
+          "details": "{\"phase\":\"verified\",\"cloudflareVersionId\":\"00000000-0000-4000-8000-000000000004\"}",
+          "effects": "applied",
+          "digest": "sha256:eca90118f9228f415730c8cd5d9120f8a88d17eaa5b7f0d9c071356b3159a447"
+        }
+      },
+      "history": []
+    }
+  ],
+  "events": []
+}

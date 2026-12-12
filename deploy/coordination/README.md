@@ -236,12 +236,15 @@ block, not a worker flag; an older release ignores it.
   title (≤160 characters), state, project, team, https URL and the PR state
   cross; no descriptions, comments or assignees. Logs carry `step: "issues"`
   with counts only. A failure backs off (to 60 s) and never stops dispatch.
-- **PR join:** an issue's first attachment that is a pull request on the
-  `--release` config's Forgejo instance (`forgejo.instanceUrl`) is read with
-  that config's `forgejo.token`: state, merged, head SHA and, for open PRs, the
-  head's combined commit status. Open PRs are re-read at most every 5 minutes
-  unless the issue changes; merged and closed PRs are final. A failed read keeps
-  the last copy. Without `--release`, every issue's `pr` is null.
+- **PR join.** The worker accepts only canonical GitHub PR attachments for a
+  repository in the trusted issue project and execution policy. It refreshes
+  GitHub PR state and exact-head checks with the configured GitHub token.
+  A full sync on startup clears old PR associations. Without release configuration
+  the mirror has no authenticated PR reader.
+- **Release activation.** The worker reads the optional `BOB_RELEASE_CONFIG`
+  path from its existing private environment file. Follow the
+  [hosted release guide](../../packages/bob/coordination/HOSTED-RELEASE.md)
+  before enabling a driver or changing a repository identity.
 - **`SetIssueState`** `{ issueId, target }` (target `todo`, `in_progress`,
   `in_review`, `done` or `canceled`) moves the issue to its team's state of
   that name (else the first state of the matching type), adds the comment
@@ -256,13 +259,12 @@ block, not a worker flag; an older release ignores it.
 - **Legacy `DispatchIssue`** `{ issueId }` runs only with `issues.dispatch` (and
   `--release`, for the base revision): for an issue whose team and project are
   one of the context's `issueProjects`, it creates a one-item plan (target: the
-  context's `forgegraph` target; completion `production`), starts it and
+  context's unambiguous `github` target; completion `production`), starts it and
   requests its first execution with `dispatch.executionProfileId`, the default
   branch's head as base and branch `bob/<KEY>-<slug>`; the issue description
   is the instructions. Every id derives from the commandId, so a re-delivered
-  command replays. `dispatch.repository` (`owner/repo`) overrides the
-  repository the base revision is read from; otherwise the `--release`
-  `repositories` map, then the target's repositoryId. Without `dispatch` it
+  command replays. `dispatch.repository` (`owner/repo`) narrows the allowed GitHub targets.
+  Opaque IDs require an explicit repository mapping. Without `dispatch` it
   answers `NotSupported`.
 - Both commands also need to be listed in `commands.operations`.
 
@@ -383,7 +385,7 @@ release ignores the field. Rolling back to a version-5 release:
 
    Expect `5`, no names, and `ok`. Items in `validating`, `review` or
    `deploying` stay there (a version-5 release never moves them); their PRs
-   are left as they are on Forgejo. Pending RequestRelease/RequestDeployment
+   are left as they are on their original host. Pending RequestRelease/RequestDeployment
    Operations stay `accepted`.
 3. Reinstall the version-5 release and start the coordinator, then the worker.
    To go further back, continue with "Storage version 5 rollback".

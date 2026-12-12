@@ -11,7 +11,7 @@ import { tailRelay } from './tail.mjs';
 import { kanbangerClient, kanbangerIssueResolver, loadKanbangerConfig } from './kanbanger.mjs';
 import { drainIssueEffects, backoffMs } from './issue-effects.mjs';
 import { advanceReleases } from './release.mjs';
-import { forgePort, loadReleaseConfig } from './forge-port.mjs';
+import { releasePort, loadReleaseConfig } from './release-port.mjs';
 import { issueMirror } from './issue-mirror.mjs';
 
 const errorOf = error => ({ code: error?.code ?? 'InternalError', message: String(error?.message ?? error).slice(0, 500) });
@@ -144,11 +144,12 @@ async function main() {
     try { flightdeck = flightdeckExporter({ coordinator, ...loadFlightdeckConfig(values.flightdeck) }); }
     catch { console.error(JSON.stringify({ at: new Date().toISOString(), step: 'flightdeck', outcome: 'configuration-unavailable' })); }
   }
-  // --release <json> (BOB-82): { forgejo: { instanceUrl, token, reviewToken? }, forgegraph?: { baseUrl, token }, repositories?: { "<repositoryId>": "owner/repo" } }.
+  // --release <json>: see README for GitHub and independent delivery configuration.
   let release, releaseConfig;
-  if (values.release) {
-    releaseConfig = loadReleaseConfig(values.release);
-    release = { forge: forgePort(releaseConfig), policy: { ...(coordinator.context.release ?? {}), repositories: { ...(coordinator.context.release?.repositories ?? {}), ...(releaseConfig.repositories ?? {}) } } };
+  const releaseFile = values.release ?? process.env.BOB_RELEASE_CONFIG;
+  if (releaseFile) {
+    releaseConfig = loadReleaseConfig(releaseFile);
+    release = { forge: releasePort(releaseConfig,coordinator.context.workspaceId), policy: { ...(coordinator.context.release ?? {}), repositories: { ...(coordinator.context.release?.repositories ?? {}), ...(releaseConfig.repositories ?? {}) } } };
   }
   let edge, edgePrincipal, tail, mirror;
   if (values.edge) {
@@ -158,9 +159,9 @@ async function main() {
       // allowlist, its own connection, and the same Kanbanger issue admission as HTTP.
       if (edgeConfig.commands) edgePrincipal = new ExecutionCoordinator({ database: values.database, context: coordinator.context, issueResolver: kanbangerIssueResolver(kanbanger) });
       const { tail: tailConfig, issues: issuesConfig, ...exporterConfig } = edgeConfig;
-      // BOB-99: the Kanbanger issue mirror (Forgejo PR join through the release config's
+      // BOB-99: the Kanbanger issue mirror (GitHub PR join through the release config's
       // token) and the issue commands, when edge.json has an `issues` block.
-      if (issuesConfig) mirror = issueMirror({ kanbanger, policy: coordinator.context, endpoint: edgeConfig.endpoint, token: edgeConfig.token, checkpoint: edgeConfig.checkpoint, forgejo: releaseConfig ? { instanceUrl: releaseConfig.forgejo.instanceUrl, token: releaseConfig.forgejo.token } : null, intervalMs: issuesConfig.intervalMs, fullSyncMs: issuesConfig.fullSyncMs });
+      if (issuesConfig) mirror = issueMirror({ kanbanger, policy: coordinator.context, endpoint: edgeConfig.endpoint, token: edgeConfig.token, checkpoint: edgeConfig.checkpoint, github: releaseConfig?.github ?? null, repositories: release?.policy.repositories, intervalMs: issuesConfig.intervalMs, fullSyncMs: issuesConfig.fullSyncMs });
       const issues = issuesConfig ? { readPolicy, kanbanger, mirror, ...(issuesConfig.dispatch ? { dispatch: issuesConfig.dispatch } : {}), ...(release ? { forge: release.forge, repositories: release.policy.repositories } : {}) } : undefined;
       edge = edgeExporter({ coordinator, ...exporterConfig, ...(edgeConfig.commands ? { commands: { ...edgeConfig.commands, coordinator: edgePrincipal } } : {}), ...(issues ? { issues } : {}) });
       // BOB-80 tail relay: same edge token, the worker's environment bindings and coordinator.

@@ -25,7 +25,7 @@ const descriptions = {
   RequestExecution: 'Reserve one ready item in an active plan for the Bob dispatch worker. Retain requestId, attemptId and the exact payload across uncertain retries. Accepted means queued, not executed.',
   RetryItem: 'Deliberately retry a confirmed failed or cancelled current attempt, with expectedVersion and previousAttemptId. Unknown execution must be reconciled first. Retain commandId across uncertain retries.',
 };
-export const supervisorInstructions = `You supervise the software factory through Bob. Bob owns plans, dependency/concurrency policy, durable attempt admission and dispatch. T3 owns environment-local execution; Kanbanger owns desired work; ForgeGraph and Preflight own independent delivery evidence.
+export const supervisorInstructions = `You supervise the software factory through Bob. Bob owns plans, dependency/concurrency policy, durable attempt admission and dispatch. T3 owns environment-local execution; Kanbanger owns desired work; Runway and Preflight own independent delivery evidence.
 1. Discover capabilities and recover existing plans before creating work. Use only operator-authorized issue projects, repositories, targets and execution profiles. Tool schemas do not grant additional authority.
 2. Create a scoped issue-linked draft plan with explicit acceptance and dependency milestones. Start it only within the user's standing authorization. GetPlan and GetItem supply current versions; do not guess them.
 3. RequestExecution reserves an eligible item; the existing Bob worker performs dispatch. An independent ready item needs its own request. Never launch a competing T3 execution for the same item.

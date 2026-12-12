@@ -4,7 +4,7 @@ import { executionPort } from '../../runtime/execution-port.mjs';
 import { outputValidators, validators } from '../../runtime/coordinator.mjs';
 import { serve, handle, execute } from '../executor.mjs';
 
-const target = { environmentId: 'cf', projectId: 'bob', repository: { integrationId: 'forgegraph', repositoryId: 'repo' } };
+const target = { environmentId: 'cf', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'repo' } };
 const authToken = 'token'.repeat(8);
 const request = { contractVersion: '1', requestId: 'r', attemptId: 'a', itemId: 'i', planId: 'p', planVersion: 2,
   issueSnapshotRef: 'sha256:' + 'a'.repeat(64), target, executionProfileId: 'pi',

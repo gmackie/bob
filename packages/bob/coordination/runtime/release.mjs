@@ -1,3 +1,4 @@
+import { githubRepository } from './agent-sdlc.mjs';
 import { randomUUID } from 'node:crypto';
 import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
 
@@ -5,7 +6,7 @@ import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
  *
  * A row in coordination_release (id = attemptId) is opened in the same transaction as
  * the succeeded execution receipt. The worker's release driver (advanceReleases) claims
- * due rows under a lease, does the network work (Forgejo, ForgeGraph) outside any
+ * due rows under a lease, does the network work (GitHub, Atlas and Runway) outside any
  * transaction, then applies the result in one transaction that also moves the item:
  *
  *   awaiting-publish → checks-running → review-ready → merged → deploying → production-verified
@@ -13,13 +14,13 @@ import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
  * checks-failed fails the item (RetryItem starts a new attempt); blocked keeps the item
  * where it is with a note that needs a person. The driver only touches the PR it
  * recorded for the attempt, merges only at the exact head it saw green, and records
- * production evidence only for a ForgeGraph production deployment of a commit that
+ * production evidence only for a Runway production deployment of a commit that
  * contains the merge, with healthy app health and a recorded artifact. */
 
 const SHA = /^[a-f0-9]{40}$/;
 export const releaseTimings = Object.freeze({
   pollMs: 30_000,
-  /** awaiting-publish: how long to wait for the branch to appear on Forgejo. */
+  /** awaiting-publish: how long to wait for the branch to appear on GitHub. */
   publishTimeoutMs: 15 * 60_000,
   /** checks-running: how long a head may have no CI status at all. */
   noChecksTimeoutMs: 30 * 60_000,
@@ -50,10 +51,7 @@ const impliedMilestones = { 'review-ready': ['review-ready'], merged: ['review-r
 /** owner/repo for the attempt's repository: the id itself when it has an owner, else the
  * policy's release.repositories mapping. */
 export function repoSlug(repository, policy = {}) {
-  if (repository?.integrationId !== 'forgegraph') return null;
-  const mapped = policy.repositories?.[repository.repositoryId];
-  const slug = typeof mapped === 'string' ? mapped : repository.repositoryId;
-  return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug) ? slug : null;
+  return githubRepository(repository, policy.repositories);
 }
 
 /** The PR title: the work title, prefixed with the issue key unless it already starts
@@ -227,7 +225,10 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
   const at = new Date(now).toISOString();
   const moved = (stage, patch = {}) => ({ data: { ...data, ...patch, stage, stageSince: at, updatedAt: at }, changed: true });
   const stay = (patch = {}, delayMs = timings.pollMs) => ({ data: { ...data, ...patch, updatedAt: Object.keys(patch).length ? at : data.updatedAt }, changed: Object.keys(patch).length > 0, delayMs });
-  const blocked = reason => ({ ...moved('blocked', { note: reason, blockedFrom: data.stage }), effect: 'blocked' });
+  const blocked = (reason, code = 'GatesUnsatisfied') => ({
+    ...moved('blocked', { note: reason, blockedFrom: data.stage }), effect: 'blocked',
+    ...(command ? { settle: { command, outcome: 'failed', error: { code, message: reason } }, clearCommand: true } : {}),
+  });
   const repo = repoSlug(data.repository, policy);
   const command = data.command ?? null;
 
@@ -240,7 +241,7 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
       return { ...stay({ command: null }), changed: true, settle: { command, outcome: 'failed', error } };
     }
   }
-  if (!repo) return blocked('The repository is not a ForgeGraph owner/repo and is not mapped in the release policy');
+  if (!repo) return blocked('The repository is not a GitHub owner/repo and is not mapped in the release policy');
 
   switch (data.stage) {
     case 'awaiting-publish': {
@@ -268,8 +269,9 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
     case 'review-ready': {
       // An item that completes at review-ready is done; its PR is no longer followed.
       if (data.stage === 'review-ready' && data.completionTarget === 'review-ready') return stay({}, NEVER);
-      const pr = await forge.pullRequest(repo, data.pullRequest.number);
+      const pr = await forge.pullRequest(repo, data.pullRequest.number, data.branch);
       if (pr.headRepo && pr.headRepo !== repo) return blocked(`Pull request #${data.pullRequest.number} comes from another repository`);
+      if (pr.merged && (pr.headSha !== data.headSha || !SHA.test(pr.mergeSha ?? ''))) return blocked('Merged pull request differs from the tracked revision', 'RevisionConflict');
       if (pr.merged) return { ...moved('merged', { mergeSha: pr.mergeSha, note: null }), effect: 'merged', ...(command ? { settle: { command, outcome: 'succeeded' }, clearCommand: true } : {}) };
       if (pr.state === 'closed') return { ...blocked(`Pull request #${data.pullRequest.number} was closed without merging`), ...(command ? { settle: { command, outcome: 'failed', error: { code: 'PullRequestClosed', message: 'The pull request was closed' } }, clearCommand: true } : {}) };
       if (pr.headSha !== data.headSha) {
@@ -305,8 +307,8 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
     }
     case 'merged': {
       if (data.completionTarget !== 'production') return stay({}, NEVER);
-      const appSlug = await forge.forgegraphApp(repo);
-      if (!appSlug) return blocked('No ForgeGraph app is bound to this repository (.forgegraph.yaml), so production cannot be verified');
+      const appSlug = await forge.catalogApp(repo);
+      if (!appSlug) return blocked('No Atlas System is bound to this repository, so production cannot be verified');
       return moved('deploying', { appSlug });
     }
     case 'deploying': {
@@ -318,20 +320,20 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
       };
       // Newest first. Only the deployment that is live now can be evidence: an older one
       // that contained the merge but was replaced (by a rollback or anything else) is not.
-      const deployments = (await forge.deployments(data.appSlug, 'production'))
+      const deployments = (await forge.deployments(data.appSlug, 'production', repo, data.mergeSha))
         .filter(d => SHA.test(d.commitSha ?? '') && Number.isFinite(Date.parse(d.createdAt)))
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       const containsMerge = async d => d.commitSha === data.mergeSha || await forge.containsCommit(repo, d.commitSha, data.mergeSha);
       const live = deployments.find(d => d.status === 'active');
       if (live && await containsMerge(live)) {
-        const health = await forge.health(data.appSlug, 'production');
+        const health = await forge.health(data.appSlug, 'production', live);
         if (health !== 'healthy') return waiting(`Production health is ${health ?? 'unknown'} on deployment ${live.id}`, live.id);
-        const artifactRef = [live.storePath, live.versionId].find(value => typeof value === 'string' && value.trim().length > 0);
+        const artifactRef = [live.artifactDigest, live.storePath, live.versionId].find(value => typeof value === 'string' && value.trim().length > 0);
         if (!artifactRef) return waiting(`Production deployment ${live.id} has no artifact evidence`, live.id);
         // Health is read separately from deployment state. Fence a rollback during that read.
-        const confirmed = (await forge.deployments(data.appSlug, 'production')).filter(d => d.status === 'active');
+        const confirmed = (await forge.deployments(data.appSlug, 'production', repo, data.mergeSha)).filter(d => d.status === 'active');
         if (confirmed.length !== 1 || confirmed[0].id !== live.id || confirmed[0].commitSha !== live.commitSha
-          || (confirmed[0].storePath !== live.storePath || confirmed[0].versionId !== live.versionId)) return waiting('Production deployment changed during health verification');
+          || (confirmed[0].receiptDigest !== live.receiptDigest || confirmed[0].artifactDigest !== live.artifactDigest || confirmed[0].storePath !== live.storePath || confirmed[0].versionId !== live.versionId)) return waiting('Production deployment changed during health verification');
         return { ...moved('production-verified', { deploymentId: live.id, deployedSha: live.commitSha, artifactRef, health, verifiedAt: at, note: null }), effect: 'production-verified' };
       }
       // Not live yet: is a deployment of the merge on its way, or did one fail?
@@ -397,7 +399,7 @@ async function closeSupersededPullRequest(coordinator, forge, row, data, token, 
   try {
     if (!repo) outcome = 'unmapped';
     else {
-      const pr = await forge.pullRequest(repo, number);
+      const pr = await forge.pullRequest(repo, number, data.branch);
       if (pr.merged) outcome = 'merged';
       else if (pr.state !== 'open') outcome = 'already-closed';
       else {
