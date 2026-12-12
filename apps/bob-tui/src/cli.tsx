@@ -4,6 +4,7 @@ import { render } from "ink";
 import { configPath, edgeSocketUrl, getKey, removeKey, resolveBaseUrl, saveKey } from "./client/config";
 import { LoginError, pollForApiKey, requestDeviceCode, type FetchLike } from "./client/device-login";
 import { createSession, type Session, type SessionState } from "./client/session";
+import { watchDelivery } from "./client/watch-delivery";
 import { wsOpener } from "./client/ws-socket";
 import { fixtureAttempt, fixtureView, FIXTURE_NOW } from "./fixtures";
 import { emptyCommands } from "./model/commands";
@@ -16,6 +17,9 @@ Usage:
   bob-tui [--url <origin>]          open the live view (default)
   bob-tui login [--url <origin>]    sign in with a device code; stores an API key
   bob-tui logout [--url <origin>]   forget the stored key for that origin
+  bob-tui watch <item> <attempt> <sha> [--seconds 35] [--url <origin>]
+                                   stream matching pipeline JSON for 1–600 seconds
+                                   exit 0 for observations, 1 for auth, 2 for no data, 3 for a stale pin
   bob-tui demo                      the UI on a built-in fake view, offline
 
 The origin defaults to https://bob.blder.bot; BOB_URL overrides it, --url overrides both.
@@ -73,6 +77,15 @@ export async function main(argv: string[]): Promise<number> {
   if (!apiKey) {
     process.stderr.write(`Not signed in to ${new URL(baseUrl).host}. Run: bob-tui login${args.url ? ` --url ${args.url}` : ""}\n`);
     return 1;
+  }
+  if (args.command === "watch") {
+    if (!baseUrl.startsWith("https://")) throw new Error("Delivery watch requires an HTTPS origin.");
+    const session = createSession({ open: wsOpener(edgeSocketUrl(baseUrl), apiKey) });
+    const code = await watchDelivery(session, args, line => process.stdout.write(line + "\n"));
+    const reason = ["Observation window ended. Check the individual results.", "Bob denied access.",
+      "No matching pipeline data received.", "Item, attempt or published commit no longer matches."];
+    process.stderr.write(reason[code] + "\n");
+    return code;
   }
   if (!process.stdin.isTTY) {
     process.stderr.write("bob-tui needs an interactive terminal.\n");

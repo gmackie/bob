@@ -1,0 +1,3 @@
+interface:
+  display_name: "Bob Delivery Monitor"
+  short_description: "Track Runway builds and Verify evidence for one commit"

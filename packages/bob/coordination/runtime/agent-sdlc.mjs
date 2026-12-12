@@ -39,7 +39,32 @@ export function offeredRuntimes(policy, node) {
     ? grant.routes.map(route => route.runtime) : [];
 }
 
-export async function resolveRun({ policy, node, runtime, expectedVersion, actor, kanbanger, forge, repositories = {} }) {
+// A managed turn may run in a different repository without Bob's installed skills.
+// Bind the portable instructions to workDigest before admission, never at transport time.
+function turnInstructions(runtime, grant, criteria, original) {
+  const header = JSON.stringify({ documentId: grant.documentId, revision: grant.revision,
+    criterionIds: criteria.map(c => c.id) });
+  const common = 'Use $bob-intent-turn if installed. Match criterionIds to acceptanceCriteria in order. ' +
+    'Stay within the reviewed scope. Check each behavior, add durable tests for regressions and use isolated ephemeral probes for one-off risks. ' +
+    'For UI changes inspect screenshots and record and review video for motion or interactions. ' +
+    'Report observed evidence or gaps by criterion ID and tested revision. Never infer a pass from missing evidence.';
+  const execution = runtime === 'cloudflare'
+    ? 'File-only sandbox. Write relevant tests for host verification. Leave execution, capture and delivery checks to the host. Identify outstanding checks.'
+    : 'Use $bob-monitor-delivery if installed. Once a candidate is published, follow its Runway flight, build attempts and Verify output read-only. ' +
+      'Match repository, SHA, scope and run ID. Confirm terminal receipts separately. If publication follows this turn, hand off monitoring without waiting on yourself.';
+  // Keep space for the complete approved text even for legacy documents near the wire limit.
+  for (const prefix of [[header, common, execution], [header, 'Use $bob-intent-turn for the ordered acceptance criteria.']]) {
+    const combined = [...prefix, original].join('\n');
+    if (combined.length <= 16000) return combined;
+  }
+  return original;
+}
+
+export function resolveRun(options) {
+  return buildRun(options, 1);
+}
+
+async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbanger, forge, repositories = {} }, guideVersion) {
   const grant = authorization(policy, node);
   const route = grant?.routes.find(route => route.runtime === runtime);
   if (!route || !text(actor, 200)) fail('Forbidden', 'No current grant for this issue and runtime', 403);
@@ -74,10 +99,12 @@ export async function resolveRun({ policy, node, runtime, expectedVersion, actor
     acceptedCriteria: criteria.map(({ id }) => ({ id, revision, required: true })),
     nonGoals, permittedActions: ['source.read', 'sandbox.write', 'verify.preview'], approvalRefs,
   };
-  const work = { title: (node.identifier + ': ' + node.title).slice(0, 240), instructions,
+  const work = { title: (node.identifier + ': ' + node.title).slice(0, 240),
+    instructions: guideVersion === 1 ? turnInstructions(runtime, grant, criteria, instructions) : instructions,
     acceptanceCriteria: criteria.map(c => c.text) };
   const manifest = {
     intent, runtime, target, executionProfileId, profileRevision, expiresAt,
+    ...(guideVersion === 1 ? { turnGuideVersion: guideVersion } : {}),
     actor: { ...scope, provider: 'bob', kind: 'principal', id: actor },
     source: { subject: { ...scope, provider: 'forgegraph', kind: 'repository', id: target.repository.repositoryId },
       revision: grant.baseRevision },
@@ -106,8 +133,9 @@ export async function verifyBeforeSubmit(coordinator, request, manifest, service
   const node = await services.kanbanger.mirrorIssue(task.id);
   if (!node || node.id !== task.id) fail('Forbidden', 'The approved issue is unavailable', 403);
   const policy = currentPolicy(coordinator, services.readPolicy);
-  const current = await resolveRun({ ...services, policy, node, runtime: manifest.runtime,
-    expectedVersion: Number(task.expectedVersion), actor: manifest.actor.id });
+  // Pre-guide queued requests must still revalidate against their original work digest.
+  const current = await buildRun({ ...services, policy, node, runtime: manifest.runtime,
+    expectedVersion: Number(task.expectedVersion), actor: manifest.actor.id }, manifest.turnGuideVersion);
   if (Date.parse(manifest.expiresAt) <= Date.now() || sha(current.manifest) !== sha(manifest) || sha(request.work) !== manifest.workDigest ||
       request.issueSnapshotRef !== manifest.intent.contextManifestDigest || request.workspace.baseRevision !== manifest.source.revision ||
       canonical(request.target) !== canonical(manifest.target) || request.executionProfileId !== manifest.executionProfileId) {

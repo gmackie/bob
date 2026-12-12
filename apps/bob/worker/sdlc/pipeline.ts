@@ -1,5 +1,6 @@
 import {
   publishedHead,
+  isPipelineDigest,
   stripTerminalControls,
   type ItemSnapshot,
   type PipelineMessage,
@@ -65,14 +66,49 @@ function flights(data: unknown, workspace: string, repository: string, sha: stri
       !Array.isArray(f.legs)
     )
       continue;
+    const plan = obj(f.plan) ? f.plan : undefined;
+    const kinds = new Map<string, string>();
+    if (Array.isArray(plan?.legs))
+      for (const definition of plan.legs) {
+        if (obj(definition) && id(definition.id) && id(definition.kind))
+          kinds.set(definition.id, definition.kind);
+      }
     const legs: RunwayFlight["legs"] = [];
     for (const leg of f.legs.slice(0, 24)) {
       if (!obj(leg) || !id(leg.id) || !obj(leg.current)) continue;
-      const { attempt, status, operationId } = leg.current;
-      if (integer(attempt) && id(status))
-        legs.push({ id: leg.id, attempt, status, ...(id(operationId) ? { operationId } : {}) });
+      const { attempt, status, operationId, receipt } = leg.current;
+      if (!integer(attempt) || !id(status)) continue;
+      const row: RunwayFlight["legs"][number] = { id: leg.id, attempt, status };
+      const kind = kinds.get(leg.id);
+      if (kind) row.kind = kind;
+      if (id(operationId)) row.operationId = operationId;
+      // Omit provider details, external references, clearances and historical attempts.
+      if (
+        obj(receipt) &&
+        receipt.workspaceId === workspace &&
+        receipt.runId === f.id &&
+        receipt.legId === leg.id &&
+        receipt.attempt === attempt &&
+        id(operationId) &&
+        receipt.operationId === operationId &&
+        id(receipt.id) &&
+        id(receipt.status) &&
+        obj(receipt.adapter) &&
+        id(receipt.adapter.id)
+      ) {
+        row.receipt = { id: receipt.id, adapter: receipt.adapter.id, status: receipt.status };
+        if (obj(receipt.artifact) && isPipelineDigest(receipt.artifact.digest))
+          row.receipt.artifactDigest = receipt.artifact.digest;
+      }
+      legs.push(row);
     }
-    rows.push({ id: f.id, status: f.status, updatedAt: f.updatedAt, legs });
+    rows.push({
+      id: f.id,
+      status: f.status,
+      updatedAt: f.updatedAt,
+      legs,
+      ...(isPipelineDigest(plan?.revision) ? { planRevision: plan.revision } : {}),
+    });
   }
   return rows.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
 }
@@ -96,6 +132,8 @@ function reports(data: unknown, repository: string, scope: string, sha: string):
       reportId: r.reportId,
       status: r.status,
       complete: r.complete,
+      ...(typeof r.inventoryComplete === "boolean" ? { inventoryComplete: r.inventoryComplete } : {}),
+      ...(integer(r.temporaryCases) ? { temporaryCases: r.temporaryCases } : {}),
       canonicalCases: integer(r.canonicalCases) ? r.canonicalCases : null,
     });
   }

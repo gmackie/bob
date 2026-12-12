@@ -170,3 +170,64 @@ it("relays progress without waiting for CI or triggering new upstream requests",
   expect((await source.read(item, [], true))?.reports?.[0]?.reportId).toBe(report.reportId);
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("projects only current build receipts with matching flight, leg, operation and attempt", async () => {
+  const digest = "sha256:" + "c".repeat(64);
+  const receipt = {
+    id: "receipt",
+    workspaceId: "ws",
+    runId: flight.id,
+    legId: "compile",
+    attempt: 2,
+    operationId: "op",
+    adapter: { id: "builder" },
+    artifact: { digest },
+    status: "succeeded",
+    externalReference: "private",
+    details: "private",
+  };
+  const read = async (override: object) => {
+    const build = {
+      ...flight,
+      plan: { revision: digest, legs: [{ id: "compile", kind: "build" }] },
+      legs: [
+        {
+          id: "compile",
+          current: {
+            attempt: 2,
+            operationId: "op",
+            status: "succeeded",
+            receipt: { ...receipt, ...override },
+          },
+        },
+      ],
+    };
+    const source = new PipelineSource(env, async (url) =>
+      url.includes("runway.example")
+        ? Response.json([build])
+        : Response.json({ reports: [{ ...report, inventoryComplete: false, temporaryCases: 3 }] }),
+    );
+    return source.read(item, []);
+  };
+  const result = await read({});
+  expect(result?.flights?.[0]).toMatchObject({
+    planRevision: digest,
+    legs: [
+      {
+        kind: "build",
+        receipt: { id: "receipt", adapter: "builder", status: "succeeded", artifactDigest: digest },
+      },
+    ],
+  });
+  expect(result?.reports?.[0]).toMatchObject({ inventoryComplete: false, temporaryCases: 3 });
+  expect(JSON.stringify(result)).not.toContain("private");
+  for (const mismatch of [
+    { runId: "other" },
+    { legId: "lint" },
+    { attempt: 1 },
+    { operationId: "old" },
+    { workspaceId: "other" },
+  ]) {
+    expect((await read(mismatch))?.flights?.[0]?.legs[0]?.receipt).toBeUndefined();
+  }
+});

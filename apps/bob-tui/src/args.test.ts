@@ -15,3 +15,13 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--url"])).toThrow(/needs a value/);
   });
 });
+
+it("requires a pinned item, attempt and full SHA for bounded delivery monitoring", () => {
+  const sha = "a".repeat(40);
+  expect(parseArgs(["watch", "i", "a", sha, "--seconds", "15"])).toEqual({
+    command: "watch", itemId: "i", attemptId: "a", sha, seconds: 15,
+  });
+  expect(() => parseArgs(["watch","i","a","short"])).toThrow();
+  expect(() => parseArgs(["watch","i","a",sha,"--seconds","0"])).toThrow();
+  expect(() => parseArgs(["watch","i","a",sha,"logout"])).toThrow();
+});

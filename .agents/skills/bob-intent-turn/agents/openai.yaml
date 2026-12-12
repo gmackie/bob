@@ -1,0 +1,3 @@
+interface:
+  display_name: "Bob Intent Turn"
+  short_description: "Implement an approved intent and prove each criterion"

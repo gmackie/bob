@@ -714,3 +714,63 @@ test('policy-only changes update the issue mirror while retaining the Kanbanger 
   assert.equal(revoked.dispatchable, false);
   assert.deepEqual(revoked.runtimes, []);
 });
+
+test('managed turns bind an ordered criterion map and runtime-specific proof instructions into the submitted work', async t => {
+  const criteria = [{ id: 'offline', text: 'Filter offline' }, { id: 'motion', text: 'Show the drawer' }];
+  const raw = JSON.stringify({instructions, criteria});
+  for (const { runtime } of grant.routes) {
+    const f = managed(t, {...grant, digest: sha256(raw)});
+    f.kanbanger.readIntent = async () => raw;
+    const result = await f.dispatch('intent-turn', {runtime});
+    assert.ok(result?.ok);
+    const { snapshot } = f.coordinator.item(result.operation.resourceId);
+    const manifest = f.coordinator.runManifest(snapshot.currentAttemptId);
+    let submitted;
+    await f.coordinator.dispatchOne({ requireCapabilities: async () => {}, submit: async request => {
+      submitted = request;
+      return {contractVersion:'1', requestId:request.requestId,attemptId:request.attemptId,executionId:'proof',
+        target:request.target,thread:{environmentId:request.target.environmentId,projectId:'bob',threadId:'session'}};
+    } }, {verifyRun:{kanbanger:f.kanbanger,forge:f.forge}});
+    assert.ok(submitted);
+    const {work} = submitted;
+    assert.deepEqual(work.acceptanceCriteria, criteria.map(c => c.text));
+    assert.equal(manifest.workDigest,sha256(canonical(work)));
+    const [header, ...body] = work.instructions.split('\n');
+    assert.deepEqual(JSON.parse(header), {documentId:grant.documentId, revision, criterionIds:['offline','motion']});
+    assert.ok(body.join('\n').endsWith(instructions+'\nOut of scope: Release to production'));
+    assert.ok(body.join('\n').includes('$bob-intent-turn'));
+    assert.equal(body.join('\n').includes('$bob-monitor-delivery'), runtime === 't3');
+    assert.ok(!work.instructions.includes(grant.approvalRefs[0]));
+  }
+});
+
+test('a near-limit intent retains every approved character and criterion', async t => {
+  const original = 'a'.repeat(16000);
+  const raw = JSON.stringify({instructions:original,criteria:[{id:'c1',text:'Preserve this'}]});
+  const f = managed(t, {...grant, nonGoals: [], digest:sha256(raw)});
+  f.kanbanger.readIntent = async () => raw;
+  const result = await f.dispatch('long-turn', {runtime:'t3'});
+  assert.equal(result.ok,true);
+  const {snapshot} = f.coordinator.item(result.operation.resourceId);
+  const {work} = JSON.parse(f.coordinator.attempt(snapshot.currentAttemptId).request);
+  assert.equal(work.instructions,original);
+  assert.deepEqual(work.acceptanceCriteria,['Preserve this']);
+});
+
+test('a previously queued unversioned intent revalidates unchanged and still rejects tampering', async t => {
+  const { verifyBeforeSubmit } = await import('../runtime/agent-sdlc.mjs');
+  const f = managed(t);
+  const result = await f.dispatch('queued', {runtime:'t3'});
+  const { snapshot } = f.coordinator.item(result.operation.resourceId);
+  const request = JSON.parse(f.coordinator.attempt(snapshot.currentAttemptId).request);
+  const manifest = f.coordinator.runManifest(request.attemptId);
+  delete manifest.turnGuideVersion;
+  delete manifest.intent.contextManifestDigest;
+  request.work.instructions = instructions + '\nOut of scope: Release to production';
+  manifest.workDigest = sha256(canonical(request.work));
+  request.issueSnapshotRef = manifest.intent.contextManifestDigest = sha256(canonical(manifest));
+  const recheck = () => verifyBeforeSubmit(f.coordinator,request,manifest,{kanbanger:f.kanbanger,forge:f.forge});
+  await recheck();
+  request.work.instructions += ' extra';
+  await assert.rejects(recheck(), {code:'VersionConflict'});
+});

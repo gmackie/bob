@@ -23,6 +23,22 @@ Bob uses the workspace integration account for changes and discussion. It expose
 - Runtime selection is explicit. Recovery looks up the same request in its original environment. A retry has a new attempt and branch with the same manifest. A plan pause stops new dispatch. It does not interrupt an admitted model call. T3 uses its existing cancellation and terminal receipt behavior. Cloudflare records a cancellation request and Bob waits for terminal confirmation.
 - Managed completion is scoped to execution. The worker posts a KanBanger receipt and leaves acceptance, review, merge and deployment separate. Bob disables manual Done for managed issues. The sandbox check is preview evidence. Independent Verify and approval services still need to qualify a candidate. The legacy release driver remains separate.
 
+## Skills for managed turns
+
+[Bob Intent Turn](../../../.agents/skills/bob-intent-turn/SKILL.md) guides implementation against the reviewed criteria. [Bob Delivery Monitor](../../../.agents/skills/bob-monitor-delivery/SKILL.md) follows one published candidate. Both live in the repository's agent skill directory. For another execution repository, provision both trusted directories together in the agent's skill search path to enable the full references.
+
+New managed work includes a JSON line with the approved document ID, revision and criterion IDs in acceptance text order. It also includes portable guidance for environments without the skills. Bob binds this guidance in the work digest and checks it again at submission. Unversioned queued requests retain their original digest. If the 16,000-character instruction limit leaves too little room, Bob shortens the guide first and ultimately preserves the approved instructions alone. The coordinator manifest retains the IDs. Legacy dispatch is unchanged.
+
+For every criterion record the observed result, source identity, relevant test or visual artifact and any unresolved checks. Use temporary probes for one-off validation. Keep regression tests in normal discovery. For UI changes inspect actual screenshots and review video of interaction or motion. A file-only Pi turn leaves execution and visual proof to a capable host. These are instructions for agents. They do not add acceptance authority or turn an execution receipt into a review decision.
+
+After publication a viewer can follow the live evidence without an interactive terminal
+
+```sh
+bob-tui watch "$ITEM_ID" "$ATTEMPT_ID" "$PUBLISHED_SHA" --seconds 35
+```
+
+This reuses the Bob TUI credential for the configured HTTPS origin. It prints changed JSON snapshots for the pinned candidate. Exit 0 means observations arrived, even for failed builds. Exit 1 indicates a command or access problem, 2 means no data and 3 means the pin is stale or missing. Use the matching receipt to assess the actual outcome. An execution that publishes after the turn exits needs a subsequent monitoring pass.
+
 ## Configure a reviewed issue
 
 Use a project-scoped KanBanger document of kind `intent`. Its revision text must be JSON shaped like this example.

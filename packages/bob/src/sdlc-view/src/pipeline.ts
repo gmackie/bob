@@ -11,7 +11,15 @@ export interface RunwayFlight {
   id: string;
   status: string;
   updatedAt: number;
-  legs: Array<{ id: string; status: string; attempt: number; operationId?: string }>;
+  planRevision?: string;
+  legs: Array<{
+    id: string;
+    kind?: string;
+    status: string;
+    attempt: number;
+    operationId?: string;
+    receipt?: { id: string; adapter: string; status: string; artifactDigest?: string };
+  }>;
 }
 export interface VerifyReport {
   runId: string;
@@ -19,6 +27,8 @@ export interface VerifyReport {
   status: string;
   complete: boolean;
   canonicalCases: number | null;
+  temporaryCases?: number;
+  inventoryComplete?: boolean;
 }
 export interface VerifyOutput {
   runId: string;
@@ -90,6 +100,8 @@ const record = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === "object" && !Array.isArray(x);
 const text = (x: unknown) =>
   typeof x === "string" && x.length > 0 && x.length <= 256 && stripTerminalControls(x) === x;
+export const isPipelineDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value);
 export function parsePipeline(value: unknown): PipelineMessage | null {
   if (
     !record(value) ||
@@ -111,6 +123,7 @@ export function parsePipeline(value: unknown): PipelineMessage | null {
           text(f.id) &&
           text(f.status) &&
           Number.isSafeInteger(f.updatedAt) &&
+          (f.planRevision === undefined || isPipelineDigest(f.planRevision)) &&
           Array.isArray(f.legs) &&
           f.legs.length <= 24 &&
           f.legs.every(
@@ -119,6 +132,14 @@ export function parsePipeline(value: unknown): PipelineMessage | null {
               text(l.id) &&
               text(l.status) &&
               Number.isSafeInteger(l.attempt) &&
+              (l.kind === undefined || text(l.kind)) &&
+              (l.receipt === undefined ||
+                (record(l.receipt) &&
+                  text(l.receipt.id) &&
+                  text(l.receipt.adapter) &&
+                  text(l.receipt.status) &&
+                  (l.receipt.artifactDigest === undefined ||
+                    isPipelineDigest(l.receipt.artifactDigest)))) &&
               (l.operationId === undefined || text(l.operationId)),
           ),
       ))
@@ -135,6 +156,8 @@ export function parsePipeline(value: unknown): PipelineMessage | null {
           text(r.reportId) &&
           text(r.status) &&
           typeof r.complete === "boolean" &&
+          (r.inventoryComplete === undefined || typeof r.inventoryComplete === "boolean") &&
+          (r.temporaryCases === undefined || Number.isSafeInteger(r.temporaryCases)) &&
           (r.canonicalCases === null || Number.isSafeInteger(r.canonicalCases)),
       ))
   )
@@ -203,7 +226,17 @@ export function activitySections(item: ItemSnapshot, live?: PipelineMessage) {
             detail:
               f.legs
                 .map((l) =>
-                  [l.id, l.status, "attempt " + l.attempt, l.operationId].filter(Boolean).join(" · "),
+                  [
+                    l.kind && l.kind !== l.id ? l.kind : null,
+                    l.id,
+                    l.status,
+                    "attempt " + l.attempt,
+                    l.operationId,
+                    l.receipt && l.receipt.adapter + " receipt " + l.receipt.id + " " + l.receipt.status,
+                    l.receipt?.artifactDigest,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                 )
                 .join("\n") || "No legs reported",
           }))
@@ -226,7 +259,9 @@ export function activitySections(item: ItemSnapshot, live?: PipelineMessage) {
             detail: [
               r.reportId,
               r.complete ? "complete" : "incomplete",
-              r.canonicalCases === null ? null : r.canonicalCases + " cases",
+              r.canonicalCases === null ? null : r.canonicalCases + " canonical cases",
+              r.temporaryCases ? r.temporaryCases + " temporary cases" : null,
+              r.inventoryComplete === false ? "incomplete inventory" : null,
             ]
               .filter(Boolean)
               .join(" · "),
