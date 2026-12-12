@@ -1,0 +1,10 @@
+diff --git a/expo-module.config.json b/expo-module.config.json
+--- a/expo-module.config.json
++++ b/expo-module.config.json
+@@ -1,5 +1,6 @@
+ {
+   "platforms": ["apple", "android"],
++  "apple": { "modules": ["HapticsModule"] },
+   "android": {
+     "publication": {
+       "groupId": "host.exp.exponent",

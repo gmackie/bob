@@ -108,8 +108,13 @@ overrides:
   esbuild@>=0.27 <0.28.1: 0.28.1
   '@esbuild-kit/core-utils>esbuild': 0.25.12
 patchedDependencies:
-  # The Apple scanner timed out under concurrent Preflight archives. Keep missing modules fatal.
+  # Expo's Apple scanner can time out on shared Preflight runners. Keep the
+  # public Swift modules linked in that case. CoreModule is internal and
+  # initialized by AppContext, so it has no public provider registration.
   expo-modules-autolinking@58.1.0: patches/expo-modules-autolinking@58.1.0.patch
+  expo-application@58.1.2: patches/expo-application@58.1.2.patch
+  expo-haptics@58.0.8: patches/expo-haptics@58.0.8.patch
+  expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
   extract-zip@2.0.1: patches/extract-zip@2.0.1.patch
   react-native-css@3.0.7: patches/react-native-css@3.0.7.patch
 packageExtensions:

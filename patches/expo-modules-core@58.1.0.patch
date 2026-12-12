@@ -1,0 +1,11 @@
+diff --git a/expo-module.config.json b/expo-module.config.json
+--- a/expo-module.config.json
++++ b/expo-module.config.json
+@@ -1,6 +1,7 @@
+ {
+   "platforms": ["apple", "android"],
+   "apple": {
++    "modules": [],
+     "podspecPath": ["./ExpoModulesCore.podspec", "./ExpoModulesWorklets.podspec"]
+   },
+   "android": {
