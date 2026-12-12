@@ -71,7 +71,13 @@ import {
   BranchFromResultSchema,
 } from "../schemas/planning-ops.js";
 
-// --- Core planning procedures ---
+import { PlanningDocumentsInput, PlanningDocumentsOutput } from "../schemas/planning-documents.js";
+
+export const PlanningDocumentsRpc = Rpc.make("planning.documents", {
+  payload: PlanningDocumentsInput,
+  success: PlanningDocumentsOutput,
+  error: Schema.Union([BobNotFoundError, BobForbiddenError, BobConflictError]),
+});
 
 export const PlanningListWorkspacesRpc = Rpc.make("planning.listWorkspaces", {
   payload: Schema.Void,
@@ -884,6 +890,7 @@ export const PlanningDailyPlanCloseRpc = Rpc.make("planning.dailyPlan.close", {
 });
 
 export const PlanningRpc = RpcGroup.make(
+  PlanningDocumentsRpc,
   // Core planning (Task 4)
   PlanningListWorkspacesRpc,
   PlanningListProjectsRpc,

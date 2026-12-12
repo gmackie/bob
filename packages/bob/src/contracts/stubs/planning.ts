@@ -24,6 +24,14 @@ const STUB_DAILY_PLAN = {
 
 export const PlanningStubLayer = PlanningRpc.toLayer({
   // --- Core planning ---
+  "planning.documents": () =>
+    Effect.succeed({
+      type: "library" as const,
+      items: [],
+      nextCursor: null,
+      canWrite: false,
+      projects: [],
+    }),
   "planning.listWorkspaces": () => Effect.succeed([]),
   "planning.listProjects": () => Effect.succeed([]),
   "planning.getProject": () => Effect.succeed(null),

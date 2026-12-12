@@ -2,6 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { EdgeController } from "./controller";
 import { sendAlertsThroughBob } from "./alert-send";
+import { PipelineSource, type PipelineEnv } from "./pipeline";
 import { AttemptEdge, tailResponse } from "./attempt-edge";
 import { attachUser, greet, greetedSockets, handleCommand, ingestResponse, issuesResponse, parseCommandMessage, parseHello, parseWatchMessage } from "./edge-sockets";
 import { CI_POLL_MS, fgCiSourceFromEnv, type FgEnv } from "./fg";
@@ -13,7 +14,7 @@ import { parseShippedRequest, ShippedEdge } from "./shipped";
 import { durableObjectSql } from "./sql";
 import { fetchBizPulseRepos } from "./topology";
 
-interface SdlcEdgeEnv extends FgEnv, ApnsEnv {
+interface SdlcEdgeEnv extends FgEnv, ApnsEnv, PipelineEnv {
   BOB_BIZPULSE_API_URL?: string;
   BOB_BIZPULSE_API_KEY?: string;
   /** Re-checked on every command: the list can change while a socket is open. */
@@ -71,6 +72,7 @@ export class SdlcEdge extends DurableObject<SdlcEdgeEnv> {
       plan: (id) => store.plan(id),
       topology: () => store.meta().topology,
       ci: fgCiSourceFromEnv(env),
+      pipeline: new PipelineSource(env),
       viewerIds: () => this.env.SDLC_VIEWER_USER_IDS,
       schedule: (work) => ctx.waitUntil(work),
     });
@@ -88,6 +90,11 @@ export class SdlcEdge extends DurableObject<SdlcEdgeEnv> {
     if (pathname === "/issues" && request.method === "POST") {
       // routes.ts has already checked the bearer and capped the body at MAX_INGEST_BYTES (BOB-99).
       return issuesResponse(this.controller, await request.text());
+    }
+    if (pathname === "/verify-output" && request.method === "POST") {
+      const frame = await request.json().catch(() => null);
+      const accepted = this.attempt.ingestOutput(request.headers.get("x-bob-repo") ?? "", frame);
+      return Response.json({ accepted }, { status: accepted ? 202 : 400 });
     }
     if (pathname === "/tail" && request.method === "POST") {
       // routes.ts has already checked the bearer and capped the body at MAX_TAIL_BYTES.

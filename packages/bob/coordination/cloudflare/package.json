@@ -1,0 +1,21 @@
+{
+  "name": "@bob/cloudflare-executor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "wrangler deploy --dry-run --containers-rollout=none --outdir dist && node smoke.mjs",
+    "check:image": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@cloudflare/sandbox": "0.12.14",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261117.0-beta",
+    "wrangler": "4.164.0"
+  }
+}

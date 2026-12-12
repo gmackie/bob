@@ -33,6 +33,7 @@ export const makePlanningLayer = (ctx: HandlerContext) => {
 
   return PlanningRpc.toLayer({
     // --- Core planning (21) ---
+    "planning.documents": pl["planning.documents"],
     "planning.listWorkspaces": pl["planning.listWorkspaces"],
     "planning.listProjects": pl["planning.listProjects"],
     "planning.getProject": pl["planning.getProject"],

@@ -140,6 +140,17 @@ describe("PlanDag", () => {
 });
 
 describe("ItemDetail", () => {
+  it("shows the Pi checkpoint, usage and evidence in place of the T3 thread", () => {
+    const base = rows(view).find((r) => r.item.itemId === "a")!;
+    const item: ItemSnapshot = { ...base.item, evidenceRefs: ["patch:abc"], agentRun: {
+      runtime: "cloudflare", revision: "intent-4", manifestDigest: "sha256:abc", executionProfileId: "coder",
+      profileRevision: "v2", checkpoint: "verifying", inputTokens: 42, outputTokens: 5,
+    } };
+    const html = renderToStaticMarkup(<ItemDetail row={{ ...base, item }} onClose={() => {}} onOpenPlan={() => {}} />);
+    expect(html).toContain("Cloudflare Pi · coder@v2 · intent intent-4 · verifying · 42 in / 5 out");
+    expect(html).toContain("patch:abc");
+    expect(html).not.toContain("T3 thread");
+  });
   it("renders a coordinator issue url as a link only when it is http(s)", () => {
     const base = rows(view).find((r) => r.item.itemId === "a")!;
     const render = (url: string) => renderToStaticMarkup(<ItemDetail row={{ ...base, issue: { ...base.issue, url } }} onClose={() => {}} onOpenPlan={() => {}} />);

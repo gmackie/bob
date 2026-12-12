@@ -2,7 +2,7 @@
 // CI gate (GET /api/fg/ci/gate?app&sha, the same endpoint and FG_API_TOKEN that
 // packages/bob/src/api/src/services/forgegraph/ciEvidence.ts uses) and turns it into a
 // CiMessage. Never writes coordinator state, never stores anything durably.
-import { safeHref, type CiMessage, type CiPhase, type ItemSnapshot, type PlanSnapshot, type RepositoryRef, type TopologyRepo } from "@bob/sdlc-view";
+import { publishedHead, safeHref, type CiMessage, type CiPhase, type ItemSnapshot, type PlanSnapshot, type RepositoryRef, type TopologyRepo } from "@bob/sdlc-view";
 
 export const FG_TIMEOUT_MS = 5_000;
 /** One gate read per app + sha per this long, whoever is watching. */
@@ -33,7 +33,7 @@ const SHA = /^[a-f0-9]{40}$/;
  * only a fallback: it is the T3 checkpoint, which is never pushed, so CI never ran on it.
  */
 export function commitShaOf(item: ItemSnapshot): string | null {
-  const head = item.release?.headSha;
+  const head = publishedHead(item);
   if (head && SHA.test(head)) return head;
   for (const ref of [...(item.evidenceRefs ?? [])].reverse()) {
     const sha = ref.startsWith("commit:") ? ref.slice(7) : ref;

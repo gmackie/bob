@@ -216,3 +216,20 @@ describe("components", () => {
     expect(busy).toContain("Not connected to the SDLC edge.");
   });
 });
+
+it("shows prior T3 attempts and exact-head pipeline activity without treating test output as a receipt", () => {
+  const sha = "f".repeat(40);
+  const message = {type:"pipeline", itemId:"item-a", attemptId:"att-1", sha,
+    flights:[{id:"flight-a",status:"running",updatedAt:100,legs:[{id:"lint",attempt:2,status:"running",operationId:"op2"}]}],
+    reports:null,output:[{runId:"run-7",sequence:2,at:40,status:"finished",lines:["ok 1 - collector"]}]};
+  const parse = (value: unknown) => parseAttemptMessage(JSON.stringify(value));
+  expect(parse({...message,output:[{...message.output[0],status:["running"]}]})).toBeNull();
+  const state = reduceAttempt(emptyAttempt(),parse(message)!);
+  const snapshot = item("validating",{release:{attemptId:"att-1",headSha:sha,stage:"checks-running",autoMerge:false,updatedAt:"today"},
+    attemptOrigins:[{attemptId:"old",thread:{...execution.thread,threadId:"prior-thread"}}]});
+  const render = (value:ItemSnapshot) => renderToStaticMarkup(<AttemptView item={value} attempt={state}/>);
+  const html = render(snapshot);
+  for (const label of [sha,"prior-thread","flight-a","op2","run-7","ok 1 - collector","Verify reports unavailable"]) expect(html).toContain(label);
+  expect(render({...snapshot,currentAttemptId:"retry"})).not.toContain("flight-a");
+  expect(render({...snapshot,release:{...snapshot.release!,headSha:"a".repeat(40)}})).not.toContain("collector");
+});

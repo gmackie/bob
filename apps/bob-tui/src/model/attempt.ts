@@ -4,6 +4,8 @@
 // (the web module is not importable from Node without bundling it).
 import {
   decodeAnswers,
+  parsePipeline,
+  type PipelineMessage,
   encodeAnswers,
   TAIL_LIMITS,
   type Answers,
@@ -22,6 +24,7 @@ export interface AttemptState {
   watching: string | null;
   tails: Record<string, TailFrame>;
   ci: Record<string, CiMessage>;
+  pipelines?: Record<string, PipelineMessage>;
   unavailable: Record<string, string>;
 }
 
@@ -36,6 +39,7 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 export function asAttemptMessage(value: unknown): AttemptMessage | null {
   if (!isRecord(value)) return null;
   switch (value.type) {
+    case "pipeline": return parsePipeline(value);
     case "tail": {
       const f = value.frame;
       if (!isRecord(f) || !isStr(f.itemId) || !isStr(f.attemptId) || !isStr(f.threadId) || !Array.isArray(f.lines) || !f.lines.every(isStr)) return null;
@@ -66,6 +70,8 @@ function bounded<T>(record: Record<string, T>, keep: string): Record<string, T> 
 /** A tail frame replaces the item's last (unless older, same attempt) and clears unavailable; tailUnavailable keeps the last tail. */
 export function reduceAttempt(state: AttemptState, message: AttemptMessage): AttemptState {
   switch (message.type) {
+    case "pipeline":
+      return { ...state, pipelines: bounded({ ...state.pipelines, [message.itemId]: message }, message.itemId) };
     case "tail": {
       const frame = message.frame;
       const current = state.tails[frame.itemId];
@@ -87,7 +93,9 @@ export type TailView =
 
 export function tailView(state: AttemptState, item: ItemSnapshot): TailView {
   const frame = state.tails[item.itemId];
-  const current = frame && (!item.execution || frame.attemptId === item.execution.attemptId) ? frame : null;
+  const current = frame && frame.attemptId === item.execution?.attemptId &&
+    frame.threadId === item.execution.thread.threadId &&
+    (!item.currentAttemptId || item.currentAttemptId === frame.attemptId) ? frame : null;
   const reason = state.unavailable[item.itemId];
   if (reason !== undefined) return { kind: "unavailable", reason, frame: current };
   return current ? { kind: "live", frame: current } : { kind: "waiting" };

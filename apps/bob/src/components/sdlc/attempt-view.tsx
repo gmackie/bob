@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { safeHref, type CiMessage, type ItemSnapshot } from "@bob/sdlc-view";
+import { activitySections, safeHref, type CiMessage, type ItemSnapshot } from "@bob/sdlc-view";
 
 import { cn } from "@gmacko/core/ui";
 
@@ -20,7 +20,19 @@ const CI_TONE: Record<string, string> = {
  */
 export function AttemptView({ item, attempt, answer }: { item: ItemSnapshot; attempt: AttemptState; answer?: ReactNode }) {
   const execution = item.execution;
-  if (!execution) return null;
+  const activity = activitySections(item, attempt.pipelines?.[item.itemId]).map(({title, rows}) => (
+    <section key={title} aria-label={title} className="min-w-0 space-y-2 text-xs">
+      <h4 className="font-medium text-muted-foreground">{title}</h4>
+      {rows.map(({label, detail, lines}, i) => (
+        <div key={i} className="break-all border-l-2 border-border pl-2">
+          <div className="font-medium">{label}</div>
+          {detail && <div className="whitespace-pre-wrap font-mono text-[11px] text-muted-foreground">{detail}</div>}
+          {lines?.length ? <OutputBox lines={lines} /> : null}
+        </div>
+      ))}
+    </section>
+  ));
+  if (!execution || item.agentRun?.runtime === "cloudflare") return <>{activity}</>;
   const { thread } = execution;
   const tail = tailView(attempt, item);
   const ci = attempt.ci[item.itemId];
@@ -48,6 +60,7 @@ export function AttemptView({ item, attempt, answer }: { item: ItemSnapshot; att
       <TailBox item={item} attempt={attempt} />
 
       <CiPhases ci={ci} />
+      {activity}
     </section>
   );
 }
@@ -124,5 +137,18 @@ function CiPhases({ ci }: { ci: CiMessage | undefined }) {
         </>
       )}
     </div>
+  );
+}
+
+function OutputBox({ lines }: { lines: string[] }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lines.length, lines.at(-1)]);
+  return (
+    <pre ref={ref} aria-label="Verify output" className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 font-mono text-[11px]">
+      {lines.join("\n")}
+    </pre>
   );
 }

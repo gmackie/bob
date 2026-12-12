@@ -24,7 +24,7 @@ export class CoordinationError extends Error {
   constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; }
 }
 export const fail = (code, message, status) => { throw new CoordinationError(code, message, status); };
-export const storageVersion = 6;
+export const storageVersion = 7;
 /** Commands that change coordination state; each is written to coordination_command_log. */
 export const commandOperations = Object.freeze(['CreatePlan', 'UpdatePlan', 'ControlPlan', 'RequestExecution', 'RetryItem', 'CancelItem', 'ReconcileItem', 'ResolveInput', 'RequestRelease', 'RequestDeployment']);
 const commandKey = (name, body) => name === 'RequestExecution' ? body?.requestId : body?.commandId;
@@ -41,11 +41,11 @@ export class Coordinator {
     this.fault = fault;
     this.db = new DatabaseSync(database);
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-    // Version 6 is current. Older local stores upgrade transactionally with the
+    // Version 7 is current. Older local stores upgrade transactionally with the
     // exact generated table migrations; any other version is refused.
     const sql = file => readFileSync(new URL(`../storage/generated/${file}`, import.meta.url), 'utf8');
     const version = this.db.prepare('PRAGMA user_version').get().user_version;
-    if (![0, 1, 2, 3, 4, 5, storageVersion].includes(version)) { this.db.close(); fail('StorageVersion', 'Unsupported coordination database version', 500); }
+    if (![0, 1, 2, 3, 4, 5, 6, storageVersion].includes(version)) { this.db.close(); fail('StorageVersion', 'Unsupported coordination database version', 500); }
     if (version !== storageVersion) try {
       this.transaction(() => {
         const current = this.db.prepare('PRAGMA user_version').get().user_version;
@@ -57,6 +57,7 @@ export class Coordinator {
           if (current <= 3) this.db.exec(sql('0004_command_log.sql'));
           if (current <= 4) this.db.exec(sql('0005_input_delivery.sql'));
           if (current <= 5) this.db.exec(sql('0006_release.sql'));
+          if (current <= 6) this.db.exec(sql('0007_runs.sql'));
         }
         this.db.exec(`PRAGMA user_version = ${storageVersion}`);
       });
@@ -64,6 +65,8 @@ export class Coordinator {
   }
   close() { this.db.close(); }
   transaction(fn) {
+    // A managed dispatch commits plan, start, assignment and reservation as one unit.
+    if (this.db.isTransaction) return fn();
     this.db.exec('BEGIN IMMEDIATE');
     try { const value = fn(); this.db.exec('COMMIT'); return value; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }

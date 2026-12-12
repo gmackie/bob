@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bob-agent-executor",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "RUNS", "class_name": "AgentRun" },
+      { "name": "SANDBOX", "class_name": "Sandbox" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgentRun", "Sandbox"] }],
+  "containers": [{ "class_name": "Sandbox", "image": "./Dockerfile", "max_instances": 4, "instance_type": "standard-1" }],
+  "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "bob-agent-evidence" }],
+  "vars": {
+    "WORKSPACE": "example",
+    "TARGET": { "environmentId": "cloudflare-bob", "projectId": "bob", "repository": { "integrationId": "forgegraph", "repositoryId": "example/bob" } },
+    "REPOSITORY": "example/bob",
+    "FORGE_ORIGIN": "https://forge.example.com",
+    "PROFILE": "pi-bob",
+    "PROFILE_REVISION": "v1",
+    "ACCOUNT_ID": "replace",
+    "GATEWAY_ID": "bob",
+    "MODEL": "openai/gpt-4.1-mini",
+    "VERIFY": "node --test"
+  }
+}

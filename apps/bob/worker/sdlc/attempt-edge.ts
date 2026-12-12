@@ -1,7 +1,8 @@
 // BOB-80 (BOB-75 Phase 3): the SdlcEdge's attempt level. Watches (up to MAX_WATCHED_ITEMS
 // per socket since BOB-94, in the socket's hibernation-safe attachment), the ephemeral live tail, and display-only CI.
 // Runs under node tests with fakes; edge-do.ts wires it to the DO.
-import { watchedIds, type AttemptMessage, type ItemSnapshot, type PlanSnapshot, type TailFrame, type TopologyRepo, type WatchMessage } from "@bob/sdlc-view";
+import type { PipelineSource } from "./pipeline";
+import { currentPipeline, watchedIds, type AttemptMessage, type ItemSnapshot, type PlanSnapshot, type TailFrame, type TopologyRepo, type WatchMessage } from "@bob/sdlc-view";
 import { mayWatch, readAttachment, watchesOf, type AttachedSocket } from "./edge-sockets";
 import { MAX_POLLED_ITEMS, type FgCiSource } from "./fg";
 import { parseTailPost, TailHub } from "./tail";
@@ -13,6 +14,7 @@ export interface AttemptEdgeOptions {
   plan: (planId: string) => PlanSnapshot | undefined;
   topology: () => TopologyRepo[];
   ci: Pick<FgCiSource, "message">;
+  pipeline?: PipelineSource;
   /** SDLC_VIEWER_USER_IDS as it is now; re-read on every watch and fan-out. */
   viewerIds: () => string | undefined;
   now?: () => number;
@@ -75,9 +77,39 @@ export class AttemptEdge {
       const item = this.options.item(itemId);
       const marker = this.tail.unavailable(itemId, item?.state, this.now());
       if (marker) send(socket, marker);
-      if (item) this.schedule(this.ciFor(item).then((ci) => { if (watchesOf(readAttachment(socket)).includes(itemId)) send(socket, ci); }));
+      if (item) {
+        this.schedule(this.ciFor(item).then((ci) => { if (this.watchers(itemId).includes(socket)) send(socket, ci); }));
+        if (this.options.pipeline) this.schedule(this.publishPipeline(item, socket));
+      }
     }
     return ids.length > 0;
+  }
+
+  private async publishPipeline(item: ItemSnapshot, only?: AttachedSocket, cachedOnly = false) {
+    const source = this.options.pipeline;
+    if (!source) return;
+    const topology = this.options.topology();
+    const target = source.match(item, topology);
+    if (!target) return;
+    const message = await source.read(item, topology, cachedOnly);
+    const latest = this.options.item(item.itemId);
+    if (!latest || !message || !currentPipeline(latest, message)) return;
+    if (source.match(latest, this.options.topology())?.slug !== target.slug) return;
+    for (const socket of this.watchers(item.itemId)) {
+      if (!only || socket === only) send(socket, message);
+    }
+  }
+
+  ingestOutput(slug: string, frame: unknown): boolean {
+    const source = this.options.pipeline;
+    if (!source || !source.ingest(slug, frame)) return false;
+    for (const id of this.watchedItems()) {
+      const item = this.options.item(id);
+      if (!item) continue;
+      const match = source.match(item, this.options.topology());
+      if (match?.slug === slug && match.sha === frame.sha) this.schedule(this.publishPipeline(item, undefined, true));
+    }
+    return true;
   }
 
   /** Holds the latest frame per item and sends each to that item's watchers. Never stored. */
@@ -99,7 +131,7 @@ export class AttemptEdge {
     await Promise.all(watched.slice(0, MAX_POLLED_ITEMS).map(async (itemId) => {
       const item = this.options.item(itemId);
       if (!item) return;
-      const message = await this.ciFor(item);
+      const [message] = await Promise.all([this.ciFor(item), this.publishPipeline(item)]);
       for (const socket of this.watchers(itemId)) send(socket, message);
     }));
     return watched.length > 0;

@@ -2,6 +2,7 @@
 // fan-out, watches across hibernation, the unavailable marker, ResolveInput checks.
 import { describe, expect, it, vi } from "vitest";
 import { encodeAnswers, MAX_WATCHED_ITEMS, TAIL_LIMITS, type CiMessage, type ItemSnapshot, type PendingInput, type PlanSnapshot, type TailFrame } from "@bob/sdlc-view";
+import { PipelineSource } from "./pipeline";
 import { AttemptEdge, tailResponse } from "./attempt-edge";
 import { EdgeController } from "./controller";
 import { attachUser, greet, greetedSockets, handleCommand, parseCommandMessage, parseWatchMessage, readAttachment } from "./edge-sockets";
@@ -45,7 +46,7 @@ const frame = (itemId = "i1", lines = ["hello"], extra: Partial<TailFrame> = {})
   ({ itemId, attemptId: "a1", threadId: "t1", lines, threadStatus: "running", at: "2026-11-15T00:00:00Z", ...extra });
 
 const VIEWERS = "u1, u2";
-function harness(items: ItemSnapshot[] = [item("running")]) {
+function harness(items: ItemSnapshot[] = [item("running")], pipeline?: PipelineSource) {
   let clock = 1_000_000;
   const all: Socket[] = [];
   const sql = nodeSqlitePort();
@@ -61,6 +62,7 @@ function harness(items: ItemSnapshot[] = [item("running")]) {
     plan: (id) => controller.store.plan(id),
     topology: () => controller.store.meta().topology,
     ci: { message: ciMessage },
+    pipeline,
     viewerIds: () => viewers,
     now: () => clock,
     schedule: (w) => { work.push(w); },
@@ -510,4 +512,48 @@ describe("ResolveInput relay checks", () => {
     expect(big.length).toBeLessThanOrEqual(16_000);
     expect(h.send(resolve("c1", { answer: big }))).toEqual({ type: "commandAccepted", commandId: "c1" });
   });
+});
+
+it("binds Verify output to a unique repository token and rejects oversized or misdirected frames", async () => {
+  const key = "s".repeat(40);
+  const forward = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, {status:202}));
+  const post = (token: string, body = "{}", keys: Record<string,string> = {"org/bob":key}) =>
+    handleSdlcRoute(new Request("https://bob.test/api/sdlc/verify-output", {
+      method:"POST", body, headers:{authorization:"Bearer "+token, "x-bob-repo":"spoof"},
+    }), {...routeEnv(), SDLC_VERIFY_STREAM_KEYS:JSON.stringify(keys),
+      SDLC_EDGE:{idFromName:()=>1,get:()=>({fetch:forward})}} as unknown as SdlcRouteEnv, async()=>null);
+  expect((await post(TOKEN, "{}", {"org/bob":TOKEN})).status).toBe(401);
+  expect((await post(key,"{}", {a:key,b:key})).status).toBe(401);
+  expect((await post(key, "x".repeat(49153))).status).toBe(413);
+  expect((await post(key)).status).toBe(202);
+  expect(forward).toHaveBeenCalledTimes(1);
+  const headers = new Headers(forward.mock.calls[0]![1].headers);
+  expect(headers.get("x-bob-repo")).toBe("org/bob");
+  expect(headers.get("authorization")).toBeNull();
+});
+
+it("sends matching Verify streams only to still-authorized watchers, without changing item state", async () => {
+  const sha="a".repeat(40);
+  const snapshot=item("validating",{
+    execution:{...item("running").execution!,target:{...target,repository:{...target.repository,repositoryId:"org/bob"}}},
+    release:{attemptId:"a1",headSha:sha,stage:"checks-running",autoMerge:false,updatedAt:"today"},
+  });
+  const h=harness([snapshot],new PipelineSource({
+    SDLC_PIPELINES: JSON.stringify({"org/bob":{verify:"repo",scope:"suite"}})
+  }));
+  const before=h.controller.store.item("i1");
+  const viewer=h.connect("u1"), revoked=h.connect("u2"), idle=h.connect("u1");
+  h.watch(viewer,"i1");
+  h.watch(revoked,"i1");
+  await h.settle();
+  viewer.sent.length = revoked.sent.length = 0;
+  const frame={repositoryId:"repo",scopeId:"suite",sha,runId:"job",sequence:1,status:"running",lines:["ok 1"]};
+  h.edge.ingestOutput("org/bob",{...frame,sha:"b".repeat(40)});
+  expect(h.edge.ingestOutput("org/bob",frame)).toBe(true);
+  h.setViewers("u1");
+  await h.settle();
+  expect(messages(viewer)).toMatchObject([{type:"pipeline",sha,output:[{lines:["ok 1"]}]}]);
+  expect(revoked.sent).toEqual([]);
+  expect(idle.sent).toEqual([]);
+  expect(h.controller.store.item("i1")).toEqual(before);
 });

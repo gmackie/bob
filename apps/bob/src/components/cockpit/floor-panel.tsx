@@ -400,7 +400,7 @@ export function FloorPanel({ onCue }: { onCue?: (kind: BurstKind) => void } = {}
   useEffect(() => followShipped(), [followShipped]);
   const desks = useMemo(
     () =>
-      deskCards(floor, deskIds.filter((id) => watching.includes(id)), (id) => ({ tail: attempt.tails[id] ?? null, ci: attempt.ci[id] ?? null, tailUnavailable: attempt.unavailable[id] ?? null }), now),
+      deskCards(floor, deskIds.filter((id) => watching.includes(id)), (id) => ({ pipeline: attempt.pipelines?.[id], tail: attempt.tails[id] ?? null, ci: attempt.ci[id] ?? null, tailUnavailable: attempt.unavailable[id] ?? null }), now),
     [floor, deskIds, watching, attempt, now],
   );
   const today = shipped ? shippedToday(shipped, now) : null;

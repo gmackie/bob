@@ -7,3 +7,4 @@ export * from "./attempt";
 export * from "./shipped";
 export * from "./live-activity";
 export * from "./issues";
+export * from "./pipeline";

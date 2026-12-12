@@ -262,6 +262,7 @@ const planningHandlers = PlanningRpc.toLayer({
       "planning.dailyPlan.generate": dp["dailyPlan.generate"],
       "planning.dailyPlan.approve": dp["dailyPlan.approve"],
       "planning.dailyPlan.close": dp["dailyPlan.close"],
+      "planning.documents": pl["planning.documents"],
       "planning.listWorkspaces": pl["planning.listWorkspaces"],
       "planning.listProjects": pl["planning.listProjects"],
       "planning.getProject": pl["planning.getProject"],

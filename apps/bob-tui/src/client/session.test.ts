@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { watchDelivery } from "./watch-delivery";
+import { describe, expect, it, vi } from "vitest";
 import type { CommandOption } from "@bob/sdlc-view";
 
 import { FIXTURE_NOW, fixtureView } from "../fixtures";
@@ -213,5 +214,48 @@ describe("edge session", () => {
     expect(h.timers.some((t) => t.ms === ACK_TIMEOUT_MS)).toBe(false);
     h.last().handlers.onOpen();
     expect(h.timers.some((t) => t.ms === ACK_TIMEOUT_MS)).toBe(true);
+  });
+});
+
+describe("delivery watch", () => {
+  const item = fixtureView().items["item-a1"]!;
+  const pin = {itemId:item.itemId, attemptId:item.execution!.attemptId, sha:item.release!.headSha!};
+  const progress = {type:"pipeline", ...pin, flights:[{id:"flight",status:"running",updatedAt:123,
+    legs:[{id:"build",status:"running",attempt:2,operationId:"job1"}]}], reports:[],
+    output:[{runId:"test-run",status:"finished",sequence:2,at:123,lines:["ok 1"]}]};
+
+  it("emits only matching changed pipeline snapshots and stops at a new head", async () => {
+    const h = harness(), events: string[] = [];
+    const done = watchDelivery(h.session, {...pin,seconds:5}, line => events.push(line));
+    const s = h.last();
+    s.handlers.onOpen();
+    s.handlers.onMessage(snapshot(1));
+    expect(s.sent).toEqual([{type:"hello",cursor:null,epoch:null},{type:"watch",itemId:pin.itemId}]);
+    s.handlers.onMessage(JSON.stringify({...progress,attemptId:"old"}));
+    s.handlers.onMessage(JSON.stringify({...progress,sha:"0".repeat(40)}));
+    expect(events).toEqual([]);
+    s.handlers.onMessage(JSON.stringify(progress));
+    s.handlers.onMessage(JSON.stringify(progress));
+    expect(events.map(line=>JSON.parse(line))).toEqual([progress]);
+    s.handlers.onMessage(JSON.stringify({...progress,reports:[{reportId:"r",runId:"test-run",complete:true,status:"failed",canonicalCases:2}]}));
+    expect(JSON.parse(events[1]!).reports[0].status).toBe("failed");
+    s.handlers.onMessage(JSON.stringify({type:"delta",seq:2,plans:[],items:[{...item,resourceVersion:10,release:{...item.release,headSha:"b".repeat(40)}}]}));
+    expect(await done).toBe(3);
+    expect(s.closed).toBe(true);
+  });
+
+  it("distinguishes an empty observation window from authorization failure", async () => {
+    const h = harness();
+    const denied = watchDelivery(h.session, {...pin,seconds:5}, () => {});
+    h.last().handlers.onRejected(403);
+    expect(await denied).toBe(1);
+    vi.useFakeTimers();
+    try {
+      const other = harness();
+      const timeout = watchDelivery(other.session, {...pin,seconds:1}, () => {});
+      vi.advanceTimersByTime(1000);
+      expect(await timeout).toBe(2);
+      expect(other.last().closed).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });

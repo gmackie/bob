@@ -29,8 +29,10 @@ export function commentFor(id, payload, issue) {
     `- Environment: \`${payload.environmentId}\``,
     `- Execution: \`${payload.executionId}\``,
     `- Thread: ${thread}`,
-    `- Checkpoint commit: \`${payload.commitSha}\` (${short(payload.commitSha)})`,
-    `- Tree digest: \`${payload.treeDigest}\`${payload.dirty ? ` (dirty tree, patch artifact \`${payload.patchArtifactRef}\`)` : ''}`,
+    ...(payload.commitSha ? [
+      `- Checkpoint commit: \`${payload.commitSha}\` (${short(payload.commitSha)})`,
+      `- Tree digest: \`${payload.treeDigest}\`${payload.dirty ? ` (dirty tree, patch artifact \`${payload.patchArtifactRef}\`)` : ''}`,
+    ] : ['- No source checkpoint was produced.']),
     `- Occurred at: ${payload.occurredAt}`,
   ];
   if (payload.evidenceRefs?.length) lines.push(`- Evidence: ${payload.evidenceRefs.map(ref => `\`${ref}\``).join(', ')}`);

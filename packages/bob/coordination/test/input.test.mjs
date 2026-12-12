@@ -243,6 +243,7 @@ test('a Codex prompt id longer than 128 chars is recorded, snapshotted, relayed 
 test('a version-four store gains the input delivery table; the README rollback reverses it', async t => {
   const { c, database } = await setup(t);
   // Exactly the rollbacks in deploy/coordination/README.md ("Storage version 6 rollback", then "Storage version 5 rollback").
+  c.db.exec('BEGIN; DROP TABLE coordination_run; PRAGMA user_version = 6; COMMIT;');
   c.db.exec('BEGIN; DROP TABLE coordination_release; PRAGMA user_version = 5; COMMIT;');
   c.db.exec('BEGIN; DROP TABLE coordination_input_delivery; PRAGMA user_version = 4; COMMIT;');
   assert.deepEqual(c.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'coordination_input_delivery%'").all(), []);

@@ -229,3 +229,24 @@ test('HTTP host resolves issues before admission when configured', async t => {
   await assert.rejects(api.createPlan(body('bad'), { idempotencyKey: 'bad' }), error => error.code === 'IssueProjectMismatch' && error.status === 403);
 });
 
+
+test('reads the current intent revision in the authorized workspace and project only', async () => {
+  const meta = { id: 'doc', workspaceId: 'w', kind: 'intent', archived: false, headRevisionId: 'r', location: { kind: 'project', projectId } };
+  const rev = { id: 'r', workspaceId: 'w', documentId: 'doc', content: { text: 'approved' }, digest: 'd'.repeat(64) };
+  const grant = { documentId: 'doc', revision: 'r', projectId, digest: 'sha256:' + rev.digest };
+  const client = kanbangerClient({ endpoint: 'https://kb.test/graphql', integrationId: 'kanbanger', token: 'lc_secret',
+    fetch: async (url, init) => {
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.headers.Authorization, 'Bearer lc_secret');
+      const prefix = 'https://kb.test/api/workspaces/w/documents/doc';
+      assert.ok([prefix, prefix + '/revisions/r'].includes(url));
+      return Response.json(url === prefix ? meta : rev);
+    } });
+  assert.equal(await client.readIntent('w', grant), 'approved');
+  rev.workspaceId = 'other';
+  await assert.rejects(client.readIntent('w', grant), code('VersionConflict'));
+  rev.workspaceId = 'w'; meta.headRevisionId = 'moved';
+  await assert.rejects(client.readIntent('w', grant), code('VersionConflict'));
+  meta.headRevisionId = 'r'; meta.location.projectId = 'other';
+  await assert.rejects(client.readIntent('w', grant), code('VersionConflict'));
+});

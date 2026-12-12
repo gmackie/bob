@@ -282,3 +282,32 @@ test('RequestRelease and RequestDeployment inputs are validated like commands.ts
     { itemId: 'i', action: 'rollback', artifactRef: 'd', stageRef: 'production', deploymentRef: 3 },
   ]) assert.equal(parseCommandInput('RequestDeployment', bad), null);
 });
+
+test('edge projection retains only this item’s last eight prior T3 admissions and receipt commits', async t => {
+  const f = fixture(t, { Klass: ExecutionCoordinator });
+  const c = f.coordinator;
+  create(c, 'c1', 'item-1');
+  const { planId } = c.item('item-1').snapshot;
+  for (let i = 1; i <= 12; i++) {
+    const thread = { environmentId: 'env', projectId: 'proj', threadId: 'thread-' + i, turnId: 'turn-' + i, private: 'hidden' };
+    c.db.prepare(`INSERT INTO coordination_attempt
+      (tenant,id,owner,plan_id,item_id,request_id,operation_id,request,state,admission,terminal,last_sequence)
+      VALUES (?,?,?,?,?,?,?,'{}','terminal',?,?,1)`).run(c.tenant, 'a'+i, i===11?'other':c.owner, planId,
+        i===12?'other':'item-1', 'r'+i, 'op'+i, JSON.stringify({thread}), JSON.stringify({sourceSnapshot:{commitSha:'b'.repeat(40)}, publishedHead:{commitSha:'d'.repeat(40)}}));
+    if (i===10) c.db.prepare('INSERT INTO coordination_run VALUES (?,?,?,?)').run(c.tenant, 'a10', c.owner, '{"runtime":"cloudflare"}');
+  }
+  const exporter = edgeExporter(f.options);
+  t.after(() => exporter.close());
+  await exporter.flush();
+  const origins = f.batches[0].items[0].attemptOrigins;
+  assert.deepEqual(origins.map(o => o.attemptId), ['a9','a8','a7','a6','a5','a4','a3','a2']);
+  assert.deepEqual(origins[0], {attemptId:'a9', thread:{environmentId:'env',projectId:'proj',threadId:'thread-9',turnId:'turn-9'},commitSha:'b'.repeat(40),publishedSha:'d'.repeat(40)});
+  const snapshot = c.item('item-1').snapshot;
+  c.storeSnapshot({ ...snapshot, currentAttemptId: 'a9', resourceVersion: snapshot.resourceVersion + 1 }, 'change');
+  await exporter.flush();
+  const changed = f.batches[1].items[0];
+  assert.equal(changed.publishedSha, 'd'.repeat(40));
+  assert.equal(changed.checkpointSha, 'b'.repeat(40));
+  assert.equal(changed.attemptOrigins[0].attemptId, 'a8');
+  assert.ok(!changed.attemptOrigins.some(o => o.attemptId === 'a9'));
+});

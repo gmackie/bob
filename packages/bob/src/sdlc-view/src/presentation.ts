@@ -16,8 +16,8 @@ export const STATE_PRESENTATION = {
   // (BOB-82): publish → CI → review-ready → merge → deploy → production-verified.
   pending:             { label: "Pending",           owner: "system",   attention: "ok",          col: 0, row: 0, hint: "dependencies unmet or plan not active" },
   ready:               { label: "Ready",             owner: "system",   attention: "ok",          col: 1, row: 0, hint: "waiting for capacity" },
-  reserved:            { label: "Reserved",          owner: "system",   attention: "ok",          col: 2, row: 0, hint: "T3 admission" },
-  running:             { label: "Running",           owner: "agent",    attention: "ok",          col: 3, row: 0, hint: "attempt in a T3 thread" },
+  reserved:            { label: "Reserved",          owner: "system",   attention: "ok",          col: 2, row: 0, hint: "waiting for runtime admission" },
+  running:             { label: "Running",           owner: "agent",    attention: "ok",          col: 3, row: 0, hint: "agent is working" },
   "waiting-input":     { label: "Waiting for input", owner: "human",    attention: "needs_human", col: 3, row: 1, hint: "an agent asked a question" },
   "execution-unknown": { label: "Execution unknown", owner: "system",   attention: "stalled",     col: 2, row: 1, hint: "admission unconfirmed; dispatch retries after the lease" },
   validating:          { label: "Validating",        owner: "system",   attention: "ok",          col: 4, row: 0, hint: "publishing the branch and running CI" },
@@ -140,3 +140,13 @@ export const MILESTONE_LABEL = {
   merged: "merged",
   "production-verified": "prod-verified",
 } as const satisfies Record<Milestone, string>;
+
+/** The same reviewed assignment and checkpoint in the Arcade and the dashboard. */
+export function agentRunLabel(run: NonNullable<import("./model").ItemSnapshot["agentRun"]>): string {
+  const runtime = run.runtime === "t3" ? "T3 Code" : "Cloudflare Pi";
+  const checkpoint = run.checkpoint === "succeeded" ? "candidate ready for independent review" : run.checkpoint?.replaceAll("-", " ");
+  const tokens = run.inputTokens != null && run.outputTokens != null
+    ? ` · ${run.inputTokens} in / ${run.outputTokens} out` : "";
+  return `${runtime} · ${run.executionProfileId}@${run.profileRevision} · intent ${run.revision}` +
+    (checkpoint ? ` · ${checkpoint}` : "") + tokens;
+}

@@ -31,8 +31,12 @@ import {
   planningAgentEndSession,
 } from "../handlers/planning.js";
 import { syncLinearProjects } from "../handlers/linearSetup.js";
+import { planningDocuments } from "../handlers/planningDocuments.js";
+import type { DocumentRequest } from "@gmacko/bob/contracts";
 
 export const makePlanningRpcHandlers = (ctx: HandlerContext) => ({
+  "planning.documents": ({ payload }: { payload: DocumentRequest }) =>
+    wrapHandler(planningDocuments, ctx, payload, "document"),
   "planning.listWorkspaces": ({
     payload: _payload,
   }: {

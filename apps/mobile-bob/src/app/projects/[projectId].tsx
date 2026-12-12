@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { MobilePlanningDocuments, PlanningDocumentsButton } from "~/components/tablet/DocumentLibrary";
 import {
   ActivityIndicator,
   Pressable,
@@ -40,6 +41,7 @@ interface WorkItemEntry {
 }
 
 export default function ProjectDetailScreen() {
+  const [documentsOpen, setDocumentsOpen] = useState(false);
   const queryClient = useQueryClient();
   const { data: session, isPending } = authClient.useSession();
   const params = useLocalSearchParams<{ projectId: string }>();
@@ -134,6 +136,20 @@ export default function ProjectDetailScreen() {
     workspaceId: project.workspaceId,
   });
 
+  const linked = project.planningProvider === "linear" && !!project.linearProjectId;
+  if (documentsOpen && linked) {
+    return (
+      <Screen>
+        <MobilePlanningDocuments
+          key={projectId}
+          workspaceId={project.workspaceId}
+          projectId={projectId}
+          close={() => setDocumentsOpen(false)}
+        />
+      </Screen>
+    );
+  }
+
   return (
     <Screen className="pt-6">
       <ScrollView showsVerticalScrollIndicator={false}>
@@ -153,6 +169,7 @@ export default function ProjectDetailScreen() {
           </View>
           <Badge variant="accent">{project.status.replace(/_/g, " ")}</Badge>
         </View>
+        {linked && <PlanningDocumentsButton onPress={() => setDocumentsOpen(true)} />}
 
         <Card variant="elevated" className="mb-5">
           <Text className="text-foreground text-lg font-semibold">Scope</Text>

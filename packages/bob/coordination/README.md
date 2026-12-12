@@ -1,5 +1,9 @@
 # Bob coordination contract
 
+For reviewed KanBanger assignments in Bob, see [Agent SDLC](AGENT-SDLC.md).
+It covers runtime selection, the T3 thread binding, the optional Cloudflare
+Pi Durable executor and independent review of evidence.
+
 For a T3 Code agent supervising durable plans over remote MCP, see
 [Supervise the factory from T3 Code](REMOTE-MCP.md). MCP and REST use the same
 authenticated coordinator and durable receipts; the dispatch worker remains the
@@ -12,7 +16,7 @@ client in `generated/`. T3 can consume these without importing Bob's runtime.
 This package defines the shared contract, local durable adapter, opt-in HTTP
 host and opt-in dispatch worker. It enables no scheduler, provider process,
 integration writes or deployments by default; Kanbanger writes happen only when an
-operator runs `bob-coordinate-worker` with a Kanbanger configuration. Bob owns coordination; each T3 environment owns its
+operator runs `bob-coordinate-worker` with a Kanbanger configuration. Bob owns coordination; each bound runtime owns its
 execution. Parent work: BOB-41 and T3CODE-6. Contract publication: BOB-42. Local durable admission: BOB-43. Execution recovery: BOB-44. Kanbanger adapter and dispatch worker: BOB-54.
 
 ## Verify and generate
@@ -89,10 +93,11 @@ as environment-local profiles; no credentials enter coordination payloads.
 The opt-in `runtime/coordinator.mjs` adapter uses Node 24's built-in SQLite and
 ForgeC-generated D1 SQL from `storage/src/model.forge`. The PostgreSQL projection
 is generated for review only; no PostgreSQL adapter or production migration is
-enabled. Database version 5 is initialized once. Older versions upgrade transactionally
+enabled. Database version 7 is initialized once. Older versions upgrade transactionally
 with the generated attempt (`0002_attempts.sql`), issue-effect
-(`0003_issue_effects.sql`), command-log (`0004_command_log.sql`) and input-delivery
-(`0005_input_delivery.sql`, BOB-80) migrations they lack. A failed upgrade rolls back
+(`0003_issue_effects.sql`), command-log (`0004_command_log.sql`), input-delivery
+(`0005_input_delivery.sql`), release (`0006_release.sql`) and assignment
+(`0007_runs.sql`) migrations they lack. A failed upgrade rolls back
 and leaves the prior version. Unsupported versions fail. Rollback steps:
 `deploy/coordination/README.md`.
 The local store and policy file are owned by the local operator. The optional

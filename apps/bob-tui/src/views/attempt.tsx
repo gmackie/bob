@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import type { CiMessage, ItemSnapshot } from "@bob/sdlc-view";
+import { activitySections, type CiMessage, type ItemSnapshot } from "@bob/sdlc-view";
 
 import { currentQuestion, optionValue, tailLines, tailView, type AnswerFlow, type AttemptState } from "../model/attempt";
 import { clean, cleanBlock } from "../ui/sanitize";
@@ -19,7 +19,10 @@ export function AttemptPane({ item, attempt, maxTail }: { item: ItemSnapshot; at
   const { thread } = execution;
   const tail = tailView(attempt, item);
   const frame = tail.kind === "waiting" ? null : tail.frame;
-  const lines = tailLines(frame, maxTail);
+  // Release SHAs and evidence already have dedicated rows in the item pane.
+  const activity = activitySections(item, attempt.pipelines?.[item.itemId]).filter(s => s.title !== "Commits");
+  const activityHeight = activity.reduce((n, s) => n + 1 + Math.min(3, s.rows[0]?.lines?.length ?? 0), 0);
+  const lines = tailLines(frame, Math.max(1, maxTail - activityHeight));
   const ci = attempt.ci[item.itemId];
   return (
     <Box flexDirection="column">
@@ -41,6 +44,12 @@ export function AttemptPane({ item, attempt, maxTail }: { item: ItemSnapshot; at
         {lines.map((line, i) => <Text key={i} dimColor={tail.kind === "unavailable"} wrap="truncate-end">  {clean(line)}</Text>)}
       </Box>
       <CiLines ci={ci} />
+      {activity.map(({title, rows}) => (
+        <Box key={title} flexDirection="column">
+          <Text wrap="truncate-end">{title} · {clean(rows[0]!.label)} · {clean(rows[0]!.detail)}{rows.length > 1 ? " +" + (rows.length - 1) : ""}</Text>
+          {rows[0]!.lines?.slice(-3).map((line, i) => <Text key={i} dimColor wrap="truncate-end">{clean(line)}</Text>)}
+        </Box>
+      ))}
     </Box>
   );
 }

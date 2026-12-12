@@ -1,4 +1,4 @@
-/// Bob owns coordination; T3 owns environment-local execution.
+/// Bob coordinates work. Each bound runtime owns execution.
 /// These functions declare the wire contract, not deployed handlers.
 export type OpaqueId = text length 1..128
 /// A t3 runtime request id. Codex async question ids run to ~191 characters (BOB-85).
@@ -405,7 +405,53 @@ export shape ReleaseStatus {
   note : text? length 1..500
   updatedAt : datetime
 }
+export enum AgentRuntime {
+  T3 = "t3"
+  Cloudflare = "cloudflare"
+}
+/// Agent SDLC references. These identify authority and observed facts, never a grant.
+export shape AuthorityRef {
+  provider : OpaqueId
+  tenantId : OpaqueId
+  workspaceId : OpaqueId
+  kind : OpaqueId
+  id : OpaqueId
+}
+export shape RevisionPin {
+  subject : AuthorityRef
+  revision : OpaqueId
+  digest : text? pattern "^sha256:[a-f0-9]{64}$"
+}
+export shape EvidenceRef {
+  subject : RevisionPin
+  producer : AuthorityRef
+  assertionKind : OpaqueId
+  observedAt : datetime
+  expiresAt : datetime?
+}
+export shape WorkLink {
+  id : OpaqueId
+  from : AuthorityRef
+  to : AuthorityRef
+  relation : text pattern "^implements$"
+  visibility : text pattern "^private$"
+  createdAt : datetime
+}
+/// Public projection only. The coordinator retains the approved manifest.
+export shape AgentRun {
+  runtime : AgentRuntime
+  workLink : WorkLink
+  evidence : EvidenceRef?
+  manifestDigest : text pattern "^sha256:[a-f0-9]{64}$"
+  revision : OpaqueId
+  executionProfileId : OpaqueId
+  profileRevision : OpaqueId
+  checkpoint : text? length 1..128
+  inputTokens : integer? >= 0
+  outputTokens : integer? >= 0
+}
 export shape ItemSnapshot {
+  agentRun : AgentRun?
   itemId : OpaqueId
   planId : OpaqueId
   resourceVersion : integer >= 1

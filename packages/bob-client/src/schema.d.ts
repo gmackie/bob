@@ -565,6 +565,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/planning/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** planning.documents */
+        post: operations["planning.documents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/planning/list-workspaces": {
         parameters: {
             query?: never;
@@ -7792,6 +7809,383 @@ export interface operations {
             /** @description Not found */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "planning.documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "list";
+                    cursor?: string | null;
+                    projectId?: string | null;
+                    kind?: ("idea" | "ship" | "prd" | "intent" | "epic" | "roadmap" | "document") | null;
+                    planningStage?: ("draft" | "shaping" | "ready" | "active" | "done" | "parked") | null;
+                    search?: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "read";
+                    documentId: string;
+                    revisionId?: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "create";
+                    title: string;
+                    /** @enum {string} */
+                    kind: "idea" | "ship" | "prd" | "intent" | "epic" | "roadmap" | "document";
+                    /** @enum {string} */
+                    planningStage: "draft" | "shaping" | "ready" | "active" | "done" | "parked";
+                    ownerUserId: string | null;
+                    idempotencyKey: string;
+                    projectId?: string | null;
+                    content: {
+                        /** @enum {string} */
+                        mediaType: "text/markdown" | "text/plain" | "application/json";
+                        text: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "update";
+                    documentId: string;
+                    idempotencyKey: string;
+                    expectedVersion: number;
+                    title: string;
+                    /** @enum {string} */
+                    kind: "idea" | "ship" | "prd" | "intent" | "epic" | "roadmap" | "document";
+                    /** @enum {string} */
+                    planningStage: "draft" | "shaping" | "ready" | "active" | "done" | "parked";
+                    ownerUserId: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "append";
+                    documentId: string;
+                    idempotencyKey: string;
+                    expectedVersion: number;
+                    parentRevisionId: string;
+                    content: {
+                        /** @enum {string} */
+                        mediaType: "text/markdown" | "text/plain" | "application/json";
+                        text: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "restore";
+                    documentId: string;
+                    idempotencyKey: string;
+                    expectedVersion: number;
+                    parentRevisionId: string;
+                    sourceRevisionId: string;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "history";
+                    documentId: string;
+                    cursor?: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "comments";
+                    documentId: string;
+                    cursor?: string | null;
+                    revisionId?: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "comment";
+                    documentId: string;
+                    idempotencyKey: string;
+                    body: string;
+                    anchor: {
+                        revisionId: string;
+                        start: number;
+                        end: number;
+                        quote: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "reply";
+                    documentId: string;
+                    idempotencyKey: string;
+                    body: string;
+                    parentId: string;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "resolve";
+                    documentId: string;
+                    commentId: string;
+                    resolved: boolean;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "links";
+                    documentId: string;
+                    cursor?: string | null;
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "link";
+                    documentId: string;
+                    idempotencyKey: string;
+                    revisionId: string;
+                    target: ({
+                        /** @enum {string} */
+                        kind: "document";
+                        id: string;
+                        revision: string;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        kind: "work_item";
+                        id: string;
+                    } & {
+                        [key: string]: unknown;
+                    });
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "members";
+                } & {
+                    [key: string]: unknown;
+                }) | ({
+                    workspaceId: string;
+                    /** @enum {string} */
+                    op: "issues";
+                    search?: string | null;
+                } & {
+                    [key: string]: unknown;
+                });
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": ({
+                        /** @enum {string} */
+                        type: "library";
+                        items: ({
+                            title: string;
+                            /** @enum {string} */
+                            kind: "idea" | "ship" | "prd" | "intent" | "epic" | "roadmap" | "document";
+                            /** @enum {string} */
+                            planningStage: "draft" | "shaping" | "ready" | "active" | "done" | "parked";
+                            ownerUserId: string | null;
+                            id: string;
+                            headRevisionId: string;
+                            version: number;
+                            projectId: string | null;
+                            canEdit: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        nextCursor: string | null;
+                        projects: ({
+                            id: string;
+                            name: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        canWrite: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "detail";
+                        document: {
+                            title: string;
+                            /** @enum {string} */
+                            kind: "idea" | "ship" | "prd" | "intent" | "epic" | "roadmap" | "document";
+                            /** @enum {string} */
+                            planningStage: "draft" | "shaping" | "ready" | "active" | "done" | "parked";
+                            ownerUserId: string | null;
+                            id: string;
+                            headRevisionId: string;
+                            version: number;
+                            projectId: string | null;
+                            canEdit: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        revisionId: string;
+                        digest: string;
+                        content: {
+                            /** @enum {string} */
+                            mediaType: "text/markdown" | "text/plain" | "application/json";
+                            text: string;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        canWrite: boolean;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "history";
+                        items: ({
+                            id: string;
+                            digest: string;
+                            createdAt: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        nextCursor: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "comments";
+                        items: ({
+                            id: string;
+                            parentId: string | null;
+                            anchor: {
+                                revisionId: string;
+                                start: number;
+                                end: number;
+                                quote: string;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            authorName: string | null;
+                            body: string;
+                            createdAt: string;
+                            resolved: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        nextCursor: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "links";
+                        items: ({
+                            id: string;
+                            title: string;
+                            /** @enum {string} */
+                            kind: "document" | "work_item";
+                            incoming: boolean;
+                            revision?: string | null;
+                            documentRevision?: string | null;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        nextCursor: string | null;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "choices";
+                        items: ({
+                            id: string;
+                            name: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        /** @enum {string} */
+                        type: "saved";
+                        documentId: string;
+                        revisionId: string;
+                    } & {
+                        [key: string]: unknown;
+                    });
+                };
+            };
+            /** @description Invalid request payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Maximum requests allowed in the current window */
+                    "RateLimit-Limit"?: number;
+                    /** @description Requests remaining in the current window */
+                    "RateLimit-Remaining"?: number;
+                    /** @description Unix timestamp when the current window resets */
+                    "RateLimit-Reset"?: number;
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content?: never;

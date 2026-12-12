@@ -175,6 +175,9 @@ const DeskCard = memo(function DeskCard({
       </View>
 
       {/* Live CI phase capsules */}
+      {desk.pipeline?.map((line, i) => (
+        <Text key={i} style={{ fontFamily: MONO, fontSize: 10, color: STAGE.labelLit }} numberOfLines={1}>{line}</Text>
+      ))}
       {desk.ci ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }} accessibilityLabel={`CI ${desk.ci.summary}`}>
           {desk.ci.phases.slice(0, 6).map((p, i) => {

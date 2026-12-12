@@ -250,7 +250,10 @@ block, not a worker flag; an older release ignores it.
   `kanbanger.json` credential; the Bob user id is recorded as the command's
   actor only. An issue already in that state is left alone. Kanbanger
   refusals are final; Kanbanger outages are retried like other commands.
-- **`DispatchIssue`** `{ issueId }` runs only with `issues.dispatch` (and
+- **Managed `DispatchIssue`** uses `{ issueId, runtime, expectedVersion }` with
+  a reviewed assignment. See [the Agent SDLC operator guide](../../packages/bob/coordination/AGENT-SDLC.md)
+  for binding configuration, restrictions and evidence.
+- **Legacy `DispatchIssue`** `{ issueId }` runs only with `issues.dispatch` (and
   `--release`, for the base revision): for an issue whose team and project are
   one of the context's `issueProjects`, it creates a one-item plan (target: the
   context's `forgegraph` target; completion `production`), starts it and
@@ -334,6 +337,29 @@ a release that does not know it:
 2. **Rollback:** first restore the previous worker unit file (without
    `--edge`) and run `systemctl daemon-reload`. Only then point `current` back
    at the older release and restart.
+
+### Storage version 7 rollback
+
+Version 7 adds the immutable assignment table `coordination_run`. Stop both
+units and back up the database as above. Check
+`SELECT COUNT(*) FROM coordination_run`. If any managed runs exist, retain
+the version 7 database for reconciliation. Older workers cannot enforce these
+grants or recover the Cloudflare executions. Drain active runs first and
+restore a verified pre-upgrade backup only after reconciling subsequent work.
+
+For a store with zero managed runs, use the following transaction before
+restarting a version 6 coordinator.
+
+```sql
+BEGIN IMMEDIATE;
+DROP TABLE coordination_run;
+PRAGMA user_version = 6;
+COMMIT;
+```
+
+Remove the managed runtime bindings from the older worker's configuration.
+Confirm the version and integrity check, then follow the version 6 instructions
+for any further downgrade.
 
 ### Storage version 6 rollback
 

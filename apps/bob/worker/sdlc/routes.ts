@@ -4,7 +4,7 @@ export { isViewer, viewerList } from "../../src/lib/sdlc-viewers";
 import { MAX_INGEST_BYTES } from "./store";
 import { MAX_TAIL_BYTES } from "./tail";
 
-/** The worker env the SDLC routes read. SDLC_EDGE_INGEST_TOKEN is a secret, the others are vars. */
+/** The worker env the SDLC routes read. Ingest and per-repo stream keys are secrets. */
 export interface SdlcRouteEnv {
   SDLC_EDGE?: DurableObjectNamespace;
   /** The coordinator's workspaceId; names the one SdlcEdge instance. Empty: the routes answer 503. */
@@ -13,6 +13,8 @@ export interface SdlcRouteEnv {
   SDLC_BOB_WORKSPACE_ID?: string;
   /** The coordinator exporter's bearer token, at least 32 characters. */
   SDLC_EDGE_INGEST_TOKEN?: string;
+  /** Secret JSON map of repository slugs to independent, output-only runner tokens. */
+  SDLC_VERIFY_STREAM_KEYS?: string;
   /** Comma-separated user ids allowed to watch. Empty: nobody. */
   SDLC_VIEWER_USER_IDS?: string;
 }
@@ -127,6 +129,22 @@ export async function handleSdlcRoute(
       method: "POST",
       body,
       headers: { "content-type": "application/json" },
+    });
+  }
+
+  if (pathname === "/api/sdlc/verify-output") {
+    if (request.method !== "POST") return error(405, "method not allowed");
+    let keys: unknown;
+    try { keys = JSON.parse(env.SDLC_VERIFY_STREAM_KEYS ?? "{}"); } catch { return error(503, "invalid stream configuration"); }
+    if (!keys || typeof keys !== "object" || Array.isArray(keys)) return error(503, "invalid stream configuration");
+    const matches = Object.entries(keys).filter(([, token]) =>
+      typeof token === "string" && token !== env.SDLC_EDGE_INGEST_TOKEN && bearerMatches(request.headers.get("authorization"), token));
+    if (matches.length !== 1) return error(401, "unauthorized");
+    const body = await readCapped(request.body, 48 * 1024);
+    if (!body) return error(413, "frame too large");
+    return stub().fetch("https://sdlc-edge/verify-output", {
+      method: "POST", body,
+      headers: { "content-type": "application/json", "x-bob-repo": matches[0]![0] },
     });
   }
 

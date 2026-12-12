@@ -69,6 +69,30 @@ export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, in
 
   const client = {
     integrationId,
+    async readIntent(workspaceId, { documentId, revision, projectId, digest }) {
+      const part = value => {
+        if (typeof value !== 'string' || !value || /^\.{1,2}$/.test(value)) throw new KanbangerError('InvalidRequest', 'Invalid document pin');
+        return encodeURIComponent(value);
+      };
+      const base = '/api/workspaces/' + part(workspaceId) + '/documents/' + part(documentId);
+      const read = async path => {
+        const response = await transport(new URL(path, url).href, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+          headers: { Accept: 'application/json', Authorization: 'Bearer ' + token } });
+        if (!response.ok) {
+          const retryable = response.status === 429 || response.status >= 500;
+          throw new KanbangerError(retryable ? 'KanbangerUnavailable' : 'KanbangerRejected', 'Cannot read pinned intent', { retryable });
+        }
+        return response.json();
+      };
+      const rev = await read(base + '/revisions/' + part(revision));
+      const doc = await read(base);
+      if (doc?.id !== documentId || doc.workspaceId !== workspaceId || doc.kind !== 'intent' || doc.archived !== false ||
+          doc.headRevisionId !== revision || (doc.projectId ?? doc.location?.projectId) !== projectId ||
+          (doc.location?.projectId && doc.location.projectId !== projectId) || rev?.workspaceId !== workspaceId ||
+          rev.documentId !== documentId || rev.id !== revision || 'sha256:' + rev.digest !== digest ||
+          typeof rev.content?.text !== 'string') throw new KanbangerError('VersionConflict', 'The approved Kanbanger revision is no longer current', { status: 409 });
+      return rev.content.text;
+    },
     /** Identifier (BOB-37) or UUID → issue snapshot. */
     async resolveIssue(reference) {
       if (typeof reference !== 'string' || !reference || reference.length > 128) throw new KanbangerError('InvalidRequest', 'Invalid issue reference', { status: 400 });

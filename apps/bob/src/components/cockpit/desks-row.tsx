@@ -153,6 +153,9 @@ export function DesksRow({ desks, now }: { desks: Desk[]; now: number }) {
                   )}
                 </span>
 
+                {d.pipeline?.map((line, i) => (
+                  <span key={i} title={line} className="block truncate font-mono text-[10px] text-[#e0c599]">{line}</span>
+                ))}
                 {/* Live CI pipeline phase rail */}
                 {d.ci ? (
                   <span className="flex flex-wrap items-center gap-1 pt-0.5" aria-label={`CI ${d.ci.summary}`}>

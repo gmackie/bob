@@ -1,5 +1,5 @@
-import { inScope, MAX_WATCHED_ITEMS, repoKey, rows, shippedSince, startOfLocalDay, STATE_PRESENTATION } from "@bob/sdlc-view";
-import type { Attention, CiMessage, CiPhase, EdgeView, ItemState, Row, Scope, ShippedEntry, TailFrame } from "@bob/sdlc-view";
+import { currentPipeline, inScope, MAX_WATCHED_ITEMS, repoKey, rows, shippedSince, startOfLocalDay, STATE_PRESENTATION } from "@bob/sdlc-view";
+import type { Attention, CiMessage, CiPhase, EdgeView, ItemState, PipelineMessage, Row, Scope, ShippedEntry, TailFrame } from "@bob/sdlc-view";
 
 import { hueFor } from "./floor";
 
@@ -77,6 +77,7 @@ export const sameDesks = (a: readonly string[], b: readonly string[]) => a.lengt
 
 /** What the edge has sent about one watched item. Missing fields mean nothing has arrived. */
 export interface DeskDetail {
+  pipeline?: PipelineMessage;
   tail?: TailFrame | null;
   ci?: CiMessage | null;
   /** The edge's reason the live tail is unavailable. */
@@ -99,6 +100,7 @@ export interface Desk {
   attention: Attention;
   /** The newest tail lines, oldest first; empty until a frame arrives. */
   lines: string[];
+  pipeline?: string[];
   /** The agent thread's status from the tail (running, waiting, ...), when there is a tail. */
   threadStatus: string | null;
   /** When the edge's tail frame was taken (epoch ms), when there is one. */
@@ -137,7 +139,22 @@ export function desks(view: EdgeView, ids: readonly string[], detail: (itemId: s
   for (const row of shown) {
     const id = row.item.itemId;
     const d = detail(id) ?? {};
-    const tail = d.tail && d.tail.itemId === id ? d.tail : null;
+    const { currentAttemptId, execution } = row.item;
+    const tail = d.tail && d.tail.itemId === id &&
+      (!currentAttemptId || d.tail.attemptId === currentAttemptId) &&
+      (!execution || (execution.attemptId === d.tail.attemptId && execution.thread.threadId === d.tail.threadId))
+      ? d.tail : null;
+    const live = currentPipeline(row.item, d.pipeline);
+    const pipeline: string[] = [];
+    if (live) {
+      const flight = live.flights?.[0];
+      const stream = live.output[0];
+      const report = stream ? live.reports?.find(r => r.runId === stream.runId) : live.reports?.[0];
+      const status = flight?.status ?? (live.flights === null ? "unavailable" : null);
+      if (status) pipeline.push(live.sha.slice(0, 8) + " · Runway " + status);
+      if (stream) pipeline.push(["Verify " + stream.status, stream.lines.at(-1)].filter(Boolean).join(" · "));
+      if (report) pipeline.push("Verify report · " + report.status + (report.complete ? "" : " · incomplete"));
+    }
     const tailAt = tail ? tailTime(tail) : null;
     const ci = d.ci?.available ? { summary: d.ci.summary, phases: d.ci.phases } : null;
     const note = tail ? null : d.tailUnavailable ?? (d.ci && !d.ci.available ? d.ci.reason : null);
@@ -158,6 +175,7 @@ export function desks(view: EdgeView, ids: readonly string[], detail: (itemId: s
       stateLabel,
       attention: row.attention,
       lines,
+      ...(pipeline.length ? { pipeline } : {}),
       threadStatus: tail ? tail.threadStatus : null,
       tailAt,
       quiet,
@@ -166,6 +184,7 @@ export function desks(view: EdgeView, ids: readonly string[], detail: (itemId: s
       accessibilityLabel: [
         `${label}, ${repo}, ${stateLabel}`,
         row.attention === "needs_human" ? "needs you" : null,
+        ...pipeline,
         ci ? `CI ${ci.summary}` : null,
         said ? `latest: ${said}` : note ? `no live detail: ${note}` : "no live detail yet",
       ].filter(Boolean).join(". "),

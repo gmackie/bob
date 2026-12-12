@@ -2069,6 +2069,349 @@
                     "item": {
                       "type": "object",
                       "properties": {
+                        "agentRun": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "runtime": {
+                              "type": "string",
+                              "enum": [
+                                "t3",
+                                "cloudflare"
+                              ],
+                              "x-forge-enum": "@bob/coordination/_/AgentRuntime"
+                            },
+                            "workLink": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "x-forge-type": "text",
+                                  "minLength": 1,
+                                  "maxLength": 128
+                                },
+                                "from": {
+                                  "type": "object",
+                                  "properties": {
+                                    "provider": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "tenantId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    }
+                                  },
+                                  "required": [
+                                    "provider",
+                                    "tenantId",
+                                    "workspaceId",
+                                    "kind",
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "to": {
+                                  "type": "object",
+                                  "properties": {
+                                    "provider": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "tenantId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    }
+                                  },
+                                  "required": [
+                                    "provider",
+                                    "tenantId",
+                                    "workspaceId",
+                                    "kind",
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "relation": {
+                                  "type": "string",
+                                  "x-forge-type": "text",
+                                  "pattern": "^implements$"
+                                },
+                                "visibility": {
+                                  "type": "string",
+                                  "x-forge-type": "text",
+                                  "pattern": "^private$"
+                                },
+                                "createdAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "x-forge-type": "datetime",
+                                  "x-forge-precision": "ms"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "from",
+                                "to",
+                                "relation",
+                                "visibility",
+                                "createdAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "evidence": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "subject": {
+                                  "type": "object",
+                                  "properties": {
+                                    "subject": {
+                                      "type": "object",
+                                      "properties": {
+                                        "provider": {
+                                          "type": "string",
+                                          "x-forge-type": "text",
+                                          "minLength": 1,
+                                          "maxLength": 128
+                                        },
+                                        "tenantId": {
+                                          "type": "string",
+                                          "x-forge-type": "text",
+                                          "minLength": 1,
+                                          "maxLength": 128
+                                        },
+                                        "workspaceId": {
+                                          "type": "string",
+                                          "x-forge-type": "text",
+                                          "minLength": 1,
+                                          "maxLength": 128
+                                        },
+                                        "kind": {
+                                          "type": "string",
+                                          "x-forge-type": "text",
+                                          "minLength": 1,
+                                          "maxLength": 128
+                                        },
+                                        "id": {
+                                          "type": "string",
+                                          "x-forge-type": "text",
+                                          "minLength": 1,
+                                          "maxLength": 128
+                                        }
+                                      },
+                                      "required": [
+                                        "provider",
+                                        "tenantId",
+                                        "workspaceId",
+                                        "kind",
+                                        "id"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "revision": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "digest": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "x-forge-type": "text",
+                                      "pattern": "^sha256:[a-f0-9]{64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "subject",
+                                    "revision"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "producer": {
+                                  "type": "object",
+                                  "properties": {
+                                    "provider": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "tenantId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "x-forge-type": "text",
+                                      "minLength": 1,
+                                      "maxLength": 128
+                                    }
+                                  },
+                                  "required": [
+                                    "provider",
+                                    "tenantId",
+                                    "workspaceId",
+                                    "kind",
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "assertionKind": {
+                                  "type": "string",
+                                  "x-forge-type": "text",
+                                  "minLength": 1,
+                                  "maxLength": 128
+                                },
+                                "observedAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "x-forge-type": "datetime",
+                                  "x-forge-precision": "ms"
+                                },
+                                "expiresAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "date-time",
+                                  "x-forge-type": "datetime",
+                                  "x-forge-precision": "ms"
+                                }
+                              },
+                              "required": [
+                                "subject",
+                                "producer",
+                                "assertionKind",
+                                "observedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "manifestDigest": {
+                              "type": "string",
+                              "x-forge-type": "text",
+                              "pattern": "^sha256:[a-f0-9]{64}$"
+                            },
+                            "revision": {
+                              "type": "string",
+                              "x-forge-type": "text",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "executionProfileId": {
+                              "type": "string",
+                              "x-forge-type": "text",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "profileRevision": {
+                              "type": "string",
+                              "x-forge-type": "text",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "checkpoint": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "x-forge-type": "text",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "inputTokens": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "x-forge-type": "integer"
+                            },
+                            "outputTokens": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "x-forge-type": "integer"
+                            }
+                          },
+                          "required": [
+                            "runtime",
+                            "workLink",
+                            "manifestDigest",
+                            "revision",
+                            "executionProfileId",
+                            "profileRevision"
+                          ],
+                          "additionalProperties": false
+                        },
                         "itemId": {
                           "type": "string",
                           "x-forge-type": "text",
@@ -2580,7 +2923,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "fingerprint": "sha256:1a4a49d277dc831d3e07f4651f86f47e31614a6552911d63399c16aff47a8cad"
+                "fingerprint": "sha256:d64c360f703fa0896c046c40e758dd26c36c2cb843a77f41ba2deeffa8a9f379"
               }
             }
           ]
@@ -2672,7 +3015,7 @@
           ]
         }
       ],
-      "fingerprint": "sha256:f840e6fd618dd6d9d88b9d39913407df23944679dee821d83cf376f593ae1406"
+      "fingerprint": "sha256:f2660cf16e3767f913084447934b651ed58042130aab266fde65f5b35c63648a"
     },
     {
       "id": "bob.functions.GetOperation",
@@ -8762,7 +9105,7 @@
       "bearerFormat": "JWT"
     }
   },
-  "fingerprint": "sha256:65de39bbb9bc6ea06f3c29e0cdeff0af0a20212cb16403e1be4a40eae96e3445",
+  "fingerprint": "sha256:b25bb13c5275aaf2bfbda3fa5e8958ac70e57bc3b2162d5d5e26f06fea6d4c75",
   "generator": {
     "name": "forgec",
     "version": "0.5.0"

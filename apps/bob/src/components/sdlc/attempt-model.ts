@@ -3,6 +3,8 @@
 // and the pending-input answer form. edge-client.ts feeds it; attempt-*.tsx draw it.
 import {
   decodeAnswers,
+  parsePipeline,
+  type PipelineMessage,
   encodeAnswers,
   TAIL_LIMITS,
   type Answers,
@@ -23,6 +25,7 @@ export interface AttemptState {
   tails: Record<string, TailFrame>;
   /** The latest CI detail per item. */
   ci: Record<string, CiMessage>;
+  pipelines?: Record<string, PipelineMessage>;
   /** Why live detail is unavailable, per item; cleared by the next tail frame for it. */
   unavailable: Record<string, string>;
 }
@@ -49,6 +52,7 @@ export function parseAttemptMessage(data: unknown): AttemptMessage | null {
 export function asAttemptMessage(value: unknown): AttemptMessage | null {
   if (!isRecord(value)) return null;
   switch (value.type) {
+    case "pipeline": return parsePipeline(value);
     case "tail": {
       const f = value.frame;
       if (!isRecord(f) || !isStr(f.itemId) || !isStr(f.attemptId) || !isStr(f.threadId) || !Array.isArray(f.lines) || !f.lines.every(isStr)) return null;
@@ -83,6 +87,8 @@ function bounded<T>(record: Record<string, T>, keep: string): Record<string, T> 
  */
 export function reduceAttempt(state: AttemptState, message: AttemptMessage): AttemptState {
   switch (message.type) {
+    case "pipeline":
+      return { ...state, pipelines: bounded({ ...state.pipelines, [message.itemId]: message }, message.itemId) };
     case "tail": {
       const frame = message.frame;
       const current = state.tails[frame.itemId];
@@ -110,7 +116,9 @@ export type TailView =
 export function tailView(state: AttemptState, item: ItemSnapshot): TailView {
   const frame = state.tails[item.itemId];
   // A frame from an earlier attempt is not this attempt's tail.
-  const current = frame && (!item.execution || frame.attemptId === item.execution.attemptId) ? frame : null;
+  const current = frame && frame.attemptId === item.execution?.attemptId &&
+    frame.threadId === item.execution.thread.threadId &&
+    (!item.currentAttemptId || item.currentAttemptId === frame.attemptId) ? frame : null;
   const reason = state.unavailable[item.itemId];
   if (reason !== undefined) return { kind: "unavailable", reason, frame: current };
   return current ? { kind: "live", frame: current } : { kind: "waiting" };

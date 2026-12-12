@@ -40,6 +40,19 @@ export interface ReleaseStatus {
 }
 /** The coordinator's GetItem `item` (the fields the view reads). */
 export interface ItemSnapshot {
+  checkpointSha?: string;
+  publishedSha?: string;
+  attemptOrigins?: import("./pipeline").AttemptOrigin[];
+  agentRun?: {
+    runtime: "t3" | "cloudflare";
+    manifestDigest: string;
+    revision: string;
+    executionProfileId: string;
+    profileRevision: string;
+    checkpoint?: string | null;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+  } | null;
   itemId: string;
   planId: string;
   resourceVersion: number;
