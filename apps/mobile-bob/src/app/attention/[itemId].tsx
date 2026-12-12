@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { agentRunLabel, safeHref } from "@bob/sdlc-view";
+import { activitySections, agentRunLabel, safeHref } from "@bob/sdlc-view";
 
 import { displayPending } from "~/features/sdlc/answer-model";
 import { bannerFor, itemDetail, shortPlan } from "~/features/sdlc/attention-model";
@@ -49,7 +49,11 @@ export default function SdlcItemScreen() {
     );
   }
 
-  const run = detail.row.item.agentRun;
+  const { item } = detail.row;
+  const tail = attempt?.tail && attempt.tail.attemptId === item.execution?.attemptId &&
+    (!item.currentAttemptId || item.currentAttemptId === attempt.tail.attemptId) &&
+    attempt.tail.threadId === item.execution.thread.threadId ? attempt.tail : null;
+  const run = item.agentRun;
   const cloud = run?.runtime === "cloudflare";
   const pending = detail.row.item.state === "waiting-input" ? (detail.row.item.pendingInput ?? null) : null;
   const latest = latestFor(state.commands, itemId);
@@ -171,15 +175,32 @@ export default function SdlcItemScreen() {
             <Text selectable className="text-secondary-foreground text-xs">thread {detail.thread.threadId}</Text>
             <Text selectable className="text-muted text-xs">attempt {detail.thread.attemptId}</Text>
             <Text selectable className="text-muted text-xs">env {detail.thread.environmentId} · project {detail.thread.projectId}</Text>
+            {item.execution?.thread.turnId ? <Text selectable className="text-muted text-xs">turn {item.execution.thread.turnId}</Text> : null}
           </Section>
         ) : null}
 
+        {activitySections(item, attempt?.pipeline).map(({title, rows}) => (
+          <Section key={title} title={title}>
+            {rows.map(({label, detail, lines}, i) => (
+              <View key={i} className="mb-2 gap-1">
+                <Text selectable className="text-secondary-foreground text-xs font-semibold">{label}</Text>
+                {detail ? <Text selectable className="text-muted font-mono text-[11px]">{detail}</Text> : null}
+                {lines?.length ? (
+                  <Text selectable className="text-secondary-foreground rounded-xl p-2 font-mono text-[11px]" style={{ backgroundColor: colors.card }}>
+                    {lines.join("\n")}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </Section>
+        ))}
+
         {!cloud && (
           <>
-            <Section title={attempt?.tail ? `Live tail · ${attempt.tail.threadStatus}` : "Live tail"}>
-              {attempt?.tail ? (
+            <Section title={tail ? `Live tail · ${tail.threadStatus}` : "Live tail"}>
+              {tail ? (
                 <View className="rounded-xl px-3 py-2" style={{ backgroundColor: colors.card }}>
-                  {attempt.tail.lines.map((line, i) => (
+                  {tail.lines.map((line, i) => (
                     <Text key={i} className="text-secondary-foreground font-mono text-[11px]">{line}</Text>
                   ))}
                 </View>

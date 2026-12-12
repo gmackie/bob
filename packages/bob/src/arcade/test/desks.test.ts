@@ -189,3 +189,20 @@ describe("shippedToday", () => {
     expect(shippedToday([], NOW)).toBe(0);
   });
 });
+
+it("shows the newest matching flight and Verify progress, dropping both on a retry", () => {
+  const sha = "a".repeat(40);
+  const view = viewOf(snapshot([{itemId:"i",state:"validating",release:{stage:"checks-running",headSha:sha}}]));
+  const item = view.items.i!;
+  item.execution = {attemptId:"a1",thread:{environmentId:"e",projectId:"p",threadId:"t"},
+    target:view.plans.p1!.definition.items[0]!.target};
+  const card = () => desks(view,["i"],()=>({pipeline:{
+    type:"pipeline",itemId:"i",attemptId:"a1",sha,
+    flights:[{id:"test-build",status:"running",updatedAt:NOW,legs:[]}],
+    output:[{runId:"verify-job",sequence:1,at:NOW,status:"running",lines:["ok 1","ok 2"]}]
+  }}),NOW)[0]!;
+  expect(card().pipeline).toEqual(["aaaaaaaa · Runway running","Verify running · ok 2"]);
+  expect(card().accessibilityLabel).toContain("ok 2");
+  item.currentAttemptId = "a2";
+  expect(card().pipeline).toBeUndefined();
+});

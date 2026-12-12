@@ -166,6 +166,37 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
   const livePlanIds = coordinator.db.prepare(`SELECT id FROM coordination_plan WHERE tenant=? AND owner=? AND id>? AND state IN (${LIVE_PLAN_STATES.map(() => '?').join(',')}) ORDER BY id LIMIT ?`);
   const eventRows = coordinator.db.prepare('SELECT resource_id, sequence FROM coordination_event WHERE tenant=? AND owner=? AND sequence>? ORDER BY sequence LIMIT ?');
 
+  // Keep retry history on the read side. Never export request bodies, manifests or raw receipts.
+  const previousThreads = coordinator.db.prepare(`SELECT a.id AS attemptId,
+      json_extract(a.admission,'$.thread.environmentId') AS environmentId,
+      json_extract(a.admission,'$.thread.projectId') AS projectId,
+      json_extract(a.admission,'$.thread.threadId') AS threadId,
+      json_extract(a.admission,'$.thread.turnId') AS turnId,
+      json_extract(a.terminal,'$.sourceSnapshot.commitSha') AS commitSha,
+      json_extract(a.terminal,'$.publishedHead.commitSha') AS publishedSha
+    FROM coordination_attempt a LEFT JOIN coordination_run r
+      ON r.tenant=a.tenant AND r.owner=a.owner AND r.id=a.id
+    WHERE a.tenant=? AND a.owner=? AND a.plan_id=? AND a.item_id=? AND a.id IS NOT ?
+      AND json_type(a.admission,'$.thread')='object'
+      AND (r.id IS NULL OR json_extract(r.manifest,'$.runtime')='t3')
+    ORDER BY a.rowid DESC LIMIT 8`);
+  const commitsOf = coordinator.db.prepare(`SELECT json_extract(terminal,'$.sourceSnapshot.commitSha') AS checkpoint,
+      json_extract(terminal,'$.publishedHead.commitSha') AS published
+    FROM coordination_attempt WHERE tenant=? AND owner=? AND plan_id=? AND item_id=? AND id=?`);
+  function withOrigins(item) {
+    const rows = previousThreads.all(coordinator.tenant, coordinator.owner, item.planId, item.itemId, item.currentAttemptId ?? null);
+    const attemptOrigins = rows.map(({ attemptId, environmentId, projectId, threadId, turnId, commitSha, publishedSha }) => ({
+      attemptId, thread: { environmentId, projectId, threadId, ...(turnId ? { turnId } : {}) },
+      ...(/^[0-9a-f]{40}$/.test(commitSha) ? { commitSha } : {}),
+      ...(/^[0-9a-f]{40}$/.test(publishedSha) ? { publishedSha } : {}),
+    }));
+    const commits = item.currentAttemptId && item.agentRun?.runtime !== 'cloudflare'
+      ? commitsOf.get(coordinator.tenant, coordinator.owner, item.planId, item.itemId, item.currentAttemptId) : null;
+    return { ...item, ...(attemptOrigins.length ? { attemptOrigins } : {}),
+      ...(/^[0-9a-f]{40}$/.test(commits?.checkpoint) ? { checkpointSha: commits.checkpoint } : {}),
+      ...(/^[0-9a-f]{40}$/.test(commits?.published) ? { publishedSha: commits.published } : {}) };
+  }
+
   function snapshot() {
     const watermark = coordinator.watermark(), plans = [], items = [];
     let afterPlanId = '', page;
@@ -178,7 +209,7 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
         plans.push(plan);
         for (const summary of plan.items) {
           const item = inPolicy(() => q('GetItem', { resourceId: summary.itemId }).item);
-          if (item) items.push(item);
+          if (item) items.push(withOrigins(item));
         }
       }
       afterPlanId = page.at(-1)?.id;
@@ -197,7 +228,7 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
         try { return q('GetItem', { resourceId: id }).item; }
         catch (error) { if (error.code !== 'NotFound') throw error; return undefined; }
       });
-      if (item) { items.push(item); continue; }
+      if (item) { items.push(withOrigins(item)); continue; }
       if (item === null) continue;
       const plan = inPolicy(() => q('GetPlan', { resourceId: id }));
       if (plan) plans.push(plan);

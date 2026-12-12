@@ -4,7 +4,7 @@
 // entries on request, reconnects with capped jittered backoff, and in-flight commands plus
 // the watch re-sent on every new socket. The socket is injected, so node
 // tests drive it without a network. Ported from the web edge-client and bob-tui session.
-import { emptyView, mergeShipped, parseShippedMessage, reduce, stripTerminalControls, watchedIds } from "@bob/sdlc-view";
+import { emptyView, parsePipeline, type PipelineMessage, mergeShipped, parseShippedMessage, reduce, stripTerminalControls, watchedIds } from "@bob/sdlc-view";
 import type {CiMessage, ClientCommand, CommandInput, Confirmation, EdgeMessage, EdgeView, LiveActivityRegistration, ShippedEntry, ShippedRequest, TailFrame, WatchMessage} from "@bob/sdlc-view";
 
 import {
@@ -38,6 +38,7 @@ export function asEdgeMessage(value: unknown): EdgeMessage | null {
 
 export type AttemptEvent =
   | { type: "tail"; frame: TailFrame }
+  | PipelineMessage
   | CiMessage
   | { type: "tailUnavailable"; itemId: string; reason: string };
 
@@ -52,6 +53,7 @@ const clean = (value: unknown): string => (typeof value === "string" ? stripTerm
 export function asAttemptMessage(value: unknown): AttemptEvent | null {
   if (typeof value !== "object" || value === null) return null;
   const m = value as Record<string, unknown>;
+  if (m.type === "pipeline") return parsePipeline(m);
   if (m.type === "tail") {
     const f = m.frame as Record<string, unknown> | undefined;
     if (!f || typeof f.itemId !== "string" || !Array.isArray(f.lines)) return null;
@@ -99,6 +101,7 @@ export interface AttemptDetail {
   itemId: string;
   tail: TailFrame | null;
   ci: CiMessage | null;
+  pipeline?: PipelineMessage;
   /** Why the tail is unavailable, when the edge said so. */
   tailUnavailable: string | null;
 }
@@ -255,6 +258,7 @@ export function createSession(options: SessionOptions): Session {
     const base = state.attempts[itemId] ?? emptyDetail(itemId);
     const next: AttemptDetail =
       event.type === "tail" ? { ...base, tail: event.frame, tailUnavailable: null }
+      : event.type === "pipeline" ? { ...base, pipeline: event }
       : event.type === "ci" ? { ...base, ci: event }
       : { ...base, tailUnavailable: event.reason };
     set(withAttempts({ ...state.attempts, [itemId]: next }));

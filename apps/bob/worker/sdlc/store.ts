@@ -61,8 +61,16 @@ const isAgentRun = (run: unknown) =>
   [run.revision, run.executionProfileId, run.profileRevision].every(isId) &&
   (run.checkpoint == null || isId(run.checkpoint)) &&
   [run.inputTokens, run.outputTokens].every(n => n == null || isSeq(n));
+const optionalSha = (v: unknown) => v === undefined || (isId(v) && /^[0-9a-f]{40}$/.test(v));
+const isOrigin = (o: unknown) =>
+  isRecord(o) && isId(o.attemptId) && isRecord(o.thread) &&
+  [o.thread.threadId, o.thread.projectId, o.thread.environmentId].every(isId) &&
+  (o.thread.turnId == null || isId(o.thread.turnId)) &&
+  optionalSha(o.commitSha) && optionalSha(o.publishedSha);
 const isItem = (i: unknown) =>
-  isRecord(i) && isId(i.itemId) && isId(i.planId) && isSeq(i.resourceVersion) && ITEM_STATE_SET.has(i.state as string) &&
+  isRecord(i) && optionalSha(i.checkpointSha) && optionalSha(i.publishedSha) && (i.attemptOrigins === undefined ||
+    (Array.isArray(i.attemptOrigins) && i.attemptOrigins.length <= 8 && i.attemptOrigins.every(isOrigin))) &&
+  isId(i.itemId) && isId(i.planId) && isSeq(i.resourceVersion) && ITEM_STATE_SET.has(i.state as string) &&
   (i.agentRun == null || (isAgentRun(i.agentRun) && Array.isArray(i.evidenceRefs) && i.evidenceRefs.every(isId)));
 
 /**

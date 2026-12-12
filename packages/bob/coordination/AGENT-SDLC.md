@@ -92,3 +92,37 @@ Run the existing [worker](README.md) with `--kanbanger`, `--edge`, `--release`, 
 6. In staging, choose a reviewed issue from Bob's Arcade. Check the runtime, intent, profile, checkpoint and evidence in the item detail and via `bob_get_item`. Look for a single attempt after reloading. Verify cancellation, a stale grant, failed verification and recovery from an interrupted response before widening access.
 
 Cloudflare status uses authenticated outbound polling from the existing coordinator. The edge distributes changes over Bob's WebSocket. A successful run has a nonempty Git patch and a successful check. A patch references its input commit and a tree digest. The digest is SHA-256 of the UTF-8 string `git-tree:<git write-tree result>`. The R2 object keys are `patch:<sha256>` and `verification:<sha256>`. Read objects using an authorized bucket client, verify their hashes and apply the patch against the pinned commit in a disposable checkout. A missing source checkpoint never becomes a synthetic commit. Treat evidence and Pi transcripts as private source data.
+
+## Monitor T3, Runway and Verify in Bob
+
+Open the SDLC item in Bob or its Attention screen on mobile. A T3 attempt shows its environment, project, thread, optional turn and the relay tail. The coordinator exporter projects up to eight earlier T3 admissions per item, including available checkpoint and published commits. Existing items acquire the fields on the next snapshot or item update. A published execution receipt can identify a candidate without opening a release. Once a release exists, its current head takes precedence. Bob never uses a sandbox input or an unpublished checkpoint for Runway or Verify. This display does not change any gate, merge or approval.
+
+### Worker settings
+
+Keep the existing workspace binding and viewer allow-list. Configure the following on Bob's Worker. Set secrets with the deployment secret manager. Use grants limited to the workspace and repositories that **all** authorized SDLC viewers may see.
+
+| Setting | Value |
+| --- | --- |
+| `SDLC_PIPELINES` | JSON keyed by exact ForgeGraph owner/repo, e.g. `{"org/bob":{"runway":"source-bob","verify":"verify-bob","scope":"unit"}}`. Replace the IDs with the Runway candidate repository and enrolled Verify repository and scope. Either integration can be omitted. |
+| `SDLC_RUNWAY_ORIGIN`, `SDLC_RUNWAY_WORKSPACE` | HTTPS delivery API origin and workspace ID |
+| `SDLC_RUNWAY_TOKEN`, `SDLC_RUNWAY_GATEKEEPER_TOKEN` | Separate secrets for the Nathan application grant and Gatekeeper PDP grant permitted to list workspace flights. Rotate before expiry. |
+| `SDLC_VERIFY_ORIGIN`, `SDLC_VERIFY_TOKEN` | HTTPS Verify customer API origin and a secret with read access to report history |
+| `SDLC_VERIFY_STREAM_KEYS` | Secret JSON object keyed by ForgeGraph owner/repo. Give each repository a unique random bearer of at least 32 characters. Never reuse the coordinator ingest token or any provider credential. |
+
+Origins have no path, query or credentials. Bob polls while watched, normally every 30 seconds, and filters by repository and exact published SHA. It displays up to eight matching flights with up to 24 current legs each and up to twelve matching receipts from the latest 50 reports in the configured scope. An unavailable provider is shown separately from an empty result. Runs on the same repository and SHA share the same evidence, including reruns. A matching SHA alone does not identify which T3 turn started a build.
+
+### Optional Verify progress stream
+
+The Verify API stores normalized receipts and rejects raw logs. In a trusted CI job, wrap the existing pinned Verify collector. Set `BOB_VERIFY_STREAM_URL` to `https://bob.example/api/sdlc/verify-output` with your Bob host and inject that repository's secret as `BOB_VERIFY_STREAM_TOKEN`. Keep Verify's own upload credentials separate. Use a unique run ID for every attempt and matrix job. For GitHub OIDC retain the `github:<run_id>:<attempt>:` prefix. Supply the full, lowercase, 40-character SHA of the tested checkout.
+
+```sh
+node packages/bob/coordination/runtime/verify-stream.mjs \
+  "$VERIFY_DIR/scripts/verify-ci.mjs" run --config .verify/config.json \
+  --revision "$TESTED_SHA" --run-id "$VERIFY_RUN_ID" --report .verify/results.xml \
+  -- pnpm exec vitest run --reporter=default --reporter=junit --outputFile.junit=.verify/results.xml
+```
+
+The wrapper removes Bob credentials before starting Verify. It passes through local output, mirrors selected progress lines about once per second, and sends a heartbeat during quiet periods. Only enable this for trusted tests with non-sensitive names and output. Pattern filters cannot guarantee removal of every secret. The stream is ephemeral and may disappear on edge hibernation. Bob shows the latest three streams per candidate, each limited to 40 lines of 240 characters. Frames over 48 KiB are refused. A stream goes quiet after one minute without updates and expires after five minutes. The collector's exit status is preserved if streaming fails. A finished stream means the collector exited. Look at the separate Verify receipt for the outcome.
+
+To check the integration, watch an enrolled item, run a known test job, match the flight head and receipt run ID against the job, then retry on a different revision. The previous thread should remain visible while the old stream disappears. To disconnect a repository, remove its mapping and stream key and restore the unwrapped Verify command.
+

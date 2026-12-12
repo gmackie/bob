@@ -136,4 +136,4 @@ export type CiMessage =
 /** Live-detail unavailable marker the DO sends on watch when the relay hasn't posted for this item recently. */
 export interface TailUnavailableMessage { type: "tailUnavailable"; itemId: string; reason: string }
 
-export type AttemptMessage = TailMessage | CiMessage | TailUnavailableMessage;
+export type AttemptMessage = import("./pipeline").PipelineMessage | TailMessage | CiMessage | TailUnavailableMessage;

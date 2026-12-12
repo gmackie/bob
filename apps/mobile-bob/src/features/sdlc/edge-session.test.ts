@@ -59,6 +59,11 @@ describe("edge session", () => {
     expect(h.last().sent.at(-1)).toEqual({ type: "watch", itemId: "i1" });
     h.deliver({ type: "tail", frame: { itemId: "i1", attemptId: "a", threadId: "t", lines: ["hi"], threadStatus: "running", at: "x" } });
     h.deliver({ type: "ci", itemId: "i1", available: true, sha: "abc", summary: "2/3", phases: [{ name: "test", status: "running" }], at: "x" });
+    const pipeline = {type:"pipeline",itemId:"i1",attemptId:"a",sha:"a".repeat(40),reports:[],output:[]};
+    h.deliver(pipeline);
+    h.deliver({...pipeline,itemId:"other"});
+    h.deliver({...pipeline,sha:"bad"});
+    expect(h.session.state.attempt?.pipeline).toEqual(pipeline);
     // Another item's detail is ignored.
     h.deliver({ type: "tail", frame: { itemId: "other", attemptId: "a", threadId: "t", lines: ["no"], threadStatus: "running", at: "x" } });
     expect(h.session.state.attempt?.tail?.lines).toEqual(["hi"]);
