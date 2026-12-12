@@ -191,6 +191,14 @@ CREATE TABLE coordination_release (
   PRIMARY KEY ("tenant", "id")
 );
 
+CREATE TABLE coordination_run (
+  "tenant" TEXT COLLATE "C" NOT NULL,
+  "id" TEXT COLLATE "C" NOT NULL,
+  "owner" TEXT COLLATE "C" NOT NULL,
+  "manifest" TEXT COLLATE "C" NOT NULL,
+  PRIMARY KEY ("tenant", "id")
+);
+
 CREATE INDEX forge_outbox_pending ON forge_outbox (status, lease_until);
 CREATE UNIQUE INDEX coordination_attempt_uq_requestId ON coordination_attempt ("tenant", "request_id");
 CREATE INDEX coordination_attempt_ix_by_owner_plan_id_state ON coordination_attempt ("tenant", "owner", "plan_id", "state", "id");
@@ -206,3 +214,4 @@ CREATE INDEX coordination_item_ix_by_owner_plan_id ON coordination_item ("tenant
 CREATE INDEX coordination_operation_ix_by_owner ON coordination_operation ("tenant", "owner", "id");
 CREATE INDEX coordination_plan_ix_by_owner ON coordination_plan ("tenant", "owner", "id");
 CREATE INDEX coordination_release_ix_by_owner_stage_next_check_at ON coordination_release ("tenant", "owner", "stage", "next_check_at", "id");
+CREATE INDEX coordination_run_ix_by_owner ON coordination_run ("tenant", "owner", "id");

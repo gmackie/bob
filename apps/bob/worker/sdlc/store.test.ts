@@ -378,3 +378,16 @@ describe("durableObjectSql", () => {
     expect(calls).toEqual([["tx"], ["SELECT ? AS n", 1]]);
   });
 });
+
+it("preserves reviewed runtime checkpoints across a snapshot and rejects malformed updates", () => {
+  const s = store();
+  const agentRun = { runtime: "cloudflare" as const, revision: "r1", executionProfileId: "pi", profileRevision: "v1",
+    manifestDigest: "sha256:" + "a".repeat(64), checkpoint: "working", inputTokens: 123 };
+  const input = batch({ kind: "snapshot", watermark: 2, plans: [plan("p", 1, "active", ["a"])],
+    items: [{ ...item("a", 2, "running"), agentRun }] });
+  const { message } = s.apply(parseBatch(input)!, 100);
+  expect(reduce(emptyView(), message!).items.a?.agentRun).toEqual(agentRun);
+  for (const bad of [{ runtime: "other" }, { checkpoint: 12 }, { inputTokens: -1 }]) {
+    expect(parseBatch({ ...input, items: [{ ...input.items[0], agentRun: { ...agentRun, ...bad } }] })).toBeNull();
+  }
+});

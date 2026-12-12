@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { safeHref } from "@bob/sdlc-view";
+import { agentRunLabel, safeHref } from "@bob/sdlc-view";
 
 import { displayPending } from "~/features/sdlc/answer-model";
 import { bannerFor, itemDetail, shortPlan } from "~/features/sdlc/attention-model";
@@ -49,6 +49,8 @@ export default function SdlcItemScreen() {
     );
   }
 
+  const run = detail.row.item.agentRun;
+  const cloud = run?.runtime === "cloudflare";
   const pending = detail.row.item.state === "waiting-input" ? (detail.row.item.pendingInput ?? null) : null;
   const latest = latestFor(state.commands, itemId);
   const issueUrl = safeHref(detail.row.issue.url);
@@ -147,6 +149,13 @@ export default function SdlcItemScreen() {
           </Section>
         ) : null}
 
+        {run ? (
+          <Section title="Agent run">
+            <Text selectable className="text-secondary-foreground text-sm">{agentRunLabel(run)}</Text>
+            <Text selectable className="text-muted text-xs">{run.manifestDigest}</Text>
+            {detail.row.item.evidenceRefs.map(ref => <Text selectable key={ref} className="text-muted text-xs">{ref}</Text>)}
+          </Section>
+        ) : null}
         <Section title="Milestones">
           <View className="flex-row flex-wrap gap-2">
             {detail.milestones.map((m) => (
@@ -158,49 +167,53 @@ export default function SdlcItemScreen() {
         </Section>
 
         {detail.thread ? (
-          <Section title="Thread">
+          <Section title={cloud ? "Pi session" : "Thread"}>
             <Text selectable className="text-secondary-foreground text-xs">thread {detail.thread.threadId}</Text>
             <Text selectable className="text-muted text-xs">attempt {detail.thread.attemptId}</Text>
             <Text selectable className="text-muted text-xs">env {detail.thread.environmentId} · project {detail.thread.projectId}</Text>
           </Section>
         ) : null}
 
-        <Section title={attempt?.tail ? `Live tail · ${attempt.tail.threadStatus}` : "Live tail"}>
-          {attempt?.tail ? (
-            <View className="rounded-xl px-3 py-2" style={{ backgroundColor: colors.card }}>
-              {attempt.tail.lines.map((line, i) => (
-                <Text key={i} className="text-secondary-foreground font-mono text-[11px]">{line}</Text>
-              ))}
-            </View>
-          ) : (
-            <Text className="text-muted text-xs">{attempt?.tailUnavailable ?? "No live output for this attempt."}</Text>
-          )}
-        </Section>
+        {!cloud && (
+          <>
+            <Section title={attempt?.tail ? `Live tail · ${attempt.tail.threadStatus}` : "Live tail"}>
+              {attempt?.tail ? (
+                <View className="rounded-xl px-3 py-2" style={{ backgroundColor: colors.card }}>
+                  {attempt.tail.lines.map((line, i) => (
+                    <Text key={i} className="text-secondary-foreground font-mono text-[11px]">{line}</Text>
+                  ))}
+                </View>
+              ) : (
+                <Text className="text-muted text-xs">{attempt?.tailUnavailable ?? "No live output for this attempt."}</Text>
+              )}
+            </Section>
 
-        <Section title="CI">
-          {ci?.available ? (
-            <View>
-              <Text className="text-secondary-foreground mb-2 text-xs">{ci.summary} · {ci.sha.slice(0, 8)}</Text>
-              {ci.phases.map((phase) => {
-                const href = safeHref(phase.url);
-                return (
-                  <Pressable
-                    key={phase.name}
-                    disabled={!href}
-                    onPress={() => href && void Linking.openURL(href)}
-                    className="mb-1 flex-row items-center justify-between"
-                  >
-                    <Text className="text-foreground text-sm">{phase.name}</Text>
-                    <Text className="text-xs font-semibold" style={{ color: CI_COLOR[phase.status] ?? colors.muted }}>{phase.status}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : (
-            <Text className="text-muted text-xs">{ci?.available === false ? ci.reason : "No CI detail yet."}</Text>
-          )}
-        </Section>
+            <Section title="CI">
+              {ci?.available ? (
+                <View>
+                  <Text className="text-secondary-foreground mb-2 text-xs">{ci.summary} · {ci.sha.slice(0, 8)}</Text>
+                  {ci.phases.map((phase) => {
+                    const href = safeHref(phase.url);
+                    return (
+                      <Pressable
+                        key={phase.name}
+                        disabled={!href}
+                        onPress={() => href && void Linking.openURL(href)}
+                        className="mb-1 flex-row items-center justify-between"
+                      >
+                        <Text className="text-foreground text-sm">{phase.name}</Text>
+                        <Text className="text-xs font-semibold" style={{ color: CI_COLOR[phase.status] ?? colors.muted }}>{phase.status}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text className="text-muted text-xs">{ci?.available === false ? ci.reason : "No CI detail yet."}</Text>
+              )}
+            </Section>
 
+          </>
+        )}
         <Section title="Actions">
           <ActionButtons
             options={detail.actions}

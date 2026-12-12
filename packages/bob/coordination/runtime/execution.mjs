@@ -1,3 +1,4 @@
+import { sha, verifyBeforeSubmit } from './agent-sdlc.mjs';
 import { randomUUID } from 'node:crypto';
 import { Coordinator, supportedOperations, validators, outputValidators, pendingInputValidator, canonical, digest, fail } from './coordinator.mjs';
 import { decodeAnswers, t3Answers, inputCommandId } from './input.mjs';
@@ -18,6 +19,8 @@ const cancellableStates = new Set(['pending', 'ready', 'reserved', 'running', 'w
  * issue resolver is configured. */
 export const issueAdmissionOperations = Object.freeze(['CreatePlan', 'UpdatePlan', 'RequestExecution', 'RetryItem']);
 // Only admit() can produce this proof; hosts cannot pass it through JSON.
+const polledAttempt = Symbol('polledAttempt');
+const assignment = Symbol('assignment');
 const verifiedIssues = Symbol('verifiedIssues');
 export class ExecutionCoordinator extends Coordinator {
   /** issueResolver(issueRef, policy) → snapshot is optional. When absent, admission
@@ -26,6 +29,42 @@ export class ExecutionCoordinator extends Coordinator {
   constructor(options) {
     super(options);
     this.issueResolver = options.issueResolver ?? null;
+  }
+  runManifest(attemptId) {
+    const row = this.db.prepare('SELECT manifest FROM coordination_run WHERE tenant=? AND owner=? AND id=?')
+      .get(this.tenant, this.owner, attemptId);
+    return row ? JSON.parse(row.manifest) : null;
+  }
+  replayRun(h, { issueId, expectedVersion, runtime, actor }) {
+    const saved = this.runManifest('dispatch-' + h + '-attempt');
+    if (!saved) return null;
+    const [task] = saved.intent.taskRefs;
+    if (task.id !== issueId || task.expectedVersion !== String(expectedVersion) || saved.runtime !== runtime ||
+        saved.actor.id !== actor) fail('IdempotencyConflict', 'Command already assigned to different work');
+    const row = this.db.prepare('SELECT response FROM forge_receipt WHERE tenant=? AND operation=? AND key=?')
+      .get(this.tenant, 'coordination:' + this.owner, 'dispatch-' + h + '-request');
+    const { itemId, value } = JSON.parse(row.response);
+    this.item(itemId);
+    return value;
+  }
+  async assignRun({ h, itemId, issue, branch, manifest, work, actor }) {
+    await this.issueResolver?.(issue, this.context);
+    const { target, executionProfileId, intent } = manifest;
+    const issueSnapshotRef = intent.contextManifestDigest;
+    const call = (name, body) => this.call(name, { contractVersion: '1', ...body }, {
+      actor, idempotencyKey: body.requestId ?? body.commandId,
+      [verifiedIssues]: new Set([canonical(issue)]), [assignment]: manifest,
+    });
+    return this.transaction(() => {
+      const prefix = 'dispatch-' + h;
+      const item = { itemId, issue, target, issueSnapshotRef, completionTarget: 'execution' };
+      const { resourceId: planId } = call('CreatePlan', { commandId: prefix + '-create',
+        plan: { items: [item], dependencies: [], concurrencyLimit: 1, autoMerge: false } });
+      call('ControlPlan', { commandId: prefix + '-start', planId, expectedVersion: 1, action: 'start' });
+      return call('RequestExecution', { requestId: prefix + '-request', attemptId: prefix + '-attempt',
+        itemId, planId, planVersion: 2, issueSnapshotRef, target, work, executionProfileId,
+        workspace: { baseRevision: manifest.source.revision, branch } });
+    });
   }
   admissionIssues(name, body) {
     const key = name === 'RequestExecution' ? body.requestId : body.commandId;
@@ -83,7 +122,8 @@ export class ExecutionCoordinator extends Coordinator {
       .run(canonical(snapshot), snapshot.resourceVersion, this.tenant, this.owner, snapshot.itemId);
     this.event(snapshot.itemId, snapshot.resourceVersion, operationId);
   }
-  reserve(request, commandId) {
+  reserve(request, commandId, manifest) {
+    if (this.context.agentSdlc !== undefined && !manifest) fail('Forbidden', 'A reviewed assignment is required', 403);
     const { plan, definition, snapshot } = this.item(request.itemId);
     const declared = definition.items.find(item => item.itemId === request.itemId);
     if (plan.id !== request.planId || plan.version !== request.planVersion) fail('VersionConflict', 'Plan snapshot changed');
@@ -97,8 +137,24 @@ export class ExecutionCoordinator extends Coordinator {
     const next = { ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state: 'reserved', currentAttemptId: request.attemptId, execution: null, release: null, achievedMilestones: [], operationIds: [...snapshot.operationIds.slice(-99), operationId], evidenceRefs: [] };
     this.db.prepare('INSERT INTO coordination_attempt (tenant,id,owner,plan_id,item_id,request_id,operation_id,request,state,last_sequence) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(this.tenant, request.attemptId, this.owner, plan.id, request.itemId, request.requestId, operationId, canonical(request), 'queued', 0);
+    if (manifest) {
+      const busy = this.db.prepare(`SELECT 1 FROM coordination_run r JOIN coordination_attempt a
+        ON a.tenant=r.tenant AND a.id=r.id WHERE r.tenant=? AND a.state!='terminal'
+        AND json_extract(r.manifest,'$.intent.taskRefs[0].id')=? LIMIT 1`).get(this.tenant, declared.issue.issueId);
+      if (busy) fail('CapacityUnavailable', 'The issue already has an active run');
+      this.db.prepare('INSERT INTO coordination_run (tenant,id,owner,manifest) VALUES (?,?,?,?)')
+        .run(this.tenant, request.attemptId, this.owner, canonical(manifest));
+      const scope = { tenantId: this.tenant, workspaceId: this.tenant };
+      const workLink = { id: operationId, relation: 'implements', visibility: 'private', createdAt: new Date().toISOString(),
+        from: { ...scope, provider: 'bob', kind: 'attempt', id: request.attemptId },
+        to: { ...scope, provider: 'kanbanger', kind: 'issue', id: declared.issue.issueId } };
+      next.agentRun = { workLink, runtime: manifest.runtime, revision: manifest.intent.subjectPins[0].revision,
+        executionProfileId: manifest.executionProfileId, profileRevision: manifest.profileRevision,
+        manifestDigest: sha(manifest), checkpoint: 'reserved' };
+    }
     this.storeSnapshot(next, operationId);
-    this.issueEffect(request.attemptId, 'admitted', { issue: declared.issue, planId: plan.id, itemId: request.itemId, requestId: request.requestId, attemptId: request.attemptId, environmentId: request.target.environmentId, executionProfileId: request.executionProfileId });
+    // Moving the issue before submission would invalidate the approved issue version.
+    if (!manifest) this.issueEffect(request.attemptId, 'admitted', { issue: declared.issue, planId: plan.id, itemId: request.itemId, requestId: request.requestId, attemptId: request.attemptId, environmentId: request.target.environmentId, executionProfileId: request.executionProfileId });
     const operation = { contractVersion: '1', operationId, commandId, state: 'accepted', resourceId: request.itemId, resourceVersion: next.resourceVersion, error: null };
     this.db.prepare('INSERT INTO coordination_operation VALUES (?,?,?,?)').run(this.tenant, operationId, this.owner, canonical(operation));
     return operation;
@@ -121,7 +177,7 @@ export class ExecutionCoordinator extends Coordinator {
     if (!validators.get(name)(body)) fail('InvalidRequest', 'Input does not match the ForgeC schema', 400);
     const key = name === 'RequestExecution' ? body.requestId : name === 'RecordExecutionReceipt' ? body.eventId : body.commandId;
     if (name !== 'RecordExecutionReceipt' && options.idempotencyKey !== key) fail('InvalidRequest', 'Idempotency-Key differs from request/command ID', 400);
-    if (name === 'RecordExecutionReceipt' && this.context.receiptEnvironmentId !== body.environmentId) fail('Forbidden', 'Receipt environment must come from trusted authentication', 403);
+    if (name === 'RecordExecutionReceipt' && this.context.receiptEnvironmentId !== body.environmentId && options[polledAttempt] !== body.attemptId) fail('Forbidden', 'Receipt environment must come from trusted authentication', 403);
     return this.transaction(() => {
       const namespace = name === 'RecordExecutionReceipt' ? `receipt:${this.owner}` : `coordination:${this.owner}`;
       const hash = digest({ name, body });
@@ -133,6 +189,9 @@ export class ExecutionCoordinator extends Coordinator {
       let value, itemId;
       if (name === 'RecordExecutionReceipt') {
         const attempt = this.attempt(body.attemptId); itemId = attempt.item_id;
+        if (this.runManifest(attempt.id)?.runtime === 'cloudflare' && options[polledAttempt] !== attempt.id) {
+          fail('Forbidden', 'Cloudflare receipts require the bound status channel', 403);
+        }
         value = this.receive(attempt, body);
       } else if (name === 'RetryItem') {
         this.verifyAdmission(name, body, options);
@@ -145,7 +204,7 @@ export class ExecutionCoordinator extends Coordinator {
         const previousRequest = JSON.parse(previousAttempt.request);
         const request = { ...previousRequest, requestId: randomUUID(), attemptId: randomUUID(), planVersion: plan.version, workspace: { ...previousRequest.workspace, branch: this.retryBranch(itemId) } };
         this.db.prepare('UPDATE coordination_item SET snapshot=? WHERE tenant=? AND owner=? AND id=?').run(canonical({ ...snapshot, state: 'ready' }), this.tenant, this.owner, itemId);
-        value = this.reserve(request, body.commandId);
+        value = this.reserve(request, body.commandId, this.runManifest(previousAttempt.id));
         // BOB-88: the superseded attempt's release (checks-failed, blocked or already
         // retired) is due now, so the release driver retires it and closes its open PR.
         // Schedule only: the row's data and lease are the driver's.
@@ -160,7 +219,7 @@ export class ExecutionCoordinator extends Coordinator {
         ({ itemId, value } = requestRelease(this, body, options));
       } else if (name === 'RequestDeployment') {
         itemId = body.itemId; value = requestDeployment(this, body, options);
-      } else { itemId = body.itemId; this.verifyAdmission(name, body, options); value = this.reserve(body, body.requestId); }
+      } else { itemId = body.itemId; this.verifyAdmission(name, body, options); value = this.reserve(body, body.requestId, options[assignment]); }
       this.fault('after-execution-state');
       const receipt = { itemId, value };
       if (name === 'RecordExecutionReceipt' && this.context.receiptSubject) receipt.receivedFrom = this.context.receiptSubject;
@@ -186,6 +245,7 @@ export class ExecutionCoordinator extends Coordinator {
    * Milestones already achieved stay true, as on the immediate cancel path. The log is
    * append-only: completion is a new 'succeeded' row beside the 'accepted' one. */
   finishCancel(snapshot, extra = {}) {
+    if (snapshot.agentRun) snapshot.agentRun.checkpoint = 'cancelled';
     const next = { ...snapshot, ...extra, resourceVersion: snapshot.resourceVersion + 1, state: 'cancelled' };
     this.storeSnapshot(next, randomUUID());
     const pending = this.db.prepare(`SELECT a.command_id,a.owner,a.actor,a.operation_id FROM coordination_command_log a WHERE a.tenant=? AND a.owner=? AND a.operation='CancelItem' AND a.resource_id=? AND a.outcome='accepted'
@@ -197,8 +257,7 @@ export class ExecutionCoordinator extends Coordinator {
     }
     return next;
   }
-  /** CancelItem. No environment cancellation port exists yet (CancelExecution is
-   * contract-only), so an execution that may already exist is never abandoned:
+  /** CancelItem. An execution that may already exist is never abandoned:
    * the item moves to `cancelling` and the worker settles it. A never-submitted
    * (queued) attempt and items without a live attempt cancel at once. */
   cancelItem(body) {
@@ -214,6 +273,7 @@ export class ExecutionCoordinator extends Coordinator {
       return operation;
     }
     if (attempt?.state === 'queued') this.closeCancelled(attempt, `CancelItem ${body.commandId}`);
+    if (snapshot.agentRun) snapshot.agentRun.checkpoint = 'cancelled';
     // Milestones already achieved stay true; dependents they readied are unaffected.
     const next = { ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state: 'cancelled' };
     const operation = this.operation(body.commandId, 'succeeded', next);
@@ -265,6 +325,60 @@ export class ExecutionCoordinator extends Coordinator {
   }
   // ---- Internal tail-relay operations (BOB-80). Host-only: not in the contract,
   // not HTTP- or MCP-exposed, not relayable from the edge. ----
+  // Only poll admissions we own. A slow or failing environment must not strand other runs.
+  async syncCloudflare(port) {
+    const rows = this.db.prepare(`SELECT a.* FROM coordination_attempt a JOIN coordination_run r
+      ON r.tenant=a.tenant AND r.id=a.id WHERE a.tenant=? AND a.owner=? AND a.state='admitted'
+      AND json_extract(r.manifest,'$.runtime')='cloudflare'`).all(this.tenant, this.owner);
+    let error;
+    for (const row of rows) try {
+      const request = JSON.parse(row.request), admission = JSON.parse(row.admission);
+      const before = this.item(row.item_id).snapshot;
+      const status = await port.status(request, admission, this.runManifest(row.id), before.state === 'cancelling');
+      const { checkpoint, inputTokens, outputTokens, receipt, failure } = status;
+      const terminal = ['succeeded','failed','cancelled'].includes(checkpoint);
+      if (status.attemptId !== row.id || status.executionId !== admission.executionId ||
+          terminal !== Boolean(failure || receipt) || (terminal && checkpoint !== (failure ?? receipt?.outcome)) ||
+          !['admitted','checkout','working','verifying','succeeded','failed','cancelled','cancelling'].includes(checkpoint) ||
+          ![inputTokens, outputTokens].every(n => Number.isSafeInteger(n) && n >= 0) ||
+          (failure && (receipt || !['failed','cancelled'].includes(failure))) ||
+          (receipt && (receipt.attemptId !== row.id || receipt.sourceSnapshot?.commitSha !== request.workspace.baseRevision ||
+            receipt.publishedHead || (receipt.outcome === 'succeeded' &&
+              (!receipt.sourceSnapshot.dirty || !/^patch:[a-f0-9]{64}$/.test(receipt.sourceSnapshot.patchArtifactRef) ||
+              !Array.isArray(receipt.evidenceRefs) || !receipt.evidenceRefs.includes(receipt.sourceSnapshot.patchArtifactRef) ||
+              !receipt.evidenceRefs.some(ref => /^verification:[a-f0-9]{64}$/.test(ref))))))) {
+        fail('ReceiptConflict', 'Cloudflare status differs from the admitted execution');
+      }
+      this.transaction(() => {
+        const attempt = this.attempt(row.id);
+        const { snapshot, definition } = this.item(row.item_id);
+        if (attempt.state !== 'admitted' || snapshot.currentAttemptId !== row.id) return;
+        const agentRun = { ...snapshot.agentRun, checkpoint, inputTokens, outputTokens };
+        if (canonical(snapshot.agentRun) !== canonical(agentRun)) {
+          snapshot.agentRun = agentRun;
+          snapshot.resourceVersion++;
+          this.storeSnapshot(snapshot, randomUUID());
+        }
+        if (receipt) this.call('RecordExecutionReceipt', receipt, { [polledAttempt]: row.id });
+        // A failed checkout has no source tree. Never synthesize a commit or a passing check.
+        if (failure) {
+          this.db.prepare("UPDATE coordination_attempt SET state='terminal',terminal=? WHERE tenant=? AND id=?")
+            .run(canonical({ failure, executionId: admission.executionId }), this.tenant, row.id);
+          const next = snapshot.state === 'cancelling' ? this.finishCancel(snapshot)
+            : { ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state: failure };
+          if (snapshot.state !== 'cancelling') this.storeSnapshot(next, randomUUID());
+          const op = JSON.parse(this.db.prepare('SELECT receipt FROM coordination_operation WHERE tenant=? AND id=?').get(this.tenant, row.operation_id).receipt);
+          this.db.prepare('UPDATE coordination_operation SET receipt=? WHERE tenant=? AND id=?')
+            .run(canonical({ ...op, state: failure, resourceVersion: next.resourceVersion }), this.tenant, row.operation_id);
+          this.issueEffect(row.id, 'execution-' + failure, { issue: definition.items.find(item => item.itemId === row.item_id).issue,
+            planId: row.plan_id, itemId: row.item_id, requestId: request.requestId, attemptId: row.id,
+            environmentId: request.target.environmentId, executionId: admission.executionId, thread: admission.thread,
+            occurredAt: new Date().toISOString(), evidenceRefs: [], currentAttempt: true });
+        }
+      });
+    } catch (cause) { error ??= cause; }
+    if (error) throw error;
+  }
   /** Attempts whose t3 thread the relay follows: admitted, current, item running or waiting-input. */
   liveAttempts() {
     const rows = this.db.prepare("SELECT * FROM coordination_attempt WHERE tenant=? AND owner=? AND state='admitted' ORDER BY rowid").all(this.tenant, this.owner);
@@ -272,7 +386,7 @@ export class ExecutionCoordinator extends Coordinator {
     for (const row of rows) {
       let snapshot;
       try { ({ snapshot } = this.item(row.item_id)); } catch (error) { if (error.code === 'Forbidden' || error.code === 'NotFound') continue; throw error; }
-      if (snapshot.currentAttemptId !== row.id || !liveStates.has(snapshot.state)) continue;
+      if (snapshot.agentRun?.runtime === 'cloudflare' || snapshot.currentAttemptId !== row.id || !liveStates.has(snapshot.state)) continue;
       const admission = JSON.parse(row.admission);
       live.push({ itemId: row.item_id, attemptId: row.id, target: JSON.parse(row.request).target, thread: admission.thread, state: snapshot.state, promptId: snapshot.pendingInput?.promptId ?? null });
     }
@@ -356,11 +470,23 @@ export class ExecutionCoordinator extends Coordinator {
       .run(canonical(receipt), receipt.sequence, this.tenant, attempt.id);
     const { snapshot, definition } = this.item(attempt.item_id);
     const source = receipt.sourceSnapshot;
+    // For a sandbox patch the commit identifies the input, never a published CI head.
+    const refs = commit => snapshot.agentRun?.runtime === 'cloudflare'
+      ? receipt.evidenceRefs : evidenceWithCommit(receipt.evidenceRefs, commit);
+    if (snapshot.agentRun && snapshot.currentAttemptId === attempt.id) {
+      const manifest = this.runManifest(attempt.id);
+      snapshot.agentRun.checkpoint = receipt.outcome;
+      snapshot.agentRun.evidence = {
+        subject: { subject: manifest.source.subject, revision: source.commitSha, digest: 'sha256:' + source.treeDigest },
+        producer: { provider: manifest.runtime, tenantId: this.tenant, workspaceId: this.tenant, kind: 'execution', id: receipt.executionId },
+        assertionKind: 'execution-' + receipt.outcome, observedAt: receipt.occurredAt,
+      };
+    }
     this.issueEffect(attempt.id, `execution-${receipt.outcome}`, { issue: definition.items.find(item => item.itemId === attempt.item_id).issue, planId: attempt.plan_id, itemId: attempt.item_id, requestId: attempt.request_id, attemptId: attempt.id,
       environmentId: receipt.environmentId, executionId: receipt.executionId, thread: receipt.thread, commitSha: source.commitSha, treeDigest: source.treeDigest, dirty: source.dirty, patchArtifactRef: source.patchArtifactRef ?? null,
       occurredAt: receipt.occurredAt, evidenceRefs: receipt.evidenceRefs, currentAttempt: snapshot.currentAttemptId === attempt.id });
     if (snapshot.currentAttemptId === attempt.id && snapshot.state === 'cancelling') {
-      const next = this.finishCancel(snapshot, { evidenceRefs: evidenceWithCommit(receipt.evidenceRefs, source.commitSha) });
+      const next = this.finishCancel(snapshot, { evidenceRefs: refs(source.commitSha) });
       const op = JSON.parse(this.db.prepare('SELECT receipt FROM coordination_operation WHERE tenant=? AND id=?').get(this.tenant, attempt.operation_id).receipt);
       this.db.prepare('UPDATE coordination_operation SET receipt=? WHERE tenant=? AND id=?').run(canonical({ ...op, state: receipt.outcome, resourceVersion: next.resourceVersion }), this.tenant, attempt.operation_id);
     } else if (snapshot.currentAttemptId === attempt.id) {
@@ -368,7 +494,7 @@ export class ExecutionCoordinator extends Coordinator {
       const state = receipt.outcome === 'succeeded' ? (completeAtExecution ? 'completed' : 'validating') : receipt.outcome;
       // BOB-82: a succeeded attempt that must reach review, merge or production gets a release.
       const release = receipt.outcome === 'succeeded' && !completeAtExecution ? openRelease(this, { attempt, request, receipt, definition }) : null;
-      const next = { ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state, release, achievedMilestones: receipt.outcome === 'succeeded' ? ['execution-succeeded'] : [], evidenceRefs: evidenceWithCommit(receipt.evidenceRefs, release?.headSha ?? source.commitSha) };
+      const next = { ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state, release, achievedMilestones: receipt.outcome === 'succeeded' ? ['execution-succeeded'] : [], evidenceRefs: refs(release?.headSha ?? source.commitSha) };
       this.storeSnapshot(next, randomUUID());
       const op = JSON.parse(this.db.prepare('SELECT receipt FROM coordination_operation WHERE tenant=? AND id=?').get(this.tenant, attempt.operation_id).receipt);
       this.db.prepare('UPDATE coordination_operation SET receipt=? WHERE tenant=? AND id=?').run(canonical({ ...op, state: receipt.outcome, resourceVersion: next.resourceVersion }), this.tenant, attempt.operation_id);
@@ -396,7 +522,7 @@ export class ExecutionCoordinator extends Coordinator {
   dispatchable(attempt) {
     return this.plan(attempt.plan_id).state === 'active' || this.item(attempt.item_id).snapshot.state === 'cancelling';
   }
-  async dispatchOne(port, { now = Date.now(), leaseMs = 60000, admit } = {}) {
+  async dispatchOne(port, { now = Date.now(), leaseMs = 60000, admit, verifyRun } = {}) {
     if (!Number.isSafeInteger(now) || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000) fail('InvalidRequest', 'Invalid dispatch lease', 400);
     // Optional admission gate (BOB-76 budget governor): asked only before a
     // NEW submission. Recovering an unknown or dispatching attempt never waits,
@@ -418,8 +544,10 @@ export class ExecutionCoordinator extends Coordinator {
     });
     if (!attempt) return { dispatched: false };
     const request = JSON.parse(attempt.request);
+    const manifest = this.runManifest(attempt.id);
     let admission;
     try {
+      port.checkBinding?.(request, manifest);
       const cancelling = this.item(attempt.item_id).snapshot.state === 'cancelling';
       if (!cancelling) await port.requireCapabilities(request);
       if (attempt.state !== 'queued') admission = await port.find(request);
@@ -432,7 +560,31 @@ export class ExecutionCoordinator extends Coordinator {
         this.readyDependents(attempt.plan_id);
         return { dispatched: false, attemptId: attempt.id, state: 'cancelled' };
       });
-      if (!admission) admission = await port.submit(request);
+      if (!admission && (manifest || this.context.agentSdlc !== undefined)) {
+        try {
+          if (!manifest) fail('Forbidden', 'Unreviewed assignment', 403);
+          await verifyBeforeSubmit(this, request, manifest, verifyRun);
+        } catch (error) {
+          return this.transaction(() => {
+            const current = this.attempt(attempt.id);
+            if (current.lease_owner !== token) return { dispatched: false, state: 'lease-lost' };
+            this.db.prepare('UPDATE coordination_attempt SET state=?,lease_owner=NULL,lease_until=? WHERE tenant=? AND id=?')
+              .run(attempt.state === 'queued' && this.item(attempt.item_id).snapshot.state !== 'cancelling' ? 'queued' : 'unknown',
+                now + leaseMs, this.tenant, attempt.id);
+            const { snapshot } = this.item(attempt.item_id);
+            if (snapshot.agentRun && snapshot.agentRun.checkpoint !== 'authorization-held') {
+              snapshot.agentRun.checkpoint = 'authorization-held';
+              this.storeSnapshot({ ...snapshot, resourceVersion: snapshot.resourceVersion + 1 }, randomUUID());
+            }
+            return { dispatched: false, attemptId: attempt.id, state: 'authorization-held',
+              error: { code: error.code ?? 'Unavailable', message: 'Cannot verify approved assignment' } };
+          });
+        }
+        const current = this.attempt(attempt.id);
+        if (current.lease_owner !== token || this.item(attempt.item_id).snapshot.state === 'cancelling' ||
+            !this.dispatchable(current)) return { dispatched: false, state: 'deferred' };
+      }
+      if (!admission) admission = await port.submit(request, manifest);
       if (!validators.get('SubmitExecution')(request) || !outputValidators.get('SubmitExecution')(admission)) fail('TargetMismatch', 'Admission does not match the ForgeC schema');
       if (admission.requestId !== request.requestId || admission.attemptId !== request.attemptId || canonical(admission.target) !== canonical(request.target) || admission.thread.environmentId !== request.target.environmentId || admission.thread.projectId !== request.target.projectId) fail('TargetMismatch', 'Environment admission identity mismatch');
     } catch (error) {
@@ -449,6 +601,7 @@ export class ExecutionCoordinator extends Coordinator {
       if (current.lease_owner !== token || current.state === 'terminal') return { dispatched: false, attemptId: attempt.id, state: 'lease-lost' };
       this.db.prepare("UPDATE coordination_attempt SET state='admitted',admission=?,lease_owner=NULL,lease_until=NULL WHERE tenant=? AND id=?").run(canonical(admission), this.tenant, attempt.id);
       const { snapshot } = this.item(attempt.item_id);
+      if (snapshot.agentRun) snapshot.agentRun.checkpoint = 'admitted';
       this.storeSnapshot({ ...snapshot, resourceVersion: snapshot.resourceVersion + 1, state: snapshot.state === 'cancelling' ? 'cancelling' : 'running', execution: admission }, randomUUID());
       const operation = JSON.parse(this.db.prepare('SELECT receipt FROM coordination_operation WHERE tenant=? AND id=?').get(this.tenant, attempt.operation_id).receipt);
       this.db.prepare('UPDATE coordination_operation SET receipt=? WHERE tenant=? AND id=?').run(canonical({ ...operation, state: 'running' }), this.tenant, attempt.operation_id);

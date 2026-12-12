@@ -6,7 +6,7 @@ import { Linking, Modal, Pressable, ScrollView, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boardProjectView, controlRoomFeed, ciMeter, createBeatLog, desks as deskCards, feedStatus, floorScene, floorSummary, hud, liveCiPhases, projectBoard, shippedToday, visibleFloorIds } from "@bob/arcade";
 import type { AttemptDetailLike, BoardRow, Desk, Hud } from "@bob/arcade";
-import { coordinatedIssueIds, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
+import { agentRunLabel, coordinatedIssueIds, issueAttention, issueCommands, rows, RELEASE_STAGE_PRESENTATION, STATE_PRESENTATION } from "@bob/sdlc-view";
 import type { CommandOption, Confirmation, EdgeView, Scope, TrackedIssue } from "@bob/sdlc-view";
 
 import { attentionEntries, bannerFor, firstQuestion, releaseReason } from "~/features/sdlc/attention-model";
@@ -126,6 +126,9 @@ function ItemPanel({ view, itemId, onClose, onOpenItem }: { view: EdgeView; item
         {release ? ` · ${release}` : ""}
       </Text>
       <Text style={{ color: colors.muted, fontSize: 12 }}>{STATE_PRESENTATION[row.item.state].hint}</Text>
+      {row.item.agentRun ? (
+        <Text style={{ color: colors.secondaryForeground, fontSize: 13 }}>{agentRunLabel(row.item.agentRun)}</Text>
+      ) : null}
       {question ? <Text style={{ color: colors.foreground, fontSize: 14 }}>“{question}”</Text> : null}
       {reason ? <Text style={{ color: ATTENTION_COLOR[row.attention], fontSize: 13 }}>{reason}</Text> : null}
       {onOpenItem ? (

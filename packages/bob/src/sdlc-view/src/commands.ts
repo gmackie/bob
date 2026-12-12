@@ -56,7 +56,7 @@ export type CommandInput =
   /** Move a Kanbanger issue (by UUID) to a workflow state; the coordinator picks the team's state for `target`. */
   | { operation: "SetIssueState"; input: { issueId: string; target: IssueTarget } }
   /** Hand an issue to an agent: a one-item plan for it, started. Only for issues marked dispatchable. */
-  | { operation: "DispatchIssue"; input: { issueId: string } };
+  | { operation: "DispatchIssue"; input: { issueId: string; runtime?: "t3" | "cloudflare"; expectedVersion?: number } };
 
 export function tierOf(command: CommandInput): Tier {
   switch (command.operation) {
@@ -220,11 +220,15 @@ export function issueCommands(issue: TrackedIssue, coordinated = false): Command
   const out: CommandOption[] = [];
   const at = issueTargetOf(issue);
   if (issue.dispatchable && !coordinated && issue.state.type !== "completed" && issue.state.type !== "canceled") {
-    const command: CommandInput = { operation: "DispatchIssue", input: { issueId: issue.id } };
-    out.push({ label: "Dispatch to an agent", tier: tierOf(command), command });
+    for (const runtime of issue.runtimes ?? [undefined]) {
+      const input = { issueId: issue.id, ...(runtime && { runtime, expectedVersion: issue.updatedAt }) };
+      const command: CommandInput = { operation: "DispatchIssue", input };
+      const label = runtime === "t3" ? "Run with T3 Code" : runtime === "cloudflare" ? "Run with Cloudflare Pi" : "Dispatch to an agent";
+      out.push({ label, tier: tierOf(command), command });
+    }
   }
   for (const target of ISSUE_TARGETS) {
-    if (target === at) continue;
+    if (target === at || (issue.runtimes !== undefined && target === "done")) continue;
     const command: CommandInput = { operation: "SetIssueState", input: { issueId: issue.id, target } };
     out.push({ label: `Move to ${ISSUE_TARGET_LABEL[target]}`, tier: tierOf(command), command, destructive: target === "canceled" });
   }
@@ -271,7 +275,11 @@ export function parseCommandInput(operation: unknown, input: unknown): CommandIn
       return isUuid(input.issueId) && (ISSUE_TARGETS as readonly string[]).includes(input.target as string)
         ? { operation, input: { issueId: input.issueId, target: input.target as IssueTarget } } : null;
     case "DispatchIssue":
-      return isUuid(input.issueId) ? { operation, input: { issueId: input.issueId } } : null;
+      if (!isUuid(input.issueId)) return null;
+      if (input.runtime === undefined && input.expectedVersion === undefined) return { operation, input: { issueId: input.issueId } };
+      if ((input.runtime !== "t3" && input.runtime !== "cloudflare") || typeof input.expectedVersion !== "number" ||
+          !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) return null;
+      return { operation, input: { issueId: input.issueId, runtime: input.runtime, expectedVersion: input.expectedVersion } };
     default:
       return null;
   }

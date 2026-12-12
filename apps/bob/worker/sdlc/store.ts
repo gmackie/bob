@@ -55,8 +55,15 @@ const isDefinitionItem = (d: unknown) =>
 const isPlan = (p: unknown) =>
   isRecord(p) && isId(p.planId) && isSeq(p.resourceVersion) && PLAN_STATE_SET.has(p.state as string) &&
   isRecord(p.definition) && Array.isArray(p.definition.items) && p.definition.items.every(isDefinitionItem) && Array.isArray(p.definition.dependencies);
+const isAgentRun = (run: unknown) =>
+  isRecord(run) && (run.runtime === "t3" || run.runtime === "cloudflare") &&
+  typeof run.manifestDigest === "string" && /^sha256:[a-f0-9]{64}$/.test(run.manifestDigest) &&
+  [run.revision, run.executionProfileId, run.profileRevision].every(isId) &&
+  (run.checkpoint == null || isId(run.checkpoint)) &&
+  [run.inputTokens, run.outputTokens].every(n => n == null || isSeq(n));
 const isItem = (i: unknown) =>
-  isRecord(i) && isId(i.itemId) && isId(i.planId) && isSeq(i.resourceVersion) && ITEM_STATE_SET.has(i.state as string);
+  isRecord(i) && isId(i.itemId) && isId(i.planId) && isSeq(i.resourceVersion) && ITEM_STATE_SET.has(i.state as string) &&
+  (i.agentRun == null || (isAgentRun(i.agentRun) && Array.isArray(i.evidenceRefs) && i.evidenceRefs.every(isId)));
 
 /**
  * An issue url is shown as a link, so only http(s) is kept. Any other value is removed

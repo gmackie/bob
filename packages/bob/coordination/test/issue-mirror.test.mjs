@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Coordinator } from '../runtime/coordinator.mjs';
+import { canonical, Coordinator } from '../runtime/coordinator.mjs';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { dispatchBranch, edgeExporter, loadEdgeConfig, parseCommandInput, pickWorkflowState, RELAYED_OPERATIONS } from '../runtime/edge.mjs';
 import { DONE_WINDOW_MS, forgejoPrReader, issueMirror, MAX_ISSUES_PER_BATCH, MIRROR_FULL_SYNC_MS, MIRROR_INTERVAL_MS, parseIssuesConfig, PR_REFRESH_MS, prLinkOf, trackedIssueOf } from '../runtime/issue-mirror.mjs';
@@ -46,7 +47,7 @@ function fakeKanbanger(nodes) {
   return k;
 }
 
-function mirrorFixture(t, { nodes = [], readPr, forgejo = FORGEJO, reply } = {}) {
+function mirrorFixture(t, { context = policy, nodes = [], readPr, forgejo = FORGEJO, reply } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-mirror-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const posts = [];
@@ -59,7 +60,7 @@ function mirrorFixture(t, { nodes = [], readPr, forgejo = FORGEJO, reply } = {})
     return Response.json(reply ? reply(body) : { accepted: true, stored: body.upserts.length, removed: 0 });
   };
   const logs = [];
-  const mirror = issueMirror({ kanbanger, policy, endpoint: ENDPOINT, token: TOKEN, checkpoint: join(dir, 'edge.sqlite'), forgejo, readPr, fetch, now: () => clock, log: line => logs.push(line) });
+  const mirror = issueMirror({ kanbanger, policy: context, endpoint: ENDPOINT, token: TOKEN, checkpoint: join(dir, 'edge.sqlite'), forgejo, readPr, fetch, now: () => clock, log: line => logs.push(line) });
   t.after(() => mirror.close());
   return { mirror, kanbanger, posts, logs, tick: ms => { clock += ms; }, get now() { return clock; } };
 }
@@ -442,4 +443,274 @@ test('DispatchIssue refuses without a dispatch profile, outside the policy, or f
     assert.equal(f.results()[id]?.error?.code, code, id);
   }
   assert.equal(f.coordinator.db.prepare('SELECT COUNT(*) AS n FROM coordination_plan').get().n, 0);
+});
+
+const cloudTarget = { ...target, environmentId: 'cloudflare-bob' };
+const baseRevision = 'f'.repeat(40);
+const revision = 'rev-1';
+const instructions = 'Collapse empty stations.';
+const intentText = JSON.stringify({ instructions, criteria: [{ id: 'floor', text: 'The empty floor is hidden.' }] });
+const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
+const grant = {
+  issueId: uuid(1), projectId: BOB.id, teamId: TEAM.key, expectedVersion: String(T0 - 60_000),
+  documentId: 'intent-1', revision, digest: sha256(intentText), approvalRefs: ['decision-1'],
+  expiresAt: '2099-01-01T00:00:00Z', baseRevision, nonGoals: ['Release to production'],
+  routes: [
+    { runtime: 't3', target, executionProfileId: 'bob-claude', profileRevision: 'v1' },
+    { runtime: 'cloudflare', target: cloudTarget, executionProfileId: 'pi-bob', profileRevision: 'v4' },
+  ],
+};
+function managed(t, authorization = grant) {
+  const context = { ...policy, targets: [target, cloudTarget], agentSdlc: [authorization] };
+  const f = exporterFixture(t, { Klass: ExecutionCoordinator, context });
+  const kanbanger = fakeIssueKanbanger();
+  kanbanger.readIntent = async () => intentText;
+  const forge = { defaultBranch: async () => 'master', branchHead: async () => baseRevision };
+  let clock = T0;
+  const exporter = edgeExporter({ ...f.options, now: () => clock, commands: { operations: ['DispatchIssue'], coordinator: f.coordinator },
+    issues: { kanbanger, dispatch: { executionProfileId: 'legacy' }, forge } });
+  t.after(() => exporter.close());
+  return { ...f, context, kanbanger, forge, async dispatch(id, input) {
+    clock += 60000;
+    f.queue([command(id, 'DispatchIssue', { issueId: uuid(1), expectedVersion: T0 - 60_000, ...input })]);
+    await exporter.flush(); await exporter.flush();
+    return f.results()[id];
+  } };
+}
+
+test('a reviewed issue offers both runtimes and pins the exact intent to the selected target', async t => {
+  for (const route of grant.routes) {
+    const f = managed(t);
+    assert.deepEqual(trackedIssueOf(node(1), f.context).runtimes, ['t3', 'cloudflare']);
+    const result = await f.dispatch('issue-start', { runtime: route.runtime });
+    assert.equal(result?.ok, true, JSON.stringify(result));
+    const { snapshot, definition } = f.coordinator.item(result.operation.resourceId);
+    const request = JSON.parse(f.coordinator.attempt(snapshot.currentAttemptId).request);
+    assert.deepEqual(request.target, route.target);
+    assert.equal(request.executionProfileId, route.executionProfileId);
+    assert.deepEqual(request.work.acceptanceCriteria, ['The empty floor is hidden.']);
+    assert.match(request.work.instructions, /Collapse empty stations/);
+    assert.equal(definition.items[0].completionTarget, 'execution');
+    assert.equal(snapshot.agentRun.runtime, route.runtime);
+    assert.equal(snapshot.agentRun.revision, revision);
+    const saved = f.coordinator.runManifest(request.attemptId);
+    assert.equal(saved.intent.planningOwner, 'kanbanger');
+    assert.deepEqual(saved.intent.taskRefs, [{ id: uuid(1), expectedVersion: String(T0 - 60_000) }]);
+    assert.equal(saved.intent.subjectPins[0].digest, grant.digest);
+    assert.equal(saved.intent.acceptedCriteria[0].revision, revision);
+    assert.equal(saved.intent.contextManifestDigest, request.issueSnapshotRef);
+    assert.equal(saved.actor.id, 'bob-user-1');
+    assert.equal(saved.profileRevision, route.profileRevision);
+    assert.equal(saved.source.revision, baseRevision);
+    assert.equal(saved.runtime, route.runtime);
+    assert.equal(snapshot.agentRun.workLink.from.id, request.attemptId);
+    assert.equal(snapshot.agentRun.workLink.to.id, uuid(1));
+    assert.equal(snapshot.agentRun.workLink.relation, 'implements');
+    assert.equal(snapshot.agentRun.workLink.visibility, 'private');
+    assert.equal(f.coordinator.call('GetItem', { contractVersion: '1', resourceId: request.itemId }).item.agentRun.manifestDigest, sha256(canonical(saved)));
+    assert.equal((await f.dispatch('issue-start', { runtime: route.runtime })).operation.operationId, result.operation.operationId);
+    assert.equal(f.coordinator.db.prepare('SELECT count(*) n FROM coordination_attempt').get().n, 1);
+  }
+});
+
+test('unapproved, changed, expired and ambiguous assignments have no coordination effects', async t => {
+  const cases = [
+    [{ ...grant, approvalRefs: [] }, {}, 'Forbidden'],
+    [{ ...grant, expiresAt: '2000-01-01T00:00:00Z' }, {}, 'Forbidden'],
+    [{ ...grant, routes: [grant.routes[0]] }, {}, 'Forbidden'],
+    [{ ...grant, digest: sha256('superseded') }, {}, 'VersionConflict'],
+    [{ ...grant, baseRevision: 'b'.repeat(40) }, {}, 'VersionConflict'],
+    [grant, { expectedVersion: T0 }, 'VersionConflict'],
+    [grant, { runtime: 'unknown' }, 'InvalidRequest'],
+    [grant, { runtime: undefined, expectedVersion: undefined }, 'Forbidden'],
+  ];
+  for (const [authorization, input, code] of cases) {
+    const f = managed(t, authorization);
+    const result = await f.dispatch('refuse', { runtime: 'cloudflare', ...input });
+    assert.equal(result?.error?.code, code, JSON.stringify(result));
+    assert.equal(f.coordinator.db.prepare('SELECT COUNT(*) n FROM coordination_plan').get().n, 0);
+  }
+});
+
+test('a worker rechecks the intent and git head before first submission, even after a restart', async t => {
+  const f = managed(t);
+  const result = await f.dispatch('run', { runtime: 'cloudflare' });
+  assert.ok(result?.ok);
+  const run = new ExecutionCoordinator({ database: join(f.dir, 'coordination.sqlite'), context: f.context });
+  t.after(() => run.close());
+  let submits = 0;
+  const port = { requireCapabilities: async () => {}, submit: async () => { submits++; } };
+  f.kanbanger.readIntent = async () => 'changed';
+  const outcome = await run.dispatchOne(port, { verifyRun: { kanbanger: f.kanbanger, forge: f.forge } });
+  assert.equal(outcome.state, 'authorization-held');
+  assert.equal(submits, 0);
+  assert.equal(run.item(result.operation.resourceId).snapshot.state, 'reserved');
+});
+
+test('Cloudflare admission recovers by request ID and accepts only its own evidence', async t => {
+  const f = managed(t);
+  const result = await f.dispatch('run', { runtime: 'cloudflare' });
+  const c = f.coordinator;
+  const opts = { verifyRun: { kanbanger: f.kanbanger, forge: f.forge } };
+  let admission, request, submits = 0;
+  const port = {
+    requireCapabilities: async () => {}, find: async () => admission,
+    submit: async r => {
+      submits++; request = r;
+      admission = { contractVersion: '1', attemptId: r.attemptId, requestId: r.requestId, executionId: 'ex',
+        target: r.target, thread: { environmentId: r.target.environmentId, projectId: 'bob', threadId: 'pi' } };
+      throw new Error('lost response');
+    },
+  };
+  assert.equal((await c.dispatchOne(port, { ...opts, now: 0 })).state, 'unknown');
+  assert.equal((await c.dispatchOne(port, { ...opts, now: 70000 })).dispatched, true);
+  assert.equal(submits, 1);
+  assert.deepEqual(c.liveAttempts(), []);
+  const status = { attemptId: request.attemptId, executionId: 'ex', checkpoint: 'verifying', inputTokens: 32, outputTokens: 8 };
+  port.status = async () => status;
+  await c.syncCloudflare(port);
+  const item = () => c.item(result.operation.resourceId).snapshot;
+  assert.equal(item().agentRun.inputTokens, 32);
+  assert.equal(item().agentRun.checkpoint, 'verifying');
+  status.checkpoint = 'succeeded';
+  status.receipt = { contractVersion: '1', attemptId: 'wrong', executionId: 'ex', eventId: 'event1', sequence: 1,
+    environmentId: 'cloudflare-bob', thread: admission.thread, occurredAt: new Date().toISOString(), outcome: 'succeeded',
+    sourceSnapshot: { repository: target.repository, commitSha: baseRevision, dirty: true, treeDigest: 'd'.repeat(64),
+      patchArtifactRef: 'patch:' + 'a'.repeat(64) }, evidenceRefs: ['verification:' + 'b'.repeat(64), 'patch:' + 'a'.repeat(64)] };
+  await assert.rejects(c.syncCloudflare(port), { code: 'ReceiptConflict' });
+  assert.equal(item().state, 'running');
+  status.receipt.attemptId = request.attemptId;
+  await c.syncCloudflare(port);
+  assert.equal(item().state, 'completed');
+  assert.equal(item().agentRun.checkpoint, 'succeeded');
+  assert.equal(item().release, null);
+  assert.ok(item().evidenceRefs.includes('patch:' + 'a'.repeat(64)));
+  assert.equal(item().agentRun.evidence.subject.revision, baseRevision);
+  assert.equal(item().agentRun.evidence.subject.digest, 'sha256:' + 'd'.repeat(64));
+  assert.equal(item().agentRun.evidence.producer.id, 'ex');
+  assert.equal(item().agentRun.evidence.assertionKind, 'execution-succeeded');
+  assert.equal(c.db.prepare('SELECT count(*) n FROM coordination_issue_effect').get().n, 1);
+});
+
+test('T3 managed dispatch keeps its own thread, blocks a concurrent runtime, and replays across source changes', async t => {
+  const f = managed(t);
+  const result = await f.dispatch('first', { runtime: 't3' });
+  const c = f.coordinator;
+  const { executionPort } = await import('../runtime/execution-port.mjs');
+  const { outputValidators } = await import('../runtime/coordinator.mjs');
+  const { attemptId } = JSON.parse(c.attempt(c.item(result.operation.resourceId).snapshot.currentAttemptId).request);
+  const calls = [];
+  const port = executionPort({ bindings: [{ target, baseUrl: 'https://t3.test', authToken: 'private',
+    runtime: 't3', workspaceId: policy.workspaceId, profiles: { 'bob-claude': 'v1' } }],
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push(url);
+      if (url.endsWith('/capabilities/query')) return Response.json({ contractVersion: '1', operations: ['SubmitExecution', 'FindExecution'],
+        executionProfiles: ['bob-claude'], validationProfiles: [], eventResume: true, durableExecutionAdmission: true });
+      assert.equal(init.headers.Authorization, 'Bearer private');
+      assert.equal(body.attemptId, attemptId);
+      assert.ok(!init.body.includes('approvalRefs'));
+      return Response.json({ contractVersion: '1', requestId: body.requestId, attemptId, executionId: 'exec',
+        thread: { environmentId: target.environmentId, projectId: target.projectId, threadId: 'thread-1' }, target });
+    } });
+  const second = await f.dispatch('second', { runtime: 'cloudflare' });
+  assert.equal(second.error.code, 'CapacityUnavailable');
+  assert.equal(c.db.prepare('SELECT count(*) n FROM coordination_plan').get().n, 1);
+  const sent = await c.dispatchOne(port, { verifyRun: { kanbanger: f.kanbanger, forge: f.forge } });
+  assert.ok(sent.dispatched, JSON.stringify(sent));
+  assert.equal(c.liveAttempts()[0].thread.threadId, 'thread-1');
+  assert.equal(calls.length, 2);
+  f.kanbanger.mirrorIssue = async () => null;
+  assert.equal((await f.dispatch('first', { runtime: 't3' })).operation.operationId, result.operation.operationId);
+  const get = c.call('GetItem', { contractVersion: '1', resourceId: result.operation.resourceId });
+  assert.ok(outputValidators.get('GetItem')(get), JSON.stringify(outputValidators.get('GetItem').errors));
+});
+
+test('managed runs cannot be marked accepted by a manual Done command in Bob', async t => {
+  const f = managed(t);
+  const exporter = edgeExporter({ ...f.options, checkpoint: join(f.dir, 'accept.sqlite'),
+    commands: { operations: ['SetIssueState'], coordinator: f.coordinator }, issues: { kanbanger: f.kanbanger } });
+  t.after(() => exporter.close());
+  f.queue([command('mark', 'SetIssueState', { issueId: uuid(1), target: 'done' })]);
+  await exporter.flush(); await exporter.flush();
+  assert.equal(f.results().mark.error?.code, 'Forbidden');
+  assert.equal(f.kanbanger.calls.filter(([op]) => op === 'update').length, 0);
+});
+
+test('cancellation during revalidation cannot start a Cloudflare execution', async t => {
+  const f = managed(t);
+  const result = await f.dispatch('race', { runtime: 'cloudflare' });
+  const c = f.coordinator;
+  const item = () => c.item(result.operation.resourceId).snapshot;
+  f.kanbanger.readIntent = async () => {
+    c.call('CancelItem', { contractVersion: '1', commandId: 'stop', itemId: item().itemId,
+      expectedVersion: item().resourceVersion }, { idempotencyKey: 'stop' });
+    return intentText;
+  };
+  let submitted = 0;
+  const port = { requireCapabilities: async () => {}, submit: async () => { submitted++; }, find: async () => null };
+  const opts = { now: 1, verifyRun: { kanbanger: f.kanbanger, forge: f.forge } };
+  await c.dispatchOne(port, opts);
+  await c.dispatchOne(port, { ...opts, now: 70000 });
+  assert.equal(submitted, 0);
+  assert.equal(item().state, 'cancelled');
+});
+
+test('a revoked operator grant prevents dispatch without a worker restart', async t => {
+  const f = managed(t);
+  const result = await f.dispatch('run', { runtime: 't3' });
+  let submissions = 0;
+  const port = { requireCapabilities: async () => {}, submit: async () => { submissions++; } };
+  const outcome = await f.coordinator.dispatchOne(port, { verifyRun: {
+    kanbanger: f.kanbanger, forge: f.forge, readPolicy: () => ({ ...f.context, agentSdlc: [] }),
+  } });
+  assert.equal(submissions, 0);
+  assert.equal(outcome.state, 'authorization-held');
+  assert.equal(f.coordinator.item(result.operation.resourceId).snapshot.agentRun.checkpoint, 'authorization-held');
+});
+
+test('Cloudflare cancellation during checkout records no fictitious source, retries keep the original manifest', async t => {
+  const f = managed(t);
+  const c = f.coordinator;
+  const result = await f.dispatch('run', { runtime: 'cloudflare' });
+  const item = () => c.item(result.operation.resourceId).snapshot;
+  const port = {
+    requireCapabilities: async () => {},
+    submit: async r => ({ contractVersion: '1', attemptId: r.attemptId, requestId: r.requestId, executionId: 'exec',
+      target: r.target, thread: { environmentId: r.target.environmentId, projectId: 'bob', threadId: 'pi' } }),
+    status: async (request, admission, manifest, cancelling) => {
+      assert.equal(cancelling, true);
+      return { attemptId: request.attemptId, executionId: admission.executionId, checkpoint: 'cancelled',
+        inputTokens: 0, outputTokens: 0, failure: 'cancelled' };
+    },
+  };
+  const sent = await c.dispatchOne(port, { verifyRun: { kanbanger: f.kanbanger, forge: f.forge } });
+  const previousAttemptId = sent.attemptId;
+  const cancel = c.call('CancelItem', { contractVersion: '1', commandId: 'stop', itemId: item().itemId,
+    expectedVersion: item().resourceVersion }, { idempotencyKey: 'stop' });
+  assert.equal(cancel.state, 'accepted');
+  await c.syncCloudflare(port);
+  assert.equal(item().state, 'cancelled');
+  assert.deepEqual(item().evidenceRefs, []);
+  c.call('RetryItem', { contractVersion: '1', commandId: 'retry', itemId: item().itemId,
+    previousAttemptId, expectedVersion: item().resourceVersion, reason: 'retry' }, { idempotencyKey: 'retry' });
+  assert.notEqual(item().currentAttemptId, previousAttemptId);
+  assert.deepEqual(c.runManifest(item().currentAttemptId), c.runManifest(previousAttemptId));
+  assert.equal(item().agentRun.checkpoint, 'reserved');
+});
+
+test('policy-only changes update the issue mirror while retaining the Kanbanger timestamp', async t => {
+  const context = { ...policy, targets: [target, cloudTarget], agentSdlc: [grant] };
+  const f = mirrorFixture(t, { nodes: [node(1)], context });
+  await f.mirror.step();
+  const first = f.posts[0].upserts[0];
+  assert.deepEqual(first.runtimes, ['t3', 'cloudflare']);
+  context.agentSdlc = [];
+  f.mirror.refresh(uuid(1));
+  await f.mirror.step();
+  const revoked = f.posts.at(-1).upserts[0];
+  assert.ok(revoked.version > first.version);
+  assert.equal(revoked.updatedAt, first.updatedAt);
+  assert.equal(revoked.dispatchable, false);
+  assert.deepEqual(revoked.runtimes, []);
 });

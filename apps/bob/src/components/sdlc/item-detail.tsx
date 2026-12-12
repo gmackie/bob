@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { MILESTONE_LABEL, MILESTONES, safeHref, STATE_PRESENTATION, type Row } from "@bob/sdlc-view";
+import { agentRunLabel, MILESTONE_LABEL, MILESTONES, safeHref, STATE_PRESENTATION, type Row } from "@bob/sdlc-view";
 
 import { cn } from "@gmacko/core/ui";
 
@@ -43,6 +43,12 @@ export function ItemDetail({ row, onClose, onOpenPlan, actions, attempt }: { row
           {presentation.hint && <span className="text-xs text-muted-foreground">{presentation.hint}</span>}
         </dd>
 
+        {item.agentRun && (
+          <>
+            <dt className="text-muted-foreground">Agent run</dt>
+            <dd className="break-all" title={item.agentRun.manifestDigest}>{agentRunLabel(item.agentRun)}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Milestones</dt>
         <dd className="flex flex-wrap gap-1.5">
           {MILESTONES.map((m) => {
@@ -67,7 +73,7 @@ export function ItemDetail({ row, onClose, onOpenPlan, actions, attempt }: { row
 
         {!attempt && (
           <>
-            <dt className="text-muted-foreground">T3 thread</dt>
+            <dt className="text-muted-foreground">{item.agentRun?.runtime === "cloudflare" ? "Pi session" : "T3 thread"}</dt>
             <dd className="font-mono text-xs break-all">
               {thread ? (
                 <>
@@ -90,6 +96,13 @@ export function ItemDetail({ row, onClose, onOpenPlan, actions, attempt }: { row
         </dd>
       </dl>
 
+      {item.agentRun && (
+        <details className="mt-4 text-xs">
+          <summary className="cursor-pointer">Manifest and evidence</summary>
+          <div className="mt-1 break-all font-mono">{item.agentRun.manifestDigest}</div>
+          {item.evidenceRefs.map(ref => <div key={ref} className="break-all font-mono">{ref}</div>)}
+        </details>
+      )}
       {item.release && <ReleaseSection release={item.release} />}
 
       <button

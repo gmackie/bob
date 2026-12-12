@@ -207,7 +207,7 @@ export default function SdlcPage() {
                   onClose={() => setItemId(null)}
                   onOpenPlan={() => setPlanId(selectedRow.plan.planId)}
                   attempt={
-                    selectedRow.item.execution ? (
+                    selectedRow.item.execution && selectedRow.item.agentRun?.runtime !== "cloudflare" ? (
                       <AttemptView
                         item={selectedRow.item}
                         attempt={attempt}

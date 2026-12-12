@@ -121,3 +121,19 @@ describe("issue commands", () => {
     expect(issueCommands(issue({ state: { name: "Done", type: "completed" } })).map((o) => o.label)).toEqual(["Move to Todo", "Move to In Progress", "Move to In Review", "Move to Canceled"]);
   });
 });
+
+it("keeps the runtime and Kanbanger revision through both issue actions and command validation", () => {
+  const managed = parseTrackedIssue({ ...issue(), runtimes: ["t3", "cloudflare"] })!;
+  const dispatches = issueCommands(managed).filter((o) => o.command.operation === "DispatchIssue");
+  expect(issueCommands(managed).some(o => o.label === "Move to Done")).toBe(false);
+  expect(dispatches.map((o) => o.label)).toEqual(["Run with T3 Code", "Run with Cloudflare Pi"]);
+  for (const [index, runtime] of ["t3", "cloudflare"].entries()) {
+    const input = { issueId: UUID, runtime, expectedVersion: 1000 };
+    expect(dispatches[index]?.command).toEqual({ operation: "DispatchIssue", input });
+    expect(parseCommandInput("DispatchIssue", input)).toEqual(dispatches[index]?.command);
+  }
+  expect(parseCommandInput("DispatchIssue", { issueId: UUID, runtime: "other" })).toBeNull();
+  expect(parseCommandInput("DispatchIssue", { issueId: UUID, runtime: "cloudflare" })).toBeNull();
+  expect(parseTrackedIssue({ ...issue(), runtimes: ["fake"] })).toBeNull();
+  expect(issueCommands(managed, true).some((o) => o.command.operation === "DispatchIssue")).toBe(false);
+});

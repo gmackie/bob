@@ -134,3 +134,11 @@ export resource CoordinationRelease @tenant {
   updatedAt : datetime
   list by owner, stage, nextCheckAt
 }
+
+/// Immutable, principal-scoped assignment. Only its projection crosses the edge.
+export resource CoordinationRun @tenant {
+  id : id
+  owner : text length 1..128
+  manifest : json
+  list by owner
+}

@@ -1,3 +1,4 @@
+import { currentPolicy, resolveRun } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -56,7 +57,10 @@ export function parseCommandInput(operation, input) {
     case 'SetIssueState':
       return isUuid(input.issueId) && ISSUE_TARGETS.includes(input.target) ? { issueId: input.issueId, target: input.target } : null;
     case 'DispatchIssue':
-      return isUuid(input.issueId) ? { issueId: input.issueId } : null;
+      if (!isUuid(input.issueId)) return null;
+      if (input.runtime === undefined && input.expectedVersion === undefined) return { issueId: input.issueId };
+      if (!['t3', 'cloudflare'].includes(input.runtime) || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) return null;
+      return { issueId: input.issueId, runtime: input.runtime, expectedVersion: input.expectedVersion };
     default:
       return null;
   }
@@ -227,6 +231,10 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
   async function setIssueState(commandId, { issueId, target }) {
     const kanbanger = issues.kanbanger;
     const issue = await kanbanger.resolveIssue(issueId);
+    if (principal.context.agentSdlc !== undefined && (target === 'done' || issue.id !== issueId ||
+        policyProjectFor(principal.context, issue)?.workspaceId !== principal.context.workspaceId)) {
+      return failure(commandId, 'Forbidden', 'Managed completion requires independent acceptance in Kanbanger');
+    }
     const state = pickWorkflowState(await kanbanger.workflowStates(issue.team.id), target);
     if (!state) return failure(commandId, 'IssueStateUnavailable', `The issue's team has no state for ${target}`, false);
     // Already there (a retry after it applied, or a stale screen): no second write or comment.
@@ -243,24 +251,36 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
    * all under the edge principal (so Kanbanger issue admission applies). Every id derives from
    * the commandId, so a re-delivered command replays instead of creating a second plan.
    */
-  async function dispatchIssue(commandId, { issueId }, actor) {
+  async function dispatchIssue(commandId, { issueId, runtime, expectedVersion }, actor) {
     const { kanbanger, dispatch, forge } = issues;
-    if (!dispatch) return failure(commandId, 'NotSupported', 'Dispatch is not configured on this coordinator (edge.json issues.dispatch)', false);
+    const policy = principal.context;
+    const managed = policy.agentSdlc !== undefined;
+    const h = createHash('sha256').update(commandId).digest('hex').slice(0, 24);
+    const replay = principal.replayRun?.(h, { issueId, expectedVersion, runtime, actor });
+    if (replay) return { commandId, ok: true, operation: replay };
+    if (runtime && !managed) return failure(commandId, 'Forbidden', 'Runtime selection requires a reviewed assignment');
+    if (!managed && !dispatch) return failure(commandId, 'NotSupported', 'Dispatch is not configured on this coordinator (edge.json issues.dispatch)', false);
     if (!forge) return failure(commandId, 'NotSupported', 'Dispatch needs the worker --release config to read the base revision', false);
     const node = await kanbanger.mirrorIssue(issueId);
     if (!node) return failure(commandId, 'IssueNotFound', 'Kanbanger issue not found', false);
     if (['completed', 'canceled'].includes(node.state?.type)) return failure(commandId, 'InvalidTransition', 'The issue is already closed', false);
-    const policy = principal.context;
     const project = policyProjectFor(policy, node);
     if (!project) return failure(commandId, 'Forbidden', "The issue's project is outside the coordinator policy", false);
-    const target = (policy.targets ?? []).find(t => t.repository?.integrationId === 'forgegraph');
     const repositories = { ...(policy.release?.repositories ?? {}), ...(issues.repositories ?? {}) };
+    const itemId = `issue-${node.identifier}-${h.slice(0, 12)}`;
+    const issueRef = { integrationId: 'kanbanger', workspaceId: project.workspaceId, teamId: project.teamId, projectId: project.projectId, issueId: node.id, identifier: node.identifier };
+    if (managed) {
+      if (node.id !== issueId || project.workspaceId !== policy.workspaceId) return failure(commandId, 'Forbidden', 'Issue identity mismatch');
+      const run = await resolveRun({ policy: currentPolicy(principal, issues.readPolicy), node, runtime, expectedVersion, actor, kanbanger, forge, repositories });
+      const operation = await principal.assignRun({ ...run, h, itemId, issue: issueRef, actor,
+        branch: dispatchBranch(node.identifier, node.title) + '-' + h.slice(0, 8) });
+      issues.mirror?.refresh(issueId);
+      return { commandId, ok: true, operation };
+    }
+    const target = (policy.targets ?? []).find(t => t.repository?.integrationId === 'forgegraph');
     const repo = target && (dispatch.repository ?? repositories[target.repository.repositoryId] ?? (target.repository.repositoryId.includes('/') ? target.repository.repositoryId : null));
     if (!target || !repo) return failure(commandId, 'NotSupported', 'No ForgeGraph target with a known repository in the coordinator policy', false);
-    const h = createHash('sha256').update(commandId).digest('hex').slice(0, 24);
-    const itemId = `issue-${node.identifier}-${h.slice(0, 12)}`;
     const issueSnapshotRef = `kanbanger:${node.identifier}:${h.slice(0, 12)}`;
-    const issueRef = { integrationId: 'kanbanger', workspaceId: project.workspaceId, teamId: project.teamId, projectId: project.projectId, issueId: node.id, identifier: node.identifier };
     const admit = (name, body, key) => (principal.admit ?? principal.call).call(principal, name, { contractVersion: '1', ...body }, { idempotencyKey: key, actor });
     const created = await admit('CreatePlan', { commandId: `dispatch-${h}-create`, plan: { items: [{ itemId, issue: issueRef, target, issueSnapshotRef, completionTarget: 'production' }], dependencies: [], concurrencyLimit: 1 } }, `dispatch-${h}-create`);
     const planId = created.resourceId;

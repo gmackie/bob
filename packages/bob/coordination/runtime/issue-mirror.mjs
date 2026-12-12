@@ -1,3 +1,4 @@
+import { offeredRuntimes } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 /**
@@ -76,13 +77,15 @@ export function trackedIssueOf(node, policy) {
   if (node.archivedAt) return null;
   const type = node.state?.type;
   const updatedAt = ms(node.updatedAt);
+  const runtimes = policy?.agentSdlc === undefined ? undefined : offeredRuntimes(policy, node);
   if (!STATE_TYPES.has(type) || typeof node.state?.name !== 'string' || updatedAt === null) return null;
   return {
     id: node.id, key: node.identifier, title: clip(typeof node.title === 'string' ? node.title : '', TITLE_MAX), url: httpsOrNull(node.url),
     state: { name: clip(node.state.name, 100), type },
     project: node.project?.id ? { id: node.project.id, name: clip(typeof node.project.name === 'string' ? node.project.name : '', 100) } : null,
     team: typeof node.team?.key === 'string' ? node.team.key.slice(0, 20) : null,
-    updatedAt, pr: null, dispatchable: dispatchableUnder(policy, node), version: updatedAt,
+    updatedAt, pr: null, dispatchable: dispatchableUnder(policy, node) && (runtimes === undefined || runtimes.length > 0),
+    ...(runtimes && { runtimes }), version: updatedAt,
   };
 }
 
@@ -189,7 +192,18 @@ export function issueMirror({ kanbanger, policy, endpoint, token, checkpoint, fo
 
   /** Posts the issues whose version moved, ≤ MAX_ISSUES_PER_BATCH per request, then `complete` when given. */
   async function deliver(issues, complete) {
-    const changed = issues.filter(issue => (sentRow(issue.id)?.version ?? -1) < issue.version);
+    const changed = issues.filter(issue => {
+      const row = sentRow(issue.id);
+      if (!row || row.version < issue.version) return true;
+      const old = JSON.parse(row.issue);
+      if (old.updatedAt > issue.updatedAt) return false;
+      if (old.dispatchable !== issue.dispatchable || JSON.stringify(old.runtimes) !== JSON.stringify(issue.runtimes)
+          || issue.updatedAt > old.updatedAt) {
+        issue.version = row.version + 1;
+        return true;
+      }
+      return false;
+    });
     for (let i = 0; i < changed.length; i += MAX_ISSUES_PER_BATCH) {
       const chunk = changed.slice(i, i + MAX_ISSUES_PER_BATCH);
       await post({ contractVersion: '1', upserts: chunk });

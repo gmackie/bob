@@ -48,8 +48,9 @@ export interface TrackedIssue {
   pr: TrackedPr | null;
   /** The coordinator's policy admits this issue's project, so "Dispatch to an agent" can run. */
   dispatchable: boolean;
+  runtimes?: Array<"t3" | "cloudflare">;
   /**
-   * Monotonic per issue, set by the mirror: max(updatedAt, pr.checkedAt). A copy with a lower
+   * Monotonic per issue, set by the mirror: at least max(updatedAt, pr.checkedAt), also bumped for changed runtime choices. A copy with a lower
    * version never replaces a higher one (edge and clients both apply this).
    */
   version: number;
@@ -104,6 +105,9 @@ export function parseTrackedIssue(raw: unknown): TrackedIssue | null {
   if (!isRecord(raw) || !isId(raw.id) || typeof raw.key !== "string" || !/^[A-Z][A-Z0-9]{0,19}-\d{1,9}$/.test(raw.key)) return null;
   if (typeof raw.title !== "string" || !isRecord(raw.state) || typeof raw.state.name !== "string" || raw.state.name.length > 100) return null;
   if (!(ISSUE_STATE_TYPES as readonly string[]).includes(raw.state.type as string)) return null;
+  const runtimes = raw.runtimes;
+  if (runtimes !== undefined && (!Array.isArray(runtimes) || runtimes.length > 2 ||
+      new Set(runtimes).size !== runtimes.length || !runtimes.every(r => r === "t3" || r === "cloudflare"))) return null;
   if (!isTime(raw.updatedAt) || !isTime(raw.version) || typeof raw.dispatchable !== "boolean") return null;
   let project: TrackedIssue["project"] = null;
   if (raw.project !== null && raw.project !== undefined) {
@@ -116,7 +120,7 @@ export function parseTrackedIssue(raw: unknown): TrackedIssue | null {
   return {
     id: raw.id, key: raw.key, title: clip(raw.title, TITLE_MAX), url: httpsOrNull(raw.url),
     state: { name: raw.state.name, type: raw.state.type as IssueStateType }, project, team: (raw.team as string | null | undefined) ?? null,
-    updatedAt: raw.updatedAt, pr, dispatchable: raw.dispatchable, version: raw.version,
+    updatedAt: raw.updatedAt, pr, ...(runtimes && { runtimes }), dispatchable: raw.dispatchable, version: raw.version,
   };
 }
 

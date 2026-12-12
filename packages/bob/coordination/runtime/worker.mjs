@@ -72,21 +72,27 @@ async function stepMirror(mirror, state, log) {
 /** tail: an optional tail relay (tail.mjs); it runs its own ~1 s loop beside dispatch and stops with it. */
 /** mirror: an optional Kanbanger issue mirror (issue-mirror.mjs); stepped every loop, self-paced. */
 /** release: optional { forge, policy } (BOB-82); each loop advances due releases after the Kanbanger drain. */
-export async function runWorker({ coordinator, port, kanbanger, flightdeck, edge, tail, release, mirror, intervalMs = 5000, signal, log = line => console.log(JSON.stringify(line)), random = Math.random, inProgressStateName, drainLimit = 10, admit }) {
+export async function runWorker({ coordinator, port, kanbanger, readPolicy, flightdeck, edge, tail, release, mirror, intervalMs = 5000, signal, log = line => console.log(JSON.stringify(line)), random = Math.random, inProgressStateName, drainLimit = 10, admit }) {
   if (!Number.isInteger(intervalMs) || intervalMs < 10 || intervalMs > 3600000) throw new Error('Invalid interval');
   const relay = tail?.run({ signal }).catch(() => {});
   let failures = 0; const analytics = exporterState(), edgeState = exporterState(), mirrorState = exporterState();
-  let mirrorPass;
+  let mirrorPass, cloudPass;
   log({ at: new Date().toISOString(), step: 'start', intervalMs });
   while (!signal?.aborted) {
     let worked = false, failed = false;
     try {
-      const result = await coordinator.dispatchOne(port, admit ? { admit } : {});
+      const result = await coordinator.dispatchOne(port, { admit, verifyRun: { kanbanger, readPolicy, forge: release?.forge, repositories: release?.policy.repositories } });
       const outcome = result.dispatched ? 'dispatched' : result.state ?? 'idle';
       if (result.error) failed = true;
       worked = Boolean(result.attemptId);
       log({ at: new Date().toISOString(), step: 'dispatch', outcome, ...(result.attemptId ? { attemptId: result.attemptId } : {}), ...(result.error ? { error: errorOf(result.error) } : {}) });
     } catch (error) { failed = true; log({ at: new Date().toISOString(), step: 'dispatch', outcome: 'error', error: errorOf(error) }); }
+    // Keep a single poll in flight alongside edge heartbeats and T3 dispatch.
+    if (port.status && !cloudPass && !signal?.aborted) {
+      cloudPass = coordinator.syncCloudflare(port)
+        .catch(error => log({ at: new Date().toISOString(), step: 'cloudflare', outcome: 'error', code: error.code ?? 'Unavailable' }))
+        .finally(() => { cloudPass = undefined; });
+    }
     if (kanbanger) {
       try {
         const summary = await drainIssueEffects(coordinator, kanbanger, { limit: drainLimit, random, ...(inProgressStateName ? { inProgressStateName } : {}) });
@@ -118,7 +124,7 @@ export async function runWorker({ coordinator, port, kanbanger, flightdeck, edge
     try { await sleep(delay, undefined, { signal }); } catch { break; }
   }
   tail?.close();
-  await Promise.all([relay, mirrorPass]);
+  await Promise.all([relay, mirrorPass, cloudPass]);
   log({ at: new Date().toISOString(), step: 'stop', outcome: 'stopped' });
 }
 
@@ -131,7 +137,8 @@ async function main() {
   const kanbanger = kanbangerClient(config);
   const bindings = JSON.parse(readFileSync(values.bindings, 'utf8'));
   const port = executionPort({ bindings });
-  const coordinator = new ExecutionCoordinator({ database: values.database, context: JSON.parse(readFileSync(values.context, 'utf8')) });
+  const readPolicy = () => JSON.parse(readFileSync(values.context, 'utf8'));
+  const coordinator = new ExecutionCoordinator({ database: values.database, context: readPolicy() });
   let flightdeck;
   if (values.flightdeck) {
     try { flightdeck = flightdeckExporter({ coordinator, ...loadFlightdeckConfig(values.flightdeck) }); }
@@ -149,12 +156,12 @@ async function main() {
       const edgeConfig = loadEdgeConfig(values.edge);
       // The edge principal: the worker's trusted context, the configured relayed-operation
       // allowlist, its own connection, and the same Kanbanger issue admission as HTTP.
-      if (edgeConfig.commands) edgePrincipal = new ExecutionCoordinator({ database: values.database, context: JSON.parse(readFileSync(values.context, 'utf8')), issueResolver: kanbangerIssueResolver(kanbanger) });
+      if (edgeConfig.commands) edgePrincipal = new ExecutionCoordinator({ database: values.database, context: coordinator.context, issueResolver: kanbangerIssueResolver(kanbanger) });
       const { tail: tailConfig, issues: issuesConfig, ...exporterConfig } = edgeConfig;
       // BOB-99: the Kanbanger issue mirror (Forgejo PR join through the release config's
       // token) and the issue commands, when edge.json has an `issues` block.
       if (issuesConfig) mirror = issueMirror({ kanbanger, policy: coordinator.context, endpoint: edgeConfig.endpoint, token: edgeConfig.token, checkpoint: edgeConfig.checkpoint, forgejo: releaseConfig ? { instanceUrl: releaseConfig.forgejo.instanceUrl, token: releaseConfig.forgejo.token } : null, intervalMs: issuesConfig.intervalMs, fullSyncMs: issuesConfig.fullSyncMs });
-      const issues = issuesConfig ? { kanbanger, mirror, ...(issuesConfig.dispatch ? { dispatch: issuesConfig.dispatch } : {}), ...(release ? { forge: release.forge, repositories: release.policy.repositories } : {}) } : undefined;
+      const issues = issuesConfig ? { readPolicy, kanbanger, mirror, ...(issuesConfig.dispatch ? { dispatch: issuesConfig.dispatch } : {}), ...(release ? { forge: release.forge, repositories: release.policy.repositories } : {}) } : undefined;
       edge = edgeExporter({ coordinator, ...exporterConfig, ...(edgeConfig.commands ? { commands: { ...edgeConfig.commands, coordinator: edgePrincipal } } : {}), ...(issues ? { issues } : {}) });
       // BOB-80 tail relay: same edge token, the worker's environment bindings and coordinator.
       if (tailConfig) tail = tailRelay({ coordinator, bindings, edge: { endpoint: edgeConfig.endpoint, token: edgeConfig.token }, postIntervalMs: tailConfig.postIntervalMs });
@@ -172,7 +179,7 @@ async function main() {
     if (typeof budget.url !== 'string' || typeof budget.token !== 'string') throw Object.assign(new Error('Invalid budget configuration'), { code: 'InvalidRequest' });
     admit = budgetAdmission({ url: budget.url, token: budget.token, log: line => console.log(JSON.stringify(line)) });
   }
-  try { await runWorker({ coordinator, port, kanbanger, flightdeck, edge, tail, release, mirror, intervalMs, signal: controller.signal, inProgressStateName: config.inProgressStateName, admit }); }
+  try { await runWorker({ coordinator, port, kanbanger, readPolicy, flightdeck, edge, tail, release, mirror, intervalMs, signal: controller.signal, inProgressStateName: config.inProgressStateName, admit }); }
   finally { flightdeck?.close(); tail?.close(); edge?.close(); mirror?.close(); edgePrincipal?.close(); coordinator.close(); }
 }
 
