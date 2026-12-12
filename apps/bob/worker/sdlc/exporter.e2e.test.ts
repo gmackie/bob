@@ -17,7 +17,7 @@ const { Coordinator } = await import(/* @vite-ignore */ new URL("coordinator.mjs
 const { edgeExporter } = await import(/* @vite-ignore */ new URL("edge.mjs", runtime).href);
 const { issueMirror, MIRROR_INTERVAL_MS } = await import(/* @vite-ignore */ new URL("issue-mirror.mjs", runtime).href);
 
-const target = { environmentId: "hetzner-bob", projectId: "bob", repository: { integrationId: "forgegraph", repositoryId: "bob" } };
+const target = { environmentId: "hetzner-bob", projectId: "bob", repository: { integrationId: "github", repositoryId: "gmackie/bob" } };
 const project = { integrationId: "kanbanger", workspaceId: "gmacko", teamId: "GMA", projectId: "bob" };
 const context = { workspaceId: "gmacko", actorId: "graham", targets: [target], issueProjects: [project] };
 const TOKEN = "t".repeat(40), ENDPOINT = "https://bob.test/api/sdlc/ingest";
@@ -118,8 +118,9 @@ describe("coordinator exporter → SDLC edge", { timeout: 15_000 }, () => {
       title: "Tracked pull request",
       state: { type: "started", name: "In progress" },
       updatedAt: new Date(1).toISOString(),
+      team: { key: project.teamId },
       project: { id: "bob", name: "Bob" },
-      attachments: { nodes: [{ url: "https://git.forgegraf.com/gmackie/bob/pulls/123" }] },
+      attachments: { nodes: [{ url: "https://github.com/gmackie/bob/pull/123" }] },
     };
     const mirror = issueMirror({
       kanbanger: {
@@ -129,7 +130,7 @@ describe("coordinator exporter → SDLC edge", { timeout: 15_000 }, () => {
       endpoint: ENDPOINT,
       token: TOKEN,
       checkpoint: join(dir, "issues.sqlite"),
-      forgejo: { instanceUrl: "https://git.forgegraf.com" },
+      github: { token: TOKEN },
       readPr: async () => ({ state: "open", checks, headSha: "a".repeat(40) }),
       now: () => clock,
       fetch: async (_url: string, request: { body: string }) => {
@@ -142,7 +143,9 @@ describe("coordinator exporter → SDLC edge", { timeout: 15_000 }, () => {
     cleanups.push(() => { mirror.close(); rmSync(dir, { recursive: true, force: true }); });
     await mirror.step();
     const before = f.client.view;
-    expect(before.issues.tracked?.pr?.checks).toBe("pending");
+    expect(before.issues.tracked?.pr).toMatchObject({
+      url: "https://github.com/gmackie/bob/pull/123", checks: "pending",
+    });
     checks = "success";
     clock += MIRROR_INTERVAL_MS;
     await mirror.step();
