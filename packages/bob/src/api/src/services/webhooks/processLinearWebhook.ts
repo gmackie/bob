@@ -304,9 +304,11 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
     owner.userId,
   );
 
-  if (!project.automationSettings.autoDispatch) {
+  // Preserve tracker intake during the handoff, but never enqueue a second
+  // executor alongside the coordinator. This value comes from the runtime.
+  if (process.env.BOB_AUTOMATION_OWNER !== "legacy" || !project.automationSettings.autoDispatch) {
     console.log(
-      `[linear-webhook] ${payload.data.identifier} tracked for project ${project.key} (autoDispatch off — not dispatched)`,
+      `[linear-webhook] ${payload.data.identifier} tracked for project ${project.key} (automatic dispatch disabled)`,
     );
     return;
   }

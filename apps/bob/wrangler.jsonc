@@ -53,6 +53,9 @@
     // Public dispatch API gate (see handlers/publicApi.ts). Enables
     // POST /api/v1/dispatch so external services (gentrellis research) can
     // create OODA-runner task branches. Flip to "false" to close the endpoint.
+    // Keep the current owner until the coordinated handoff in docs/BOB-136.md.
+    // "paused" blocks the legacy scheduled drivers and tracker auto-dispatch.
+    "BOB_AUTOMATION_OWNER": "legacy",
     "BOB_OODA_DISPATCH_ENABLED": "true",
     "BOB_AUTO_DRAIN_ENABLED": "true",
     "BOB_AUTO_DRAIN_CONCURRENCY": "4",
