@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./openapi/bob.json": "./openapi/bob.json",
-    "./query": "./src/query.ts"
+    "./query": "./src/query.ts",
+    "./documents": "./src/document-library.ts"
   },
   "scripts": {
     "test": "vitest run",

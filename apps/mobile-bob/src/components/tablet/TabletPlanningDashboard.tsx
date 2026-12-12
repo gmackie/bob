@@ -19,6 +19,7 @@ import type {
 } from "~/features/tablet/planning-dashboard";
 import type { TabletShellMode } from "~/features/tablet/shell";
 import type { GatewaySession } from "~/hooks/use-gateway";
+import { MobilePlanningDocuments, PlanningDocumentsButton } from "./DocumentLibrary";
 import { EmptyState } from "~/components/ui";
 import { buildMobilePlanningSessionRequest } from "~/features/planning/mobile-actions";
 import { getMobileProjectQueryRefreshOptions } from "~/features/planning/project-status";
@@ -118,6 +119,7 @@ function getCreatedSessionId(value: unknown): string {
 
 export function TabletPlanningDashboard({
   sessions,
+  onOpenWorkItem,
   onOpenPlanningSession,
   onOpenSummaryTarget,
   onOpenNavigationAction,
@@ -128,6 +130,7 @@ export function TabletPlanningDashboard({
   isEmbeddedInShell = false,
 }: {
   sessions: GatewaySession[];
+  onOpenWorkItem?: (id: string) => void;
   onOpenPlanningSession: (sessionId: string) => void;
   onOpenSummaryTarget?: (target: TabletPlanningSummaryTarget) => void;
   onOpenNavigationAction?: (
@@ -139,6 +142,7 @@ export function TabletPlanningDashboard({
   onComposerOpenChange?: (open: boolean) => void;
   isEmbeddedInShell?: boolean;
 }) {
+  const [documentsOpen, setDocumentsOpen] = useState(false);
   const { width } = useWindowDimensions();
   const searchParams = useLocalSearchParams<{ filter?: string }>();
   const queryClient = useQueryClient();
@@ -257,6 +261,17 @@ export function TabletPlanningDashboard({
     }
   };
 
+  if (documentsOpen && workspace) {
+    return (
+      <MobilePlanningDocuments
+        key={workspace.id}
+        workspaceId={workspace.id}
+        close={() => setDocumentsOpen(false)}
+        onOpenWorkItem={onOpenWorkItem}
+      />
+    );
+  }
+
   return (
     <ScrollView
       className="flex-1"
@@ -344,6 +359,10 @@ export function TabletPlanningDashboard({
               </Pressable>
             </View>
           </View>
+
+          {workspace && (
+            <PlanningDocumentsButton onPress={() => setDocumentsOpen(true)} />
+          )}
 
           {isComposerOpen ? (
             <View

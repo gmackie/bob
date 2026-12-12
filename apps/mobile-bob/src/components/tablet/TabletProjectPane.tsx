@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { MobilePlanningDocuments, PlanningDocumentsButton } from "~/components/tablet/DocumentLibrary";
 import {
   ActivityIndicator,
   Pressable,
@@ -47,6 +48,7 @@ export function TabletProjectPane({
   projectId: string;
   onOpenWorkItem?: (workItemId: string, view?: MobileWorkItemEntryView) => void;
 }) {
+  const [documentsOpen, setDocumentsOpen] = useState(false);
   const queryClient = useQueryClient();
   const projectQuery = useQuery(
     rpc("project.get").queryOptions(
@@ -115,6 +117,19 @@ export function TabletProjectPane({
     workspaceId: project.workspaceId,
   });
 
+  const linked = project.planningProvider === "linear" && !!project.linearProjectId;
+  if (documentsOpen && linked) {
+    return (
+      <MobilePlanningDocuments
+        key={projectId}
+        workspaceId={project.workspaceId}
+        projectId={projectId}
+        close={() => setDocumentsOpen(false)}
+        onOpenWorkItem={onOpenWorkItem}
+      />
+    );
+  }
+
   return (
     <ScrollView
       className="flex-1"
@@ -136,6 +151,7 @@ export function TabletProjectPane({
         </View>
         <Badge variant="accent">{project.status.replace(/_/g, " ")}</Badge>
       </View>
+      {linked && <PlanningDocumentsButton onPress={() => setDocumentsOpen(true)} />}
 
       <View className="mt-6 flex-row gap-3">
         <Metric label="Issues" value={counts.issues} />

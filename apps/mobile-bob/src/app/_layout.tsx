@@ -383,6 +383,7 @@ function MainPane({
     return (
       <TabletPlanningDashboard
         sessions={gateway.sessions}
+        onOpenWorkItem={onOpenWorkItem}
         onOpenPlanningSession={onOpenPlanningSession}
         onOpenSummaryTarget={onOpenPlanningSummaryTarget}
         onOpenNavigationAction={onOpenPlanningNavigationAction}

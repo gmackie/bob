@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import { PlanningRpc } from "../groups/planning.js";
 
 describe("PlanningRpc — 7B-4C Task 7 (planning.skill.* + snapshot.* + checkpoint.*)", () => {
-  it("has 73 procedures after adding daily-loop coverage", () => {
-    // 68 after Linear sync coverage; #215 added the five daily-loop
-    // procedures planning.dailyPlan.{get,list,generate,approve,close}.
-    expect(PlanningRpc.requests.size).toBe(73);
+  it("includes planning documents alongside the 73 existing procedures", () => {
+    expect(PlanningRpc.requests.size).toBe(74);
+    expect(PlanningRpc.requests.has("planning.documents")).toBe(true);
   });
 
   const skillProcedures = [

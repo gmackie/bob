@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { Badge } from "@gmacko/core/ui/badge";
 
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
+import { StartPlanningButton } from "~/components/planning/start-planning-button";
 import { NewIdeaButton } from "~/components/planning/new-idea-button";
 import { CreateWorkItemButton } from "~/components/work-items/create-work-item-button";
 import { ProjectDetailTabs } from "~/components/projects/project-detail-tabs";
@@ -60,6 +61,13 @@ export default async function ProjectPage({
     limit: 100,
   });
 
+  const linked = project.planningProvider === "linear" && !!project.linearProjectId;
+  const planningAction = linked ? (
+    <NewIdeaButton workspaceId={project.workspaceId} projectId={project.id} />
+  ) : (
+    <StartPlanningButton workspaceId={project.workspaceId} projectId={project.id} projectName={project.name} />
+  );
+
   // Find a top-level epic for the requirements tab
   const topEpic = workItems.find(
     (item) => item.kind === "epic" && !item.parentId,
@@ -107,10 +115,7 @@ export default async function ProjectPage({
           </div>
           <div className="flex items-center gap-3">
             <CreateWorkItemButton projectId={project.id} />
-            <NewIdeaButton
-              workspaceId={project.workspaceId}
-              projectId={project.id}
-            />
+            {planningAction}
             <div
               className="h-4 w-4 rounded-full"
               style={{ backgroundColor: project.color ?? "#6b7280" }}
@@ -123,6 +128,12 @@ export default async function ProjectPage({
           <span>{counts.tasks} tasks</span>
           <span>{counts.epics} epics</span>
           <span>{counts.active} active</span>
+          {linked && (
+            <Link className="text-primary hover:underline"
+              href={`/planning?workspace=${project.workspaceId}&project=${project.id}&view=documents`}>
+              Ideas, SHIPs &amp; PRDs
+            </Link>
+          )}
         </div>
       </section>
 
@@ -139,12 +150,7 @@ export default async function ProjectPage({
               frontendApps: [...capabilities.template.frontendApps],
               evidence: [...capabilities.template.evidence],
             }}
-            planningAction={
-              <NewIdeaButton
-                workspaceId={project.workspaceId}
-                projectId={project.id}
-              />
-            }
+            planningAction={planningAction}
           />
         </section>
       ) : null}

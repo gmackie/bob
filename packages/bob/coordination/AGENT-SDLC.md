@@ -4,6 +4,17 @@ Bob owns dispatch and the attempt ledger. KanBanger owns the issue and its inten
 
 The mapping follows `gmackie/agent-sdlc` revision `09c06a6d23b9e87fb5eb5a0744c1a48a08786c24`, buildout chapters 01, 03 and 04. Those chapters propose shapes. Bob keeps the wire contract in [ForgeC](src/contract.forge) and constructs the private `ExecutionIntentManifest` in [agent-sdlc.mjs](runtime/agent-sdlc.mjs). Bob uses the workspace as the tenant boundary.
 
+## Planning documents in Bob
+
+Open **Planning → Ideas, SHIPs & PRDs** on web, phone or tablet. A connected project also opens its own filtered library. The workspace needs an enabled Linear-compatible integration pointing at a KanBanger HTTPS GraphQL endpoint, a key with the appropriate read and write scopes, and references enabled in KanBanger. Sync projects and issues to make them available for linking. The integration contract was checked against KanBanger revision `62b29c1f458ea2f5325cdaba205cd6c9bd1823ee`.
+
+Bob uses the workspace integration account for changes and discussion. It exposes shared workspace documents and shared documents in connected projects. Personal and restricted documents are excluded. Bob viewers have read-only access. Use an integration account whose workspace and project access is appropriate for everyone in the Bob workspace.
+
+1. Capture an Idea with notes. The first line supplies a title if you leave it blank.
+2. Use **Draft SHIP** to describe a customer outcome or **Draft PRD** to specify requirements. Each creates a separate draft referencing the source revision. You can also start directly with either type.
+3. Use **Edit details** to choose an editorial owner and stage. **Edit content** creates a revision. **Discussion** anchors comments to that revision. Restoring an older version adds a new revision.
+4. Use **Links** to reference another document or an imported issue. To prepare a managed run, create an Intent in the issue’s project, fill in the JSON instructions and acceptance criteria, then use its document ID, current revision and SHA-256 digest in the reviewed grant below. Saving, linking and changing a stage never approve or dispatch an agent.
+
 ## Authority and limits
 
 - The current decision source is a reviewed, operator-owned grant in the worker context. Its approval references are audit identifiers. There is no live OpenApproval lookup. The authenticated Bob actor is recorded. Only enable the command channel for a principal whose users may dispatch the reviewed work.

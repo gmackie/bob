@@ -1,9 +1,10 @@
-import { PlanningRpc } from "@gmacko/bob/contracts";
+import { PlanningRpc, type DocumentRequest, type DocumentResult } from "@gmacko/bob/contracts";
 
 import type { ClientRuntime } from "./internal/runtime.js";
 import { makeInvoke, type RpcMethod } from "./internal/invoke.js";
 
 export interface PlanningClient {
+  readonly documents: (input: DocumentRequest) => Promise<DocumentResult>;
   readonly listWorkspaces: () => Promise<unknown>;
   readonly listProjects: RpcMethod;
   readonly getProject: RpcMethod;
@@ -83,6 +84,7 @@ export const makePlanningClient = (runtime: ClientRuntime): PlanningClient => {
   const invoke = makeInvoke(runtime, PlanningRpc);
 
   return {
+    documents: (input) => invoke<DocumentResult>("planning.documents", input),
     listWorkspaces: () => invoke("planning.listWorkspaces"),
     listProjects: (input) => invoke("planning.listProjects", input),
     getProject: (input) => invoke("planning.getProject", input),

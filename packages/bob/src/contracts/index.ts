@@ -75,6 +75,7 @@ export type {
 // --- RpcGroups ---
 
 export { WorkItemsRpc } from "./groups/work-items.js";
+export * from "./schemas/planning-documents.js";
 export { PlanningRpc } from "./groups/planning.js";
 export { ExternalRpc } from "./groups/external.js";
 

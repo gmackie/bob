@@ -229,6 +229,20 @@ describe("@gmacko/bob-client e2e round-trip against Effect stub server", () => {
       items: [],
     });
     await expect(client.planning.listWorkspaces()).resolves.toEqual([]);
+    await expect(
+      client.planning.documents({
+        workspaceId: "stub-ws-1",
+        op: "list",
+        kind: "ship",
+        planningStage: "ready",
+      }),
+    ).resolves.toEqual({
+      type: "library",
+      items: [],
+      projects: [],
+      nextCursor: null,
+      canWrite: false,
+    });
     await expect(client.external.webhook.list({})).resolves.toEqual([]);
     await expect(
       client.agent.run.list({ workspaceId: "stub-ws-1" }),
