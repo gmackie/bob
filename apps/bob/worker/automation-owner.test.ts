@@ -87,7 +87,7 @@ it.each(["paused", "coordinator", undefined, "legacy"])(
   (owner) => {
     const file = fileURLToPath(new URL("../../bob-execution/ops/pr-review-reaper.mjs", import.meta.url));
     const result = spawnSync(process.execPath, [file], {
-      env: { BOB_AUTOMATION_OWNER: owner, REAPER_DRY_RUN: "false" },
+      env: { NODE_ENV: "test", BOB_AUTOMATION_OWNER: owner, REAPER_DRY_RUN: "false" },
       encoding: "utf8",
     });
     if (owner === "legacy") {
