@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildReport, saveReport, loadReport, loadReportOrFailure, sendReport, settledReport } from "./ci-report.mjs";
+import { buildReport, saveReport, loadReport, loadReportOrFailure, sendReport, settledReport, verifyReport } from "./ci-report.mjs";
 
 const env = {
   CI_CHECK_SHA: "a".repeat(40), CI_CHECK_RUN_ID: "19170", CI_CHECK_ATTEMPT: "1",
@@ -159,4 +159,33 @@ test("missing credential cannot send a request", async t => {
   const endpoint = await server(t, (_, res) => { calls++; res.end("{}"); });
   await assert.rejects(sendReport(buildReport(env), { token: "", endpoint }), /FG_CI_TOKEN/);
   assert.equal(calls, 0);
+});
+
+test("Forgejo verification requires the exact branch, host, native run and successful jobs without a delivery credential", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "bob-ci-verify-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "report.json");
+  const context = { ...env, CI_SOURCE_RESULT: "success", CI_RESEARCH_RESULT: "success" };
+  await assert.rejects(verifyReport(path, context), { code: "ENOENT" });
+  await saveReport(path, buildReport(env, summary));
+  await verifyReport(path, context);
+  for (const change of [
+    { GITHUB_SERVER_URL: "https://github.com" }, { GITHUB_REPOSITORY: "someone/bob" },
+    { CI_REPORT_BRANCH: "other" }, { CI_CHECK_SHA: "b".repeat(40) }, { CI_CHECK_ATTEMPT: "2" },
+    { CI_CHECK_RUN_ID: "1" }, { GITHUB_RUN_NUMBER: "1" },
+    { CI_SOURCE_RESULT: "skipped" }, { CI_RESEARCH_RESULT: "cancelled" },
+  ]) await assert.rejects(verifyReport(path, { ...context, ...change }));
+  await saveReport(path, buildReport({ ...env, CI_LINT: "failure" }));
+  await assert.rejects(verifyReport(path, context), /did not pass/);
+});
+
+test("only a canonical Forgejo master push can use the legacy reporting credential", async () => {
+  const workflow = await readFile(new URL("../.forgejo/workflows/ci.yml", import.meta.url), "utf8");
+  const report = workflow.split("\n  report:\n")[1].split("\n  deploy:\n")[0];
+  const [verification, publication] = report.split("      - name: Publish the master push result");
+  assert.ok(verification.includes('node scripts/ci-report.mjs verify "$RUNNER_TEMP/bob-ci-report/report.json"'));
+  assert.doesNotMatch(verification, /continue-on-error: true/);
+  assert.doesNotMatch(verification, /FORGEGRAPH_TOKEN|ci-report\.mjs send/);
+  assert.ok(publication.includes("if: always() && github.server_url == 'https://git.forgegraf.com' && github.repository == 'gmackie/bob' && github.event_name == 'push' && github.ref == 'refs/heads/master'"));
+  assert.match(publication, /secrets\.FORGEGRAPH_TOKEN/);
 });

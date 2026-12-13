@@ -124,9 +124,20 @@ export async function sendReport(report, options = {}) {
   }
 }
 
+export async function verifyReport(path, env) {
+  if (env.GITHUB_SERVER_URL !== "https://git.forgegraf.com" || env.GITHUB_REPOSITORY !== "gmackie/bob") {
+    throw new Error("Expected the Bob Forgejo repository");
+  }
+  const report = await loadReport(path, env);
+  if (report.branch !== env.CI_REPORT_BRANCH) throw new Error("CI report branch mismatch");
+  if (settledReport(report, env.CI_SOURCE_RESULT, env.CI_RESEARCH_RESULT).status !== "success") {
+    throw new Error("CI report or prerequisite did not pass");
+  }
+}
+
 async function main() {
   const [command, path] = process.argv.slice(2);
-  if (!["prepare", "send"].includes(command) || !path) throw new Error("Usage: node scripts/ci-report.mjs <prepare|send> <report.json>");
+  if (!["prepare", "verify", "send"].includes(command) || !path) throw new Error("Usage: node scripts/ci-report.mjs <prepare|verify|send> <report.json>");
   if (command === "prepare") {
     let summary;
     try {
@@ -139,7 +150,10 @@ async function main() {
       console.error("Check-event summary unavailable; report will retain native outcomes only");
     }
     await saveReport(path, buildReport(process.env, summary));
-    console.log("CI report saved for independent publication");
+    console.log("CI report saved for independent verification");
+  } else if (command === "verify") {
+    await verifyReport(path, process.env);
+    console.log("Forgejo CI report verified");
   } else {
     const report = settledReport(await loadReportOrFailure(path, process.env), process.env.CI_SOURCE_RESULT, process.env.CI_RESEARCH_RESULT);
     const result = await sendReport(report, { token: process.env.FG_CI_TOKEN });

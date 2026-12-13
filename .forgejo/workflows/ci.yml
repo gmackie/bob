@@ -368,12 +368,13 @@ jobs:
           retention-days: 14
 
   report:
-    name: Publish CI report
+    name: Verify CI report
     needs: [ci, research-backend]
     if: always()
     runs-on: light
     timeout-minutes: 5
     env:
+      FG_REGISTRY_TOKEN: ""
       CI_CHECK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       CI_CHECK_RUN_ID: ${{ github.run_id }}
       CI_CHECK_ATTEMPT: ${{ github.run_attempt || '1' }}
@@ -385,17 +386,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: https://github.com/actions/download-artifact@v3
-        # A timeout can prevent upload. The publisher reports failure if the
-        # artifact is missing; it never infers success from native outcomes.
-        continue-on-error: true
+        # A missing artifact fails verification even if the native jobs passed.
         with:
           name: ci-report-${{ github.run_id }}-${{ github.run_attempt || '1' }}
-          path: ci-report
-      - name: Publish preserved result
+          path: ${{ runner.temp }}/bob-ci-report
+      - name: Verify the preserved result on Forgejo
+        run: node scripts/ci-report.mjs verify "$RUNNER_TEMP/bob-ci-report/report.json"
+      # Keep the existing production receipt feed until Runway takes ownership.
+      - name: Publish the master push result to the legacy deployment tracker
+        if: always() && github.server_url == 'https://git.forgegraf.com' && github.repository == 'gmackie/bob' && github.event_name == 'push' && github.ref == 'refs/heads/master'
         env:
           # Sourced from FORGEGRAPH_TOKEN, not FG_CI_TOKEN. Both are repo
           # Actions secrets and both are deploy-scoped, but only
@@ -406,7 +410,7 @@ jobs:
           # on `ForgeGraph CI report rejected: HTTP 401` while every real job
           # passed. One credential, provisioned and consumed.
           FG_CI_TOKEN: ${{ secrets.FORGEGRAPH_TOKEN }}
-        run: node scripts/ci-report.mjs send ci-report/report.json
+        run: node scripts/ci-report.mjs send "$RUNNER_TEMP/bob-ci-report/report.json"
 
   # Continuous deploy: ship the web app to bob.blder.bot after CI passes on master.
   #
