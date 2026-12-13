@@ -275,7 +275,7 @@ function Stations({ scene, reduced }: { scene: FloorScene; reduced: boolean }) {
         }
         return (
           <View key={s.id} pointerEvents="none">
-            <StationArt id={s.id} x={s.x} y={s.y} active={lit} color={color} reduced={reduced} />
+            <StationArt id={s.id} x={s.x} y={s.y} active={lit} color={color} reduced={reduced || !s.active} />
             <Text
               numberOfLines={1}
               // "SHIPPED 15" outgrows the phone's label column; shrink it rather than cut the count (BOB-99).
@@ -399,7 +399,7 @@ const Parcel = memo(function Parcel({
   const edge = parcel.attention === "ok" ? (selected ? "#ffffff" : "rgba(255,255,255,0.22)") : ATTENTION_COLOR[parcel.attention];
   const tone = PARCEL_TONE[parcel.tone];
   const repoColor = `hsl(${parcel.hue}, 76%, 50%)`;
-  const ciRunning = Boolean(meter?.state === "running") || parcel.stationId === "ci";
+  const ciRunning = meter ? meter.state === "running" : parcel.active && parcel.stationId === "ci";
   // A compact parcel has one line: the identifier's number.
   const detail = compact ? "" : [parcel.sublabel, parcel.age].filter(Boolean).join(" · ");
 
@@ -770,7 +770,7 @@ export function FloorView({
   meters?: Readonly<Record<string, ParcelMeter | null>>;
 }) {
   const at = useMemo(() => new Map(scene.parcels.map((p) => [p.itemId, p])), [scene.parcels]);
-  const running = scene.parcels.some((p) => p.stationId !== "queue" && p.stationId !== "shipped" && p.stationId !== "scrap" && p.stationId !== "cancelled");
+  const running = scene.stations.some((station) => station.active);
   const gap = effects.some((e) => e.kind === "static");
   const center = { x: scene.width / 2, y: scene.height / 2 };
 

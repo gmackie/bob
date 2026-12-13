@@ -2,12 +2,13 @@ import { coordinatedIssueIds, inScope, issueStation, rows } from "@bob/sdlc-view
 import type { EdgeView, Scope } from "@bob/sdlc-view";
 
 import { projectBoard } from "./board";
+import { activeOperation } from "./floor";
 
 /** Counts from the current coordinator snapshot and the connected project board. */
 export interface Hud {
   /** Items with an agent attempt running right now. */
   agents: number;
-  /** Items between admission and production (reserved … deploying). */
+  /** Started coordinator and tracker work, including reviews and merged issues. */
   inFlight: number;
   /** Items in CI. */
   ci: number;
@@ -21,7 +22,9 @@ export interface Hud {
   deploying: number;
   /** Merged work still waiting for a production result. */
   awaitingProduction: number;
-  /** Items completed in plans still on the floor. */
+  /** Open tracker issues with a merged PR and no coordinator release status. */
+  mergedIssues: number;
+  /** Items with verified production delivery in plans still on the floor. */
   shipped: number;
   failed: number;
 }
@@ -32,23 +35,27 @@ const IN_FLIGHT = new Set(["reserved", "execution-unknown", "running", "waiting-
 export function hud(view: EdgeView, scope: Scope = {}, now?: number): Hud {
   const out: Hud = {
     agents: 0, inFlight: 0, ci: 0, pendingChecks: 0, needsYou: 0, stalled: 0,
-    deploying: 0, awaitingProduction: 0, shipped: 0, failed: 0,
+    deploying: 0, awaitingProduction: 0, mergedIssues: 0, shipped: 0, failed: 0,
   };
   const itemRows = rows(view, now);
   for (const row of itemRows) {
     if (!inScope(row, scope)) continue;
     const { state: s, release } = row.item;
-    if (s === "running") out.agents++;
+    const operation = activeOperation(row);
+
+    if (operation === "agent") out.agents++;
     if (IN_FLIGHT.has(s)) out.inFlight++;
     if (s === "validating") {
       out.ci++;
-      if (row.attention === "ok" && (!release || release.stage === "checks-running")) out.pendingChecks++;
+
+      if (operation === "checks") out.pendingChecks++;
     }
     if (s === "deploying") {
       if (release?.stage === "merged") out.awaitingProduction++;
-      else if (row.attention === "ok" && (!release || release.stage === "deploying")) out.deploying++;
+      else if (operation === "deploy") out.deploying++;
     }
-    if (s === "completed") out.shipped++;
+
+    if (row.item.achievedMilestones.includes("production-verified")) out.shipped++;
     if (s === "failed") out.failed++;
     if (row.attention === "needs_human") out.needsYou++;
     if (row.attention === "stalled") out.stalled++;
@@ -65,7 +72,8 @@ export function hud(view: EdgeView, scope: Scope = {}, now?: number): Hud {
     for (const issue of Object.values(view.issues)) {
       if (!issue.project || coordinated.has(issue.id)) continue;
       const station = issueStation(issue);
-      if (station === "deploy") out.awaitingProduction++;
+
+      if (station === "deploy") out.mergedIssues++;
       if (station === "ci" && issue.pr?.checks === "pending") out.pendingChecks++;
     }
   }

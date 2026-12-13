@@ -77,10 +77,21 @@ describe("floorScene", () => {
 });
 
 describe("hud", () => {
+  it("only counts production-verified work as shipped", () => {
+    const verified: Spec = { itemId: "live", state: "completed", milestones: ["production-verified"] };
+    const done: Spec = { itemId: "done", state: "completed", milestones: ["execution-succeeded"] };
+    const mixed = viewOf(snapshot([verified, done]));
+    const box = { width: 390, height: 700 };
+
+    expect(hud(mixed).shipped).toBe(1);
+    expect(floorScene(mixed, box).stations.find(s => s.id === "shipped")?.label).toBe("Done");
+    expect(floorScene(viewOf(snapshot([verified])), box).stations.find(s => s.id === "shipped")?.label).toBe("Shipped");
+  });
+
   it("counts live items", () => {
     expect(hud(view)).toEqual({
       agents: 1, inFlight: 4, ci: 1, pendingChecks: 1, needsYou: 2, stalled: 0,
-      deploying: 0, awaitingProduction: 0, shipped: 1, failed: 1,
+      deploying: 0, awaitingProduction: 0, mergedIssues: 0, shipped: 0, failed: 1,
     });
   });
 });

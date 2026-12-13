@@ -64,12 +64,22 @@ export function controlRoomFeed(
   return result;
 }
 
-export function activeWorkHeadline({ agents, pendingChecks, deploying }: Pick<Hud, "agents" | "pendingChecks" | "deploying">) {
+type ActiveWork = Pick<Hud, "agents" | "pendingChecks" | "deploying">;
+
+export function activeWorkStatus({ agents, pendingChecks, deploying }: ActiveWork) {
+  const headline = agents ? `${agents} running agent${agents === 1 ? "" : "s"}` : "No running agents";
   const labels = [];
-  if (agents) labels.push(`${agents} agent ${agents === 1 ? "run" : "runs"}`);
-  if (pendingChecks) labels.push(`${pendingChecks} ${pendingChecks === 1 ? "item" : "items"} in CI`);
+
+  if (pendingChecks) labels.push(`${pendingChecks} ${pendingChecks === 1 ? "item" : "items"} with pending checks`);
   if (deploying) labels.push(`${deploying} deploying`);
-  return labels.join(" · ") || "No active runs";
+
+  return { headline, detail: labels.join(" · ") };
+}
+
+export function activeWorkHeadline(work: ActiveWork) {
+  const { headline, detail } = activeWorkStatus(work);
+
+  return detail ? `${headline} · ${detail}` : headline;
 }
 
 export function feedStatus(status: string, seenAt: number | null, now: number): string {

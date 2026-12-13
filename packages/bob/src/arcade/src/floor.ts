@@ -77,6 +77,8 @@ export interface FloorStationNode {
   x: number;
   y: number;
   count: number;
+  /** A coordinator operation is active, including parcels hidden by overflow. */
+  active: boolean;
   /** The worst attention among the station's items, or null when it is empty. */
   attention: Attention | null;
 }
@@ -84,6 +86,7 @@ export interface FloorStationNode {
 export interface FloorParcel {
   /** A coordinator item, or a tracked Kanbanger issue no coordinator item draws (BOB-99). */
   kind: "item" | "issue";
+  active: boolean;
   /** The item id, or for an issue its Kanbanger UUID: unique on the floor either way. */
   itemId: string;
   /** The Kanbanger issue UUID for an issue parcel, else null. */
@@ -201,6 +204,20 @@ const issueFamily = (issue: TrackedIssue) => issue.pr?.repo ?? issue.project?.na
 
 type Placed = Omit<FloorParcel, "x" | "y">;
 
+/** A board position alone does not establish that an agent, build or deployment is running. */
+export function activeOperation({ item, attention }: Row) {
+  if (item.state === "running") return "agent";
+
+  if (attention !== "ok") return null;
+  const stage = item.release?.stage;
+
+  if (item.state === "validating" && (!stage || stage === "checks-running")) return "checks";
+
+  if (item.state === "deploying" && (!stage || stage === "deploying")) return "deploy";
+
+  return null;
+}
+
 function parcelFor(row: Row, now: number | undefined): Placed {
   const stationId = stationFor(row.item.state);
   const stateLabel = STATE_PRESENTATION[row.item.state].label;
@@ -212,6 +229,7 @@ function parcelFor(row: Row, now: number | undefined): Placed {
   const needs = attention === "needs_human" ? ", needs you" : attention === "failed" ? ", failed" : attention === "stalled" ? ", stalled" : "";
   return {
     kind: "item",
+    active: activeOperation(row) !== null,
     itemId: row.item.itemId,
     issueId: null,
     label: label(row),
@@ -239,6 +257,7 @@ function issueParcelFor(issue: TrackedIssue, stationId: StationId, now: number |
   const needs = attention === "failed" ? ", failed" : attention === "stalled" ? ", stalled" : "";
   return {
     kind: "issue",
+    active: false,
     itemId: issue.id,
     issueId: issue.id,
     label: issue.key,
@@ -254,7 +273,7 @@ function issueParcelFor(issue: TrackedIssue, stationId: StationId, now: number |
     tone: TONE_OF[stationId],
     hue: hueFor(repo),
     repo,
-    accessibilityLabel: `${issue.key}, ${issue.title}, ${issue.project?.name ?? repo}, ${issue.state.name}${pr}${age ? `, untouched for ${age}` : ""}${needs}`,
+    accessibilityLabel: `${issue.key}, KanBanger issue, ${issue.title}, ${issue.project?.name ?? repo}, ${issue.state.name}${pr}${age ? `, untouched for ${age}` : ""}${needs}`,
   };
 }
 
@@ -318,15 +337,39 @@ export function floorScene(view: EdgeView, box: { width: number; height: number 
   const itemRows = rows(view, options.now).filter((r) => inScope(r, scope) && (options.projectId === undefined || r.issue.projectId === options.projectId));
   const all = itemRows.map((r) => parcelFor(r, options.now));
   disambiguate(all);
-  // Issues are de-duplicated against every coordinator item, not only those in scope.
-  const tracked = issueParcels(view, rows(view), options.projectId, options.now);
+
+  // Only coordinator items have the repository and startup identities these filters need.
+  const tracked = scope.repoKey || scope.startupId
+    ? { parcels: [], backlog: 0 }
+    : issueParcels(view, itemRows, options.projectId, options.now);
   all.push(...tracked.parcels);
 
   const byStation = new Map<StationId, Placed[]>(FLOOR_STATIONS.map((s) => [s.id, []]));
   for (const p of all) byStation.get(p.stationId)!.push(p);
   for (const list of byStation.values()) list.sort(byAttention);
 
-  const belt = FLOOR_STATIONS.filter((s) => s.kind === "belt");
+  const verified = new Set(itemRows.flatMap(({ item }) =>
+    item.achievedMilestones.includes("production-verified") ? [item.itemId] : [],
+  ));
+
+  const beltStations = FLOOR_STATIONS.filter((s) => s.kind === "belt");
+
+  const belt = beltStations.map(station => {
+    const list = byStation.get(station.id)!;
+    const hasIssues = list.some(p => p.kind === "issue");
+
+    // A mixed column must describe every parcel, including the ones behind +N.
+    if (station.id === "agents" && hasIssues) return { ...station, label: "Working" };
+
+    if (station.id === "ci" && hasIssues) return { ...station, label: "Checks" };
+
+    if (station.id === "deploy" && hasIssues)
+      return { ...station, label: list.every(p => p.kind === "issue") ? "Merged" : "Release" };
+
+    if (station.id === "shipped" && list.some(p => p.kind === "issue" || !verified.has(p.itemId))) return { ...station, label: "Done" };
+
+    return station;
+  });
   const bins = FLOOR_STATIONS.filter((s) => s.kind === "bin");
   const binsUsed = bins.some((s) => byStation.get(s.id)!.length > 0);
   const normal: FloorScene["parcel"] =
@@ -365,7 +408,7 @@ export function floorScene(view: EdgeView, box: { width: number; height: number 
       belt.forEach((s, i) => {
         const x = PAD + colW * (i + 0.5);
         const list = byStation.get(s.id)!;
-        stations.push({ id: s.id, label: s.label, kind: "belt", x, y: beltY, count: list.length, attention: worst(list) });
+        stations.push({ id: s.id, label: s.label, kind: "belt", x, y: beltY, count: list.length, active: list.some(p => p.active), attention: worst(list) });
         place(s.id, Array.from({ length: rowsFit }, (_, r) => ({ x, y: firstY + r * (parcel.h + GAP) })));
       });
     } else {
@@ -394,7 +437,7 @@ export function floorScene(view: EdgeView, box: { width: number; height: number 
         // The label and marker sit on the station's first row (or mid-band when it is empty).
         const firstY = top + grow / 2 + STATION_PAD + parcel.h / 2;
         const y = rowCount === 0 ? top + h / 2 : firstY;
-        stations.push({ id: s.id, label: s.label, kind: "belt", x: beltX, y, count: list.length, attention: worst(list) });
+        stations.push({ id: s.id, label: s.label, kind: "belt", x: beltX, y, count: list.length, active: list.some(p => p.active), attention: worst(list) });
         if (rowCount > 0) {
           const slots = Array.from({ length: rowCount * cols }, (_, k) => ({ x: firstX + (k % cols) * (parcel.w + GAP), y: firstY + Math.floor(k / cols) * pitch }));
           place(s.id, slots);
@@ -408,7 +451,7 @@ export function floorScene(view: EdgeView, box: { width: number; height: number 
     bins.forEach((s, i) => {
       const x0 = PAD + binW * i;
       const list = byStation.get(s.id)!;
-      stations.push({ id: s.id, label: s.label, kind: "bin", x: x0, y: binY, count: list.length, attention: worst(list) });
+      stations.push({ id: s.id, label: s.label, kind: "bin", x: x0, y: binY, count: list.length, active: list.some(p => p.active), attention: worst(list) });
       if (!list.length) return;
       const startX = x0 + parcel.w / 2;
       place(s.id, Array.from({ length: binCols * binRows }, (_, k) => ({ x: startX + (k % binCols) * (parcel.w + GAP), y: binY + 16 + parcel.h / 2 + Math.floor(k / binCols) * (parcel.h + GAP) })));

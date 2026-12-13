@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeWorkHeadline, createBeatLog } from "@bob/arcade";
+import { activeWorkHeadline, activeWorkStatus, createBeatLog } from "@bob/arcade";
 import { reduce } from "@bob/sdlc-view";
 import type { EdgeMessage } from "@bob/sdlc-view";
 
@@ -9,7 +9,10 @@ import { arcadeLayout, EFFECT_TTL_MS, MAX_EFFECTS, expire, step, stepAttempts } 
 
 describe("arcade overview", () => {
   it("describes active CI on the first snapshot without an event history", () => {
-    expect(activeWorkHeadline({ agents: 0, pendingChecks: 3, deploying: 0 })).toBe("3 items in CI");
+    const counts = { agents: 0, pendingChecks: 3, deploying: 0 };
+    expect(activeWorkStatus(counts)).toEqual({ headline: "No running agents", detail: "3 items with pending checks" });
+    expect(activeWorkHeadline(counts)).toBe("No running agents · 3 items with pending checks");
+    expect(activeWorkStatus({ agents: 1, pendingChecks: 0, deploying: 0 })).toEqual({ headline: "1 running agent", detail: "" });
   });
 
   it("uses the full landscape width when there is nothing needing attention", () => {

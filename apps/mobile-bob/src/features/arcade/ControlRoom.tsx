@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ImageSourcePropType } from "react-native";
 import Animated, { cancelAnimation, FadeInDown, Keyframe, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
-import { activeWorkHeadline, beatLine, beatTone, LIVE_BEAT_MS } from "@bob/arcade";
+import { activeWorkStatus, beatLine, beatTone, LIVE_BEAT_MS } from "@bob/arcade";
 import type { ControlRoomFeed, Hud } from "@bob/arcade";
 
 import { TONE_COLOR } from "./arcade-model";
@@ -66,6 +66,7 @@ export function ControlRoom({
   reduced: boolean;
   compact: boolean;
 }) {
+  const { headline, detail } = activeWorkStatus(counts);
   const tone = feed.ci && beatTone(feed.ci);
   const glow = live ? "#9bdbb9" : "#f4bf72";
   return (
@@ -76,9 +77,12 @@ export function ControlRoom({
           <Text style={[s.label, { color: glow }]}>{status}</Text>
         </View>
         {live && (
-          <Text accessibilityRole="header" style={[s.title, compact && s.smallTitle]}>
-            {activeWorkHeadline(counts)}
-          </Text>
+          <>
+            <Text accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={0.72} numberOfLines={2} style={[s.title, compact && s.smallTitle]}>
+              {headline}
+            </Text>
+            {detail ? <Text style={s.detail}>{detail}</Text> : null}
+          </>
         )}
       </View>
       <View
@@ -204,6 +208,7 @@ const s = StyleSheet.create({
     textTransform: "uppercase",
   },
   title: { color: "#fff2d5", fontSize: 28, fontWeight: "900", letterSpacing: -1, lineHeight: 34 },
+  detail: { fontSize: 13, lineHeight: 17, color: "#c8d5cf" },
   smallTitle: { fontSize: 21, lineHeight: 26, letterSpacing: -0.5 },
   activity: {
     backgroundColor: "#111b21",

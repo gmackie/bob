@@ -51,7 +51,7 @@ describe("projectBoard (BOB-99)", () => {
 
   it("shows tracked work in the HUD with no coordinator plans", () => {
     expect(hud(view, {}, NOW)).toMatchObject({
-      inFlight: 8, ci: 2, pendingChecks: 1, deploying: 0, awaitingProduction: 1, stalled: 2, failed: 1, agents: 0,
+      inFlight: 8, ci: 2, pendingChecks: 1, deploying: 0, awaitingProduction: 0, mergedIssues: 1, stalled: 2, failed: 1, agents: 0,
     });
     const project = board.rows.find(row => row.name === "EducateOS")!;
     expect(hud(boardProjectView(view, project), {}, NOW)).toMatchObject({
@@ -66,7 +66,7 @@ describe("projectBoard (BOB-99)", () => {
     ]));
     const linkedIssue = issue({ id: "iss-merged", key: "BOB-10", pr: pr("merged", "success") });
     const snapshotWithIssues = withIssues(items, [...forge, linkedIssue]);
-    expect(hud(snapshotWithIssues, {}, NOW)).toMatchObject({ deploying: 1, awaitingProduction: 2 });
+    expect(hud(snapshotWithIssues, {}, NOW)).toMatchObject({ deploying: 1, awaitingProduction: 1, mergedIssues: 1 });
   });
 
   it("sorts stale first, then active work, then name; totals the header", () => {
@@ -123,7 +123,7 @@ describe("floor with tracked issues (BOB-99)", () => {
 
   it("reads issue parcels as text by key", () => {
     const lines = floorSummary(floorScene(view, { width: 1200, height: 900 }, { now: NOW, projectId: "p-edu" }));
-    expect(lines).toEqual(["Agents: SCHO-1, SCHO-2"]);
+    expect(lines).toEqual(["Working: SCHO-1, SCHO-2"]);
   });
 
   it("leaves a view without issues exactly as before", () => {
@@ -131,5 +131,37 @@ describe("floor with tracked issues (BOB-99)", () => {
     const scene = floorScene(plain, { width: 390, height: 700 });
     expect(scene.backlog).toBe(0);
     expect(scene.parcels.map((p) => p.kind)).toEqual(["item"]);
+  });
+});
+
+describe("Arcade evidence on a tracker-only floor", () => {
+  const work = Array.from({ length: 9 }, (_, i) => issue({ key: `T3CODE-${i}` }));
+  const merged = Array.from({ length: 16 }, (_, i) => issue({ key: `M-${i}`, pr: pr("merged", null) }));
+
+  const tracker = withIssues(viewOf(snapshot([])), [
+    ...work, ...merged, issue({ key: "T3CODE-149", pr: pr("open", "pending") }),
+    ...Array.from({ length: 7 }, (_, i) => issue({ key: `R-${i}`, state: { name: "In Review", type: "started" } })),
+    issue({ key: "T3CODE-150", state: { name: "Done", type: "completed" } }),
+  ]);
+
+  it.each([390, 912])("keeps issue progress distinct from verified runs at width %i", width => {
+    const scene = floorScene(tracker, { width, height: 320 }, { now: NOW, density: "auto" });
+    const labels = Object.fromEntries(scene.stations.map(s => [s.label, s.count]));
+    expect(labels).toMatchObject({ Working: 9, Checks: 1, Review: 7, Merged: 16, Done: 1 });
+    expect(scene.stations.some(s => s.active)).toBe(false);
+    expect(hud(tracker, {}, NOW)).toMatchObject({ inFlight: 33, agents: 0, pendingChecks: 1, mergedIssues: 16, awaitingProduction: 0, deploying: 0, shipped: 0 });
+  });
+
+  it("keeps a real running attempt visible even behind issue overflow", () => {
+    const mixed = withIssues(viewOf(snapshot([{ itemId: "live", state: "running", identifier: "ZZ-1" }])), work);
+    const scene = floorScene(mixed, { width: 900, height: 320 }, { now: NOW });
+    expect(scene.stations.find(s => s.id === "agents")).toMatchObject({ label: "Working", count: 10, active: true });
+    expect(hud(mixed, {}, NOW).agents).toBe(1);
+  });
+
+  it("keeps tracker-only issues and backlog out of coordinator filters", () => {
+    const scoped = floorScene(withIssues(viewOf(snapshot([])), forge), { width: 900, height: 320 }, { scope: { repoKey: "absent" } });
+    expect(scoped.parcels).toEqual([]);
+    expect(scoped.backlog).toBe(0);
   });
 });

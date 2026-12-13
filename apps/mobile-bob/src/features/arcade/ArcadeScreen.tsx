@@ -49,11 +49,13 @@ function HudStrip({
 }) {
   const cells: [string, number | null, string][] = [
     ["Needs you", counts.needsYou, "#f5c879"],
-    ["Stalled", counts.stalled, "#ffb581"],
-    ["Awaiting production", counts.awaitingProduction, "#d8c3ff"],
+    ["Stale or stalled", counts.stalled, "#ffb581"],
+    ["Issues with merged PRs", counts.mergedIssues, "#d8c3ff"],
     ["Failed", counts.failed, "#ffac99"],
     [overview ? "Shipped today" : "Shipped today · all projects", today, "#a6e6c6"],
   ];
+
+  if (counts.awaitingProduction) cells.splice(3, 0, ["Awaiting production", counts.awaitingProduction, "#d8c3ff"]);
   if (!overview) cells.unshift(["Started", counts.inFlight, "#ffd393"]);
   return (
     <View
@@ -151,7 +153,7 @@ interface IssueActions {
   send: (option: CommandOption, confirm?: Confirmation) => void;
 }
 
-const CHECKS_TEXT = { pending: "checks running", success: "checks passed", failure: "checks failed" } as const;
+const CHECKS_TEXT = { pending: "checks pending", success: "checks passed", failure: "checks failed" } as const;
 
 function openUrl(url: string | null) {
   if (url) void Linking.openURL(url).catch(() => undefined);
@@ -178,12 +180,15 @@ function IssuePanel({ view, issue, now, actions, onClose }: { view: EdgeView; is
       </View>
       <Text style={{ color: colors.foreground, fontSize: 14 }} numberOfLines={3}>{issue.title}</Text>
       <Text style={{ color: colors.secondaryForeground, fontSize: 13 }}>
-        {issue.state.name} · {days <= 0 ? "changed today" : `untouched ${days}d`}
+        KanBanger · {issue.state.name} · {days <= 0 ? "changed today" : `untouched ${days}d`}
         {attention === "stalled" ? " · stale" : ""}
       </Text>
+      {!coordinated && (
+        <Text style={{ color: colors.muted, fontSize: 12 }}>No Bob attempt linked to this issue.</Text>
+      )}
       {pr ? (
         <Text style={{ color: pr.checks === "failure" ? ATTENTION_COLOR.failed : colors.secondaryForeground, fontSize: 13 }}>
-          PR #{pr.number} · {pr.state === "merged" ? "merged, waiting for production" : pr.state === "closed" ? "closed" : pr.checks ? CHECKS_TEXT[pr.checks] : "no checks yet"}
+          PR #{pr.number} · {pr.state === "merged" ? "merged · deployment unknown" : pr.state === "closed" ? "closed" : pr.checks ? CHECKS_TEXT[pr.checks] : "no checks yet"}
         </Text>
       ) : (
         <Text style={{ color: colors.muted, fontSize: 12 }}>No pull request linked.</Text>
