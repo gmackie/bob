@@ -54,7 +54,7 @@ function fixture(t) {
 test('the release driver binds an Atlas System to a cleared Runway deployment and the serving version',async t=>{
   const f=fixture(t);
   const base={now,timings:{pollMs:10,deployTimeoutMs:10000}};
-  const {data}=await step({stage:'merged',completionTarget:'production',repository:{integrationId:'github',repositoryId:repo},mergeSha},f.port,base);
+  const {data}=await step({stage:'merged',completionTarget:'production',repository:{integrationId:'forgejo',repositoryId:repo},mergeSha},f.port,base);
   assert.equal(data.stage,'deploying');
   const verdict=await step(data,f.port,base);
   assert.equal(verdict.effect,'production-verified');
@@ -97,7 +97,7 @@ test('no release on a crossed catalog mapping, changed flight pin, rollback or u
   f.health.configured=true;
   f.versions=[workerVersion,workerVersion,'00000000-0000-4000-8000-000000000009'];
   const result=await step({stage:'deploying',stageSince:new Date(now).toISOString(),appSlug:'runway',mergeSha,
-    repository:{integrationId:'github',repositoryId:repo}},f.port,{now});
+    repository:{integrationId:'forgejo',repositoryId:repo}},f.port,{now});
   assert.equal(result.data.stage,'deploying');
   f.tokens.flights.runway[mergeSha].subjectDigest='sha256:'+'c'.repeat(64);
   f.save();
@@ -132,7 +132,7 @@ test('Runway must bind exact plan, clearance, source, approval, environment, art
 
 test('obsolete configuration and malformed credential files cannot leak secrets or trigger requests',async t=>{
   const f=fixture(t);
-  for(const value of ['{"token":"fake-private-value",','{"forgegraph":{"token":"fake-private-value"},"github":{}}']) {
+  for(const value of ['{"github":{"token":"fake-private-value"}}','{"forgejo":{"instanceUrl":"https://github.com","token":"fake-private-value"}}','{"token":"fake-private-value",','{"forgegraph":{"token":"fake-private-value"},"forgejo":{}}']) {
     writeFileSync(f.delivery.grantsFile,value);
     assert.throws(()=>loadReleaseConfig(f.delivery.grantsFile),{message:/^Release configuration requires/});
     await assert.rejects(f.observe(),{message:'Atlas or Runway evidence unavailable or invalid'});

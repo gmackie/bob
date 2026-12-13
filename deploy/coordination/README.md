@@ -236,9 +236,9 @@ block, not a worker flag; an older release ignores it.
   title (≤160 characters), state, project, team, https URL and the PR state
   cross; no descriptions, comments or assignees. Logs carry `step: "issues"`
   with counts only. A failure backs off (to 60 s) and never stops dispatch.
-- **PR join.** The worker accepts only canonical GitHub PR attachments for a
+- **PR join.** The worker accepts only canonical Forgejo PR attachments on `https://git.forgegraf.com` for a
   repository in the trusted issue project and execution policy. It refreshes
-  GitHub PR state and exact-head checks with the configured GitHub token.
+  Forgejo PR state and checks for the exact commit with the configured Forgejo token.
   A full sync on startup clears old PR associations. Without release configuration
   the mirror has no authenticated PR reader.
 - **Release activation.** The worker reads the optional `BOB_RELEASE_CONFIG`
@@ -259,11 +259,11 @@ block, not a worker flag; an older release ignores it.
 - **Legacy `DispatchIssue`** `{ issueId }` runs only with `issues.dispatch` (and
   `--release`, for the base revision): for an issue whose team and project are
   one of the context's `issueProjects`, it creates a one-item plan (target: the
-  context's unambiguous `github` target; completion `production`), starts it and
+  context's unambiguous `forgejo` target; completion `production`), starts it and
   requests its first execution with `dispatch.executionProfileId`, the default
   branch's head as base and branch `bob/<KEY>-<slug>`; the issue description
   is the instructions. Every id derives from the commandId, so a re-delivered
-  command replays. `dispatch.repository` (`owner/repo`) narrows the allowed GitHub targets.
+  command replays. `dispatch.repository` (`owner/repo`) narrows the allowed Forgejo targets.
   Opaque IDs require an explicit repository mapping. Without `dispatch` it
   answers `NotSupported`.
 - Both commands also need to be listed in `commands.operations`.

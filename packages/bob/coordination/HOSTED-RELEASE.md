@@ -2,6 +2,9 @@
 
 [BOB-133](https://tasks.gmac.io/gmacko/issue/BOB-133) changes the coordinator worker.
 [The wider cutover inventory](../../../docs/BOB-133-cutover.md) covers other writers.
+GitHub is reserved for PRs from other agents. Only canonical Forgejo PRs at
+`https://git.forgegraf.com/owner/repo/pulls/number` can advance this release driver.
+The coordinator ignores GitHub attachments and rejects GitHub release credentials.
 No database migration is required. Existing legacy repository identities are
 rejected. Reconcile their outstanding commands on the original host before switching.
 
@@ -10,9 +13,9 @@ rejected. Reconcile their outstanding commands on the original host before switc
 Keep one active coordinator and one release writer. Use Node 26.13.1 and run
 `npm ci` and `npm run verify` here. For the Cloudflare executor run `npm ci`
 and `npm test` in `cloudflare/`. Keep `autoMergeDefault` disabled for the canary.
-Replace each reviewed target's integration ID with `github` in context, execution
+Replace each reviewed target's integration ID with `forgejo` in context, execution
 bindings and managed assignment grants together. Reapprove changed grants.
-An opaque repository ID must map to its real GitHub owner/repository. A qualified
+An opaque repository ID must map to its real Forgejo owner/repository. A qualified
 name cannot be remapped. Verify the project, environment and issue allowlists.
 
 The systemd worker reads `/etc/bob/coordination/edge.env`. Set
@@ -23,7 +26,7 @@ No service URLs come from work items.
 
 ```json
 {
-  "github": { "token": "<repository-scoped credential>" },
+  "forgejo": { "instanceUrl": "https://git.forgegraf.com", "token": "<repository-scoped credential>" },
   "repositories": { "atlas": "gmackie/atlas", "runway": "gmackie/flightdeck" },
   "delivery": {
     "workspaceId": "<exact Bob workspace>",
@@ -49,11 +52,11 @@ No service URLs come from work items.
 }
 ```
 
-Limit GitHub privileges to the selected repositories, checks, statuses, PRs,
+Limit Forgejo privileges to the selected repositories, checks, statuses, PRs,
 comments and authorized merges. A human approval can satisfy the independent
-review requirement. Only supply the optional `github.reviewToken` for a separately
-authorized reviewer. GitHub branch protection must enforce all required checks.
-Review histories of 100 or more and incomplete status pages block automation.
+review requirement. Only supply the optional `forgejo.reviewToken` for a separately
+authorized reviewer with access to read their own identity. Forgejo branch protection must enforce all required checks.
+Incomplete or inconsistent pagination blocks automation. Keep the review credential separate from the source credential.
 
 ## Provide independent release evidence
 
@@ -67,7 +70,7 @@ keys. The first three hold separate short-lived Nathan access tokens from
 | atlas | https://atlas.gmac.io/mcp | atlas:read |
 | runway | https://runway.gmac.io/mcp | flightdeck:read |
 | policy | Registered production Gatekeeper audience | authzen:evaluate |
-| flights | Map keyed by product and exact GitHub merge SHA | Reviewed runId and production subjectDigest |
+| flights | Map keyed by product and exact Forgejo merge SHA | Reviewed runId and production subjectDigest |
 
 For example, `flights.runway[mergeSha]` must contain
 `{"runId":"<approved flight>","subjectDigest":"<sha256 digest>"}`.
@@ -99,5 +102,5 @@ and flight. These observations do not replace independent deployment clearance.
 3. A product rollback needs a separately cleared Runway recovery flight.
    Record the replacement receipt and verify health before reopening dependent work.
 
-Contract references are [Atlas db35be4](https://github.com/gmackie/atlas/blob/db35be4108d0cdf231f42b735d60643e81233868/scripts/launch-evidence.mjs)
-and [Flightdeck 7ec0854](https://github.com/gmackie/flightdeck/blob/7ec0854b6409b121dfec2f31ff098f1a0a15f9b4/apps/delivery/scripts/promote-runway.mjs).
+Contract references are [Atlas db35be4](https://git.forgegraf.com/gmackie/atlas/src/commit/db35be4108d0cdf231f42b735d60643e81233868/scripts/launch-evidence.mjs)
+and [Flightdeck 7ec0854](https://git.forgegraf.com/gmackie/flightdeck/src/commit/7ec0854b6409b121dfec2f31ff098f1a0a15f9b4/apps/delivery/scripts/promote-runway.mjs).

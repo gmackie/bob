@@ -11,9 +11,9 @@ export const sha = value => 'sha256:' + digest(value);
 export const contentDigest = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 
 /** Only opaque IDs may be mapped. A qualified target already pins its repository. */
-export function githubRepository(repository, repositories = {}) {
+export function forgejoRepository(repository, repositories = {}) {
   const key = repository?.repositoryId;
-  if (repository?.integrationId !== 'github' || !id(key) || !repositories) return null;
+  if (repository?.integrationId !== 'forgejo' || !id(key) || !repositories) return null;
   const repo = Object.hasOwn(repositories, key) ? repositories[key] : key;
   if (key.includes('/') && repo !== key) return null;
   return typeof repo === 'string' && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/.test(repo) &&
@@ -35,7 +35,7 @@ function authorization(policy, node, repositories) {
   const seen = new Set(), targets = new Set();
   for (const route of grant.routes) {
     if (!routes.has(route?.runtime) || seen.has(route.runtime) || !id(route.executionProfileId) ||
-        !id(route.profileRevision) || targets.has(canonical(route.target)) || !githubRepository(route.target?.repository, repositories) ||
+        !id(route.profileRevision) || targets.has(canonical(route.target)) || !forgejoRepository(route.target?.repository, repositories) ||
         !policy.targets.some(target => canonical(target) === canonical(route.target))) return null;
     seen.add(route.runtime);
     targets.add(canonical(route.target));
@@ -84,7 +84,7 @@ async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbang
   }
   const { target, executionProfileId, profileRevision } = route;
   const workspaceId = policy.workspaceId;
-  const repo = githubRepository(target.repository, repositories);
+  const repo = forgejoRepository(target.repository, repositories);
   if (!repo) fail('TargetMismatch', 'No registered repository');
   const raw = await kanbanger.readIntent(workspaceId, grant);
   if (typeof raw !== 'string' || contentDigest(raw) !== grant.digest) fail('VersionConflict', 'Intent digest changed');
@@ -116,7 +116,7 @@ async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbang
     intent, runtime, target, executionProfileId, profileRevision, expiresAt,
     ...(guideVersion === 1 ? { turnGuideVersion: guideVersion } : {}),
     actor: { ...scope, provider: 'bob', kind: 'principal', id: actor },
-    source: { subject: { ...scope, provider: 'github', kind: 'repository', id: target.repository.repositoryId },
+    source: { subject: { ...scope, provider: 'forgejo', kind: 'repository', id: target.repository.repositoryId },
       revision: grant.baseRevision },
     repository: repo, projectId: grant.projectId, teamId: grant.teamId, workDigest: sha(work),
   };

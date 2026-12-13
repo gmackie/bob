@@ -7,15 +7,15 @@ import { join } from 'node:path';
 import { canonical, Coordinator } from '../runtime/coordinator.mjs';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { dispatchBranch, edgeExporter, loadEdgeConfig, parseCommandInput, pickWorkflowState, RELAYED_OPERATIONS } from '../runtime/edge.mjs';
-import { DONE_WINDOW_MS, githubPrReader, issueMirror, MAX_ISSUES_PER_BATCH, MIRROR_FULL_SYNC_MS, MIRROR_INTERVAL_MS, parseIssuesConfig, PR_REFRESH_MS, prLinkOf, trackedIssueOf } from '../runtime/issue-mirror.mjs';
+import { DONE_WINDOW_MS, forgejoPrReader, issueMirror, MAX_ISSUES_PER_BATCH, MIRROR_FULL_SYNC_MS, MIRROR_INTERVAL_MS, parseIssuesConfig, PR_REFRESH_MS, prLinkOf, trackedIssueOf } from '../runtime/issue-mirror.mjs';
 
 const TOKEN = 't'.repeat(40), ENDPOINT = 'https://bob.test/api/sdlc/ingest', ISSUES_URL = 'https://bob.test/api/sdlc/issues';
-const GITHUB = { token: 'github-token' };
+const FORGEJO = { instanceUrl: 'https://git.forgegraf.com', token: 'forgejo-token' };
 const T0 = Date.parse('2026-11-21T12:00:00Z');
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const TEAM = { id: 'team-uuid', key: 'GMA' };
 const BOB = { id: 'proj-bob', name: 'Bob' };
-const policy = { workspaceId: 'gmacko', actorId: 'graham', targets: [{ repository: { integrationId: 'github', repositoryId: 'gmackie/bob' } }], issueProjects: [{ integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'proj-bob' }] };
+const policy = { workspaceId: 'gmacko', actorId: 'graham', targets: [{ repository: { integrationId: 'forgejo', repositoryId: 'gmackie/bob' } }], issueProjects: [{ integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'proj-bob' }] };
 
 /** A Kanbanger issue node as listIssues returns it. */
 const node = (n, overrides = {}) => ({
@@ -47,7 +47,7 @@ function fakeKanbanger(nodes) {
   return k;
 }
 
-function mirrorFixture(t, { context = policy, nodes = [], readPr, github = GITHUB, reply } = {}) {
+function mirrorFixture(t, { context = policy, nodes = [], readPr, forgejo = FORGEJO, reply } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bob-mirror-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const posts = [];
@@ -60,7 +60,7 @@ function mirrorFixture(t, { context = policy, nodes = [], readPr, github = GITHU
     return Response.json(reply ? reply(body) : { accepted: true, stored: body.upserts.length, removed: 0 });
   };
   const logs = [];
-  const mirror = issueMirror({ kanbanger, policy: context, endpoint: ENDPOINT, token: TOKEN, checkpoint: join(dir, 'edge.sqlite'), github, readPr, fetch, now: () => clock, log: line => logs.push(line) });
+  const mirror = issueMirror({ kanbanger, policy: context, endpoint: ENDPOINT, token: TOKEN, checkpoint: join(dir, 'edge.sqlite'), forgejo, readPr, fetch, now: () => clock, log: line => logs.push(line) });
   t.after(() => mirror.close());
   return { mirror, kanbanger, posts, logs, tick: ms => { clock += ms; }, get now() { return clock; } };
 }
@@ -81,12 +81,12 @@ test('maps a Kanbanger node to a TrackedIssue: clipped title, https url only, di
   assert.equal(trackedIssueOf(node(1, { state: { name: 'Odd', type: 'weird' } }), policy), null);
 });
 
-test('GitHub PR joins require a canonical URL, approved repository and same workspace project', () => {
-  const good = 'https://github.com/gmackie/bob/pull/324';
-  const bad = ['https://git.forgegraf.com/gmackie/bob/pulls/324', 'https://github.com/bad/bob/pull/324',
-    'https://github.com/gmackie/bob/pulls/1', 'https://github.com/gmackie/bob/pull/01',
-    'https://github.com/gmackie/bob/pull/0', 'https://user@github.com/gmackie/bob/pull/1',
-    'https://github.com/other/../gmackie/bob/pull/1', good + '#foo', good + '?q=1', good + '/files'];
+test('Forgejo PR joins require a canonical URL, approved repository and same workspace project', () => {
+  const good = 'https://git.forgegraf.com/gmackie/bob/pulls/324';
+  const bad = ['https://github.com/gmackie/bob/pull/324', 'https://git.forgegraf.com/bad/bob/pulls/324',
+    'https://git.forgegraf.com/gmackie/bob/pull/1', 'https://git.forgegraf.com/gmackie/bob/pulls/01',
+    'https://git.forgegraf.com/gmackie/bob/pulls/0', 'https://user@git.forgegraf.com/gmackie/bob/pulls/1',
+    'https://git.forgegraf.com/other/../gmackie/bob/pulls/1', good + '#foo', good + '?q=1', good + '/files'];
   const attached = urls => node(1, { attachments: { nodes: urls.map(url => ({ url })) } });
   assert.equal(prLinkOf(attached(bad), policy), null);
   const n = attached([...bad, good]);
@@ -96,16 +96,17 @@ test('GitHub PR joins require a canonical URL, approved repository and same work
   assert.equal(prLinkOf(n, policy, { 'gmackie/bob': 'other/bob' }), null);
   const opaque = integrationId => ({ ...policy, targets: [{ repository: { integrationId, repositoryId: 'bob-id' } }] });
   assert.equal(trackedIssueOf(n, opaque('forgegraph'), { 'bob-id': 'gmackie/bob' }).dispatchable, false);
-  assert.equal(trackedIssueOf(n, opaque('github')).dispatchable, false);
-  assert.equal(trackedIssueOf(n, opaque('github'), { 'bob-id': 'gmackie/bob' }).dispatchable, true);
+  assert.equal(trackedIssueOf(n, opaque('forgejo')).dispatchable, false);
+  assert.equal(trackedIssueOf(n, opaque('forgejo'), { 'bob-id': 'gmackie/bob' }).dispatchable, true);
+  assert.equal(prLinkOf(n, opaque('github'), { 'bob-id': 'gmackie/bob' }), null);
   assert.equal(prLinkOf(n, opaque('forgegraph'), { 'bob-id': 'gmackie/bob' }), null);
-  assert.equal(prLinkOf(n, opaque('github'), { 'bob-id': 'gmackie/bob' }).url, good);
+  assert.equal(prLinkOf(n, opaque('forgejo'), { 'bob-id': 'gmackie/bob' }).url, good);
 });
 
 test('removing an attachment clears the mirror even at the same Kanbanger version', async t => {
   const context = structuredClone(policy);
   let reads = 0;
-  const f = mirrorFixture(t, { context, nodes: [node(1, { attachments: { nodes: [{ url: 'https://github.com/gmackie/bob/pull/1' }] } })],
+  const f = mirrorFixture(t, { context, nodes: [node(1, { attachments: { nodes: [{ url: 'https://git.forgegraf.com/gmackie/bob/pulls/1' }] } })],
     readPr: async () => { reads++; return { state: 'open', checks: 'success', headSha: 'a'.repeat(40) }; } });
   await f.mirror.step();
   const initial = f.posts[0].upserts[0];
@@ -126,7 +127,7 @@ test('the first step is a full sync: open issues plus Done/Canceled from the las
     node(5, { state: { name: 'Done', type: 'completed' }, updatedAt: new Date(T0 - DONE_WINDOW_MS - 60_000).toISOString() }),
     node(6, { state: { name: 'Canceled', type: 'canceled' }, updatedAt: new Date(T0 - 60_000).toISOString() }),
   ];
-  const f = mirrorFixture(t, { nodes, github: null });
+  const f = mirrorFixture(t, { nodes, forgejo: null });
   const [result] = await f.mirror.step();
   assert.equal(result.kind, 'full');
   assert.equal(f.posts.length, 2);
@@ -137,14 +138,14 @@ test('the first step is a full sync: open issues plus Done/Canceled from the las
 });
 
 test(`posts at most ${MAX_ISSUES_PER_BATCH} issues per request`, async t => {
-  const f = mirrorFixture(t, { nodes: Array.from({ length: 950 }, (_, i) => node(i + 1)), github: null });
+  const f = mirrorFixture(t, { nodes: Array.from({ length: 950 }, (_, i) => node(i + 1)), forgejo: null });
   await f.mirror.step();
   assert.deepEqual(f.posts.map(p => p.upserts.length), [400, 400, 150, 0]);
   assert.equal(f.posts[3].complete.ids.length, 950);
 });
 
 test('only issues whose version moved are sent again', async t => {
-  const f = mirrorFixture(t, { nodes: [node(1), node(2)], github: null });
+  const f = mirrorFixture(t, { nodes: [node(1), node(2)], forgejo: null });
   await f.mirror.step();
   f.posts.length = 0;
   f.tick(MIRROR_INTERVAL_MS);
@@ -162,7 +163,7 @@ test('only issues whose version moved are sent again', async t => {
 });
 
 test('a full sync drops issues Kanbanger no longer lists', async t => {
-  const f = mirrorFixture(t, { nodes: [node(1), node(2)], github: null });
+  const f = mirrorFixture(t, { nodes: [node(1), node(2)], forgejo: null });
   await f.mirror.step();
   f.kanbanger.nodes.pop();
   f.posts.length = 0;
@@ -178,16 +179,16 @@ test('a full sync drops issues Kanbanger no longer lists', async t => {
 });
 
 test('PR join: open (pending, success, failure, no statuses), merged; a failed read keeps the cached PR', async t => {
-  const pr = n => ({ attachments: { nodes: [{ url: `https://github.com/gmackie/bob/pull/${n}` }] } });
+  const pr = n => ({ attachments: { nodes: [{ url: `https://git.forgegraf.com/gmackie/bob/pulls/${n}` }] } });
   const answers = { 11: { state: 'open', checks: 'pending', headSha: 'a'.repeat(40) }, 12: { state: 'open', checks: 'success', headSha: 'b'.repeat(40) }, 13: { state: 'open', checks: 'failure', headSha: 'c'.repeat(40) }, 14: { state: 'open', checks: null, headSha: 'd'.repeat(40) }, 15: { state: 'merged', checks: null, headSha: 'e'.repeat(40) } };
   let down = false;
   const reads = [];
-  const readPr = async link => { reads.push(link.number); if (down) throw new Error('GitHub down'); return answers[link.number]; };
+  const readPr = async link => { reads.push(link.number); if (down) throw new Error('Forgejo down'); return answers[link.number]; };
   const f = mirrorFixture(t, { nodes: [11, 12, 13, 14, 15].map(n => node(n, pr(n))), readPr });
   await f.mirror.step();
   const sent = Object.fromEntries(f.posts[0].upserts.map(i => [i.key, i.pr]));
   assert.deepEqual(Object.fromEntries(Object.entries(sent).map(([k, p]) => [k, [p.state, p.checks]])), { 'BOB-11': ['open', 'pending'], 'BOB-12': ['open', 'success'], 'BOB-13': ['open', 'failure'], 'BOB-14': ['open', null], 'BOB-15': ['merged', null] });
-  assert.deepEqual(sent['BOB-12'], { repo: 'gmackie/bob', number: 12, url: 'https://github.com/gmackie/bob/pull/12', state: 'open', checks: 'success', headSha: 'b'.repeat(40), checkedAt: T0 });
+  assert.deepEqual(sent['BOB-12'], { repo: 'gmackie/bob', number: 12, url: 'https://git.forgegraf.com/gmackie/bob/pulls/12', state: 'open', checks: 'success', headSha: 'b'.repeat(40), checkedAt: T0 });
   assert.equal(f.posts[0].upserts.find(i => i.key === 'BOB-12').version, T0, 'version = max(updatedAt, pr.checkedAt)');
   // Pending checks are refreshed first. Settled checks keep the previous cadence.
   reads.length = 0; f.posts.length = 0;
@@ -198,25 +199,25 @@ test('PR join: open (pending, success, failure, no statuses), merged; a failed r
   f.tick(PR_REFRESH_MS); await f.mirror.step();
   assert.deepEqual(reads.sort(), [11, 12, 13, 14]);
   assert.deepEqual(f.posts.flatMap(p => p.upserts).map(i => [i.key, i.pr.checks]), [['BOB-11', 'success']], 'only the PR that changed is sent');
-  // GitHub down: the cached PR stays, nothing is lost or sent.
+  // Forgejo down: the cached PR stays, nothing is lost or sent.
   down = true; f.posts.length = 0;
   f.tick(PR_REFRESH_MS); await f.mirror.step(); // a full sync is due by now: it lists every issue, sends none
   assert.deepEqual(f.posts.flatMap(p => p.upserts), []);
   f.posts.length = 0;
   f.kanbanger.nodes[0] = node(11, { ...pr(11), updatedAt: new Date(f.now).toISOString() });
   f.tick(MIRROR_INTERVAL_MS); await f.mirror.step();
-  assert.deepEqual(f.posts.flatMap(p => p.upserts).map(i => [i.key, i.pr.checks]), [['BOB-11', 'success']], 'a changed issue keeps its cached PR while GitHub is down');
+  assert.deepEqual(f.posts.flatMap(p => p.upserts).map(i => [i.key, i.pr.checks]), [['BOB-11', 'success']], 'a changed issue keeps its cached PR while Forgejo is down');
 });
 
-test('without GitHub configured, pr stays null and the mirror still runs', async t => {
-  const f = mirrorFixture(t, { nodes: [node(1, { attachments: { nodes: [{ url: 'https://github.com/gmackie/bob/pull/1' }] } })], github: null });
+test('without Forgejo configured, pr stays null and the mirror still runs', async t => {
+  const f = mirrorFixture(t, { nodes: [node(1, { attachments: { nodes: [{ url: 'https://git.forgegraf.com/gmackie/bob/pulls/1' }] } })], forgejo: null });
   await f.mirror.step();
   assert.equal(f.posts[0].upserts[0].pr, null);
 });
 
 test('refreshes pending checks on the next mirror pass and keeps settled checks cached', async t => {
   const attached = (n) => ({
-    nodes: [{ url: `https://github.com/gmackie/bob/pull/${n}` }],
+    nodes: [{ url: `https://git.forgegraf.com/gmackie/bob/pulls/${n}` }],
   });
   const reads = [];
   let checks = 'pending';
@@ -247,7 +248,7 @@ test('resends a cached merge when the edge refused its first delivery', async t 
   const f = mirrorFixture(t, {
     nodes: [
       node(1, { updatedAt: new Date(T0 - 3_600_000).toISOString(), attachments: {
-        nodes: [{ url: 'https://github.com/gmackie/bob/pull/1' }],
+        nodes: [{ url: 'https://git.forgegraf.com/gmackie/bob/pulls/1' }],
       } }),
       node(2),
     ],
@@ -265,11 +266,11 @@ test('resends a cached merge when the edge refused its first delivery', async t 
   assert.equal(f.posts.at(-1).upserts[0].pr.state, 'merged');
 });
 
-test('githubPrReader combines commit statuses and check runs only for open, exact-repository PRs', async () => {
+test('forgejoPrReader reads native commit statuses only for open, exact-repository PRs', async () => {
   const repo = 'gmackie/bob';
-  const root = '/repos/' + repo;
+  const root = '/api/v1/repos/' + repo;
   const pull = (number, char, merged = false) => ({
-    number, state: merged ? 'closed' : 'open', merged, merge_commit_sha: merged ? 'd'.repeat(40) : null,
+    number, html_url: 'https://git.forgegraf.com/' + repo + '/pulls/' + number, state: merged ? 'closed' : 'open', merged, merge_commit_sha: merged ? 'd'.repeat(40) : null,
     head: { repo: { full_name: repo }, sha: char.repeat(40), ref: 'topic' },
     base: { repo: { full_name: repo }, ref: 'master' },
   });
@@ -282,20 +283,19 @@ test('githubPrReader combines commit statuses and check runs only for open, exac
   };
   for (const char of ['a', 'c']) {
     const sha = char.repeat(40);
-    responses[root + '/commits/' + sha + '/status'] = { sha, state: 'pending', total_count: 0, statuses: [] };
-    const runs = char === 'a' ? [{ head_sha: sha, status: 'completed', conclusion: 'failure' }] : [];
-    responses[root + '/commits/' + sha + '/check-runs'] = { total_count: runs.length, check_runs: runs };
+    const statuses = char === 'a' ? [{id: 1, context: 'CI', status: 'failure', sha}] : [];
+    responses[root + '/commits/' + sha + '/status'] = { sha, state: statuses.length ? 'failure' : 'pending', total_count: statuses.length, statuses };
   }
   const seen = [];
   const fetch = async (url, request) => {
     const { origin, pathname } = new URL(url);
     seen.push(pathname);
-    assert.equal(origin, 'https://api.github.com');
-    assert.equal(request.headers.authorization, 'Bearer github-token');
+    assert.equal(origin, 'https://git.forgegraf.com');
+    assert.equal(request.headers.authorization, 'token forgejo-token');
     assert.equal(request.redirect, 'manual');
     return pathname in responses ? Response.json(responses[pathname]) : new Response('no', { status: 404 });
   };
-  const read = githubPrReader({ ...GITHUB, fetch });
+  const read = forgejoPrReader({ ...FORGEJO, fetch });
   assert.deepEqual(await read({ repo, number: 1 }), { state: 'open', checks: 'failure', headSha: 'a'.repeat(40) });
   assert.deepEqual(await read({ repo, number: 2 }), { state: 'merged', checks: null, headSha: 'b'.repeat(40) });
   assert.deepEqual(await read({ repo, number: 3 }), { state: 'open', checks: null, headSha: 'c'.repeat(40) });
@@ -305,7 +305,7 @@ test('githubPrReader combines commit statuses and check runs only for open, exac
 });
 
 test('refresh(issueId) re-reads that issue on the next step whatever the pacing', async t => {
-  const f = mirrorFixture(t, { nodes: [node(1), node(2)], github: null });
+  const f = mirrorFixture(t, { nodes: [node(1), node(2)], forgejo: null });
   await f.mirror.step();
   f.posts.length = 0;
   f.kanbanger.nodes[0] = node(1, { state: { name: 'Done', type: 'completed' }, updatedAt: new Date(f.now + 1).toISOString() });
@@ -317,7 +317,7 @@ test('refresh(issueId) re-reads that issue on the next step whatever the pacing'
 
 test('a refused post throws and is retried: nothing is marked sent', async t => {
   let ok = false;
-  const f = mirrorFixture(t, { nodes: [node(1)], github: null, reply: body => (ok ? { accepted: true, stored: body.upserts.length, removed: 0 } : { accepted: false }) });
+  const f = mirrorFixture(t, { nodes: [node(1)], forgejo: null, reply: body => (ok ? { accepted: true, stored: body.upserts.length, removed: 0 } : { accepted: false }) });
   await assert.rejects(f.mirror.step(), /did not accept/);
   ok = true;
   await f.mirror.step();
@@ -366,7 +366,7 @@ test('pickWorkflowState: by name first, else by type and position', () => {
 
 // ── Commands through the exporter ───────────────────────────────────────────
 
-const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'gmackie/bob' } };
+const target = { environmentId: 'hetzner-bob', projectId: 'bob', repository: { integrationId: 'forgejo', repositoryId: 'gmackie/bob' } };
 const execContext = { ...policy, targets: [target] };
 
 function exporterFixture(t, { Klass = Coordinator, context = execContext } = {}) {
@@ -572,7 +572,7 @@ test('a reviewed issue offers both runtimes and pins the exact intent to the sel
     assert.equal(saved.actor.id, 'bob-user-1');
     assert.equal(saved.profileRevision, route.profileRevision);
     assert.equal(saved.source.revision, baseRevision);
-    assert.equal(saved.source.subject.provider, 'github');
+    assert.equal(saved.source.subject.provider, 'forgejo');
     assert.equal(saved.runtime, route.runtime);
     assert.equal(snapshot.agentRun.workLink.from.id, request.attemptId);
     assert.equal(snapshot.agentRun.workLink.to.id, uuid(1));

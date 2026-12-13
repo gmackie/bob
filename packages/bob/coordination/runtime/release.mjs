@@ -1,4 +1,4 @@
-import { githubRepository } from './agent-sdlc.mjs';
+import { forgejoRepository } from './agent-sdlc.mjs';
 import { randomUUID } from 'node:crypto';
 import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
 
@@ -6,7 +6,7 @@ import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
  *
  * A row in coordination_release (id = attemptId) is opened in the same transaction as
  * the succeeded execution receipt. The worker's release driver (advanceReleases) claims
- * due rows under a lease, does the network work (GitHub, Atlas and Runway) outside any
+ * due rows under a lease, does the network work (Forgejo, Atlas and Runway) outside any
  * transaction, then applies the result in one transaction that also moves the item:
  *
  *   awaiting-publish → checks-running → review-ready → merged → deploying → production-verified
@@ -20,7 +20,7 @@ import { canonical, fail, releaseStatusValidator } from './coordinator.mjs';
 const SHA = /^[a-f0-9]{40}$/;
 export const releaseTimings = Object.freeze({
   pollMs: 30_000,
-  /** awaiting-publish: how long to wait for the branch to appear on GitHub. */
+  /** awaiting-publish: how long to wait for the branch to appear on Forgejo. */
   publishTimeoutMs: 15 * 60_000,
   /** checks-running: how long a head may have no CI status at all. */
   noChecksTimeoutMs: 30 * 60_000,
@@ -51,7 +51,7 @@ const impliedMilestones = { 'review-ready': ['review-ready'], merged: ['review-r
 /** owner/repo for the attempt's repository: the id itself when it has an owner, else the
  * policy's release.repositories mapping. */
 export function repoSlug(repository, policy = {}) {
-  return githubRepository(repository, policy.repositories);
+  return forgejoRepository(repository, policy.repositories);
 }
 
 /** The PR title: the work title, prefixed with the issue key unless it already starts
@@ -220,6 +220,15 @@ function claim(coordinator, { now, leaseMs, token }) {
 const NEVER = Number.MAX_SAFE_INTEGER;
 const age = (since, now) => now - Date.parse(since ?? new Date(now).toISOString());
 
+// PR numbers are local to a host and repository. The same guard applies to retry cleanup.
+function matchesSource(data, repo) {
+  const pr = data.pullRequest;
+  return !!repo && pr?.repository?.integrationId === 'forgejo' &&
+    pr.repository.repositoryId === data.repository.repositoryId &&
+    Number.isSafeInteger(pr.number) && pr.number > 0 &&
+    (pr.url === undefined || pr.url === 'https://git.forgegraf.com/' + repo + '/pulls/' + pr.number);
+}
+
 /** Decides one release step. Network only; returns the new data plus side effects. */
 export async function step(data, forge, { now, policy = {}, timings = releaseTimings }) {
   const at = new Date(now).toISOString();
@@ -232,6 +241,10 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
   const repo = repoSlug(data.repository, policy);
   const command = data.command ?? null;
 
+  if (!repo) return blocked('The repository is not a Forgejo owner/repo and is not mapped in the release policy');
+  if (data.pullRequest && !matchesSource(data, repo)) {
+    return blocked('Reconcile the published PR on its original source host', 'RevisionConflict');
+  }
   // A requested rollback runs whatever stage the release is in.
   if (command?.kind === 'deployment') {
     try {
@@ -241,7 +254,7 @@ export async function step(data, forge, { now, policy = {}, timings = releaseTim
       return { ...stay({ command: null }), changed: true, settle: { command, outcome: 'failed', error } };
     }
   }
-  if (!repo) return blocked('The repository is not a GitHub owner/repo and is not mapped in the release policy');
+
 
   switch (data.stage) {
     case 'awaiting-publish': {
@@ -397,7 +410,7 @@ async function closeSupersededPullRequest(coordinator, forge, row, data, token, 
   const number = data.pullRequest.number;
   let outcome, comment;
   try {
-    if (!repo) outcome = 'unmapped';
+    if (!matchesSource(data, repo)) outcome = 'unmapped';
     else {
       const pr = await forge.pullRequest(repo, number, data.branch);
       if (pr.merged) outcome = 'merged';

@@ -11,7 +11,7 @@ import { kanbangerClient, kanbangerIssueResolver } from '../runtime/kanbanger.mj
 import { deliverIssueEffect, drainIssueEffects, effectMarker } from '../runtime/issue-effects.mjs';
 import { fakeKanbanger, teamId, projectId, otherProjectId, issueUuid, states } from './fixtures/fake-kanbanger.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgejo', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'BOB', projectId };
 const context = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob' };
 const issue = (identifier = 'BOB-37', extra = {}) => ({ ...project, issueId: identifier, identifier, ...extra });

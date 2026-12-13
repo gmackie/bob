@@ -1,4 +1,4 @@
-import { currentPolicy, githubRepository, resolveRun } from './agent-sdlc.mjs';
+import { currentPolicy, forgejoRepository, resolveRun } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -311,12 +311,12 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
     }
     // Dispatch may narrow the trusted targets, never substitute another repository.
     const matches = policy.targets.filter(t => {
-      const repo = githubRepository(t.repository, repositories);
+      const repo = forgejoRepository(t.repository, repositories);
       return repo && (!dispatch.repository || repo === dispatch.repository);
     });
-    if (matches.length !== 1) return failure(commandId, 'NotSupported', 'Dispatch requires one unambiguous GitHub target in the coordinator policy', false);
+    if (matches.length !== 1) return failure(commandId, 'NotSupported', 'Dispatch requires one unambiguous Forgejo target in the coordinator policy', false);
     const [target] = matches;
-    const repo = githubRepository(target.repository, repositories);
+    const repo = forgejoRepository(target.repository, repositories);
     const issueSnapshotRef = `kanbanger:${node.identifier}:${h.slice(0, 12)}`;
     const admit = (name, body, key) => (principal.admit ?? principal.call).call(principal, name, { contractVersion: '1', ...body }, { idempotencyKey: key, actor });
     const created = await admit('CreatePlan', { commandId: `dispatch-${h}-create`, plan: { items: [{ itemId, issue: issueRef, target, issueSnapshotRef, completionTarget: 'production' }], dependencies: [], concurrencyLimit: 1 } }, `dispatch-${h}-create`);

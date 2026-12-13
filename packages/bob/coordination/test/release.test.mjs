@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { outputValidators } from '../runtime/coordinator.mjs';
-import { advanceReleases, itemStateFor, repoSlug, releaseTimings, pullRequestTitle } from '../runtime/release.mjs';
+import { step, advanceReleases, itemStateFor, repoSlug, releaseTimings, pullRequestTitle } from '../runtime/release.mjs';
 import { deliverIssueEffect, releaseCommentFor } from '../runtime/issue-effects.mjs';
 
-const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
+const target = { environmentId: 'bob', projectId: 'bob', repository: { integrationId: 'forgejo', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const baseContext = { workspaceId: 'workspace', actorId: 'actor', targets: [target], issueProjects: [project], receiptEnvironmentId: 'bob', release: { autoMergeDefault: true, repositories: { bob: 'gmackie/bob' } } };
 const item = (itemId = 'item-1', completionTarget = 'production') => ({ itemId, issue: { ...project, issueId: itemId, identifier: 'BOB-' + itemId.split('-')[1] }, issueSnapshotRef: 'snapshot', target, completionTarget });
@@ -30,7 +30,7 @@ const request = (f, suffix = '1', itemId = 'item-1') => ({ contractVersion: '1',
 const admission = r => ({ contractVersion: '1', requestId: r.requestId, executionId: 'execution-' + r.attemptId, attemptId: r.attemptId, target: r.target, thread: { environmentId: 'bob', projectId: 'bob', threadId: 'thread-' + r.attemptId } });
 const port = { requireCapabilities: async () => {}, submit: async r => admission(r), find: async () => null };
 const receipt = (r, extra = {}) => ({ contractVersion: '1', eventId: 'event-' + r.attemptId, environmentId: 'bob', executionId: 'execution-' + r.attemptId, attemptId: r.attemptId, sequence: 1, occurredAt: '2026-11-15T12:00:00Z', outcome: 'succeeded', thread: admission(r).thread, sourceSnapshot: { repository: target.repository, commitSha: sha('b'), treeDigest: 'c'.repeat(64), dirty: false }, evidenceRefs: ['execution-log'], ...extra });
-const published = (head = sha('d'), number = 7) => ({ publishedHead: { branch: 'bob/BOB-1-task', commitSha: head, pullRequest: { repository: target.repository, number, url: `https://github.com/gmackie/bob/pull/${number}` } } });
+const published = (head = sha('d'), number = 7) => ({ publishedHead: { branch: 'bob/BOB-1-task', commitSha: head, pullRequest: { repository: target.repository, number, url: `https://git.forgegraf.com/gmackie/bob/pulls/${number}` } } });
 
 /** Runs item through execution and records a succeeded receipt. */
 async function succeed(f, { suffix = '1', itemId = 'item-1', extra = published() } = {}) {
@@ -46,7 +46,7 @@ const getItem = (f, id = 'item-1') => {
   return value.item;
 };
 
-/** An in-memory GitHub + Atlas + Runway. */
+/** An in-memory Forgejo + Atlas + Runway. */
 function fakeForge(overrides = {}) {
   const state = {
     branches: { 'bob/BOB-1-task': sha('d') },
@@ -63,7 +63,7 @@ function fakeForge(overrides = {}) {
     async branchHead(repo, branch) { state.calls.push(['branchHead', repo, branch]); return state.branches[branch] ?? null; },
     async defaultBranch() { return 'master'; },
     async findPullRequest(repo, branch) { state.calls.push(['findPullRequest', branch]); return Object.entries(state.prs).find(([, pr]) => pr.branch === branch && pr.state === 'open')?.[0] ? { number: 9 } : null; },
-    async openPullRequest(repo, body) { state.calls.push(['openPullRequest', body]); state.prs[9] = { state: 'open', merged: false, mergeSha: null, headSha: state.branches[body.head], mergeable: true, branch: body.head }; return { number: 9, url: 'https://github.com/gmackie/bob/pull/9' }; },
+    async openPullRequest(repo, body) { state.calls.push(['openPullRequest', body]); state.prs[9] = { state: 'open', merged: false, mergeSha: null, headSha: state.branches[body.head], mergeable: true, branch: body.head }; return { number: 9, url: 'https://git.forgegraf.com/gmackie/bob/pulls/9' }; },
     async pullRequest(repo, number) { return { ...state.prs[number] }; },
     async closePullRequest(repo, number, comment) { state.calls.push(['closePullRequest', number, comment]); state.prs[number].state = 'closed'; },
     async combinedStatus(repo, head) { return state.statuses[head] ?? { state: 'none', total: 0 }; },
@@ -186,7 +186,7 @@ test('a moved head goes back to checks and a stale merge request fails', async t
   assert.equal(forge.state.calls.some(c => c[0] === 'merge'), false);
 });
 
-test('without publishedHead the branch is read from GitHub and a PR is opened; nothing published blocks', async t => {
+test('without publishedHead the branch is read from Forgejo and a PR is opened; nothing published blocks', async t => {
   const f = setup(t, { items: [item('item-1'), item('item-2')] }), forge = fakeForge();
   await succeed(f, { extra: {} });
   await pass(f, forge);
@@ -286,9 +286,9 @@ test('itemStateFor and repoSlug', () => {
   assert.equal(itemStateFor('merged', 'merged', 'review'), 'completed');
   assert.equal(itemStateFor('merged', 'production', 'review'), 'deploying');
   assert.equal(itemStateFor('blocked', 'production', 'review'), 'review');
-  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'gmackie/bob' }), 'gmackie/bob');
-  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'bob' }, { repositories: { bob: 'gmackie/bob' } }), 'gmackie/bob');
-  assert.equal(repoSlug({ integrationId: 'github', repositoryId: 'bob' }), null);
+  assert.equal(repoSlug({ integrationId: 'forgejo', repositoryId: 'gmackie/bob' }), 'gmackie/bob');
+  assert.equal(repoSlug({ integrationId: 'forgejo', repositoryId: 'bob' }, { repositories: { bob: 'gmackie/bob' } }), 'gmackie/bob');
+  assert.equal(repoSlug({ integrationId: 'forgejo', repositoryId: 'bob' }), null);
   assert.equal(repoSlug({ integrationId: 'retired', repositoryId: 'a/b' }), null);
 });
 
@@ -670,4 +670,30 @@ test('external merge of a different head settles the pending operation and allow
   assert.equal(JSON.parse(releaseOf(f, 'attempt-1').data).command, null);
   call(f.service, 'RequestRelease', { contractVersion: '1', commandId: 'retry-review',
     attemptId: 'attempt-1', action: 'open-pr', sourceRevision: sha('d') });
+});
+
+test('a GitHub PR or legacy target cannot become a same-number Forgejo operation', async () => {
+  const repository = target.repository;
+  const pr = published().publishedHead.pullRequest;
+  const old = { ...repository, integrationId: 'github' };
+  for (const patch of [{ repository: old }, { pullRequest: { ...pr, repository: old } },
+      { pullRequest: { ...pr, url: 'https://github.com/gmackie/bob/pull/7' } },
+      { pullRequest: { ...pr, url: 'https://git.forgegraf.com/gmackie/other/pulls/7' } }]) {
+    const result = await step({ stage:'checks-running', repository, pullRequest:pr, ...patch }, {},
+      { now:Date.now(), policy:{ repositories:{bob:'gmackie/bob'} } });
+    assert.equal(result.data.stage, 'blocked');
+  }
+});
+
+test('retry cleanup never closes the same PR number on a different host', async t => {
+  const f = setup(t), forge = fakeForge();
+  await failAndRetry(f, forge);
+  const prior = JSON.parse(releaseOf(f, 'attempt-1').data);
+  prior.pullRequest.url = 'https://github.com/gmackie/bob/pull/7';
+  f.service.db.prepare('UPDATE coordination_release SET data=? WHERE id=?').run(JSON.stringify(prior), 'attempt-1');
+  forge.pullRequest = () => assert.fail('No cross-host PR read');
+  assert.equal((await pass(f, forge)).results[0].outcome, 'retired');
+  assert.equal((await pass(f, forge)).results[0].outcome, 'superseded-pr-unmapped');
+  assert.deepEqual(closes(forge), []);
+  assert.equal(JSON.parse(releaseOf(f, 'attempt-1').data).supersededPullRequest.outcome, 'unmapped');
 });

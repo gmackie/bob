@@ -215,12 +215,12 @@ cancellation remains unimplemented; no execution receipt closes a production iss
 
 A succeeded receipt for a review-ready, merged or production item opens a row in
 `coordination_release` (storage version 6) in the receipt transaction and
-projects it as `ItemSnapshot.release`. The opt-in worker advances one stage per pass using GitHub, Atlas and Runway.
+projects it as `ItemSnapshot.release`. The opt-in worker advances one stage per pass using Forgejo, Atlas and Runway.
 
 | Stage | Evidence and next action |
 | --- | --- |
-| `awaiting-publish` | Resolve the published branch on GitHub. Find or open a pull request into the default branch. A retry cannot adopt an earlier attempt's head. |
-| `checks-running` | Require successful check runs and commit statuses on the tracked SHA. Empty or incomplete results cannot certify production. |
+| `awaiting-publish` | Resolve the published branch on Forgejo. Find or open a pull request into the default branch. A retry cannot adopt an earlier attempt's head. |
+| `checks-running` | Require successful Forgejo commit statuses on the tracked SHA. Empty or incomplete results cannot certify production. |
 | `review-ready` | A merge requires the current revision, an independent approval and fresh green checks. Auto-merge applies only to the trusted published head. A moved head requires fresh review. Keep branch protection enabled. |
 | `merged` | For production targets, resolve the upstream repository against the workspace's Backstage System. Missing bindings block the release. |
 | `deploying` | Verify the operator-pinned flight, its staging and production clearances and exact merge SHA. Compare the serving version before and after a separate health read. Record the live production receipt ID, immutable artifact digest and verification time before completing the item. |

@@ -10,7 +10,7 @@ import { coordinationServer } from '../runtime/http.mjs';
 import { ExecutionCoordinator } from '../runtime/execution.mjs';
 import { createClient } from '../generated/client.mjs';
 
-const target = { environmentId: 'mini', projectId: 'bob', repository: { integrationId: 'github', repositoryId: 'bob' } };
+const target = { environmentId: 'mini', projectId: 'bob', repository: { integrationId: 'forgejo', repositoryId: 'bob' } };
 const project = { integrationId: 'kanbanger', workspaceId: 'workspace', teamId: 'GMA', projectId: 'bob' };
 const context = { workspaceId: 'workspace', actorId: 'supervisor', targets: [target], issueProjects: [project] };
 const token = 'test-only-supervisor-credential-32-characters';
