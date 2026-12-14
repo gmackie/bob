@@ -231,3 +231,50 @@ it("projects only current build receipts with matching flight, leg, operation an
     expect((await read(mismatch))?.flights?.[0]?.legs[0]?.receipt).toBeUndefined();
   }
 });
+
+const monoTarget = {
+  environmentId: "edge",
+  projectId: "project-bob",
+  repository: { integrationId: "forgejo", repositoryId: "gmackie/mono" },
+};
+
+const monoItem = { ...item, execution: { ...item.execution!, target: monoTarget } };
+
+const monoRoute = {
+  workspaceId: "workspace",
+  target: monoTarget,
+  eventSource: "bob-pipeline",
+  runway: "source-bob",
+  verify: "verify-bob",
+  scope: "unit",
+};
+
+it("requires one exact workspace and execution target for a product in a shared repository", () => {
+  const scoped = (mappings: string, workspace = "workspace") => new PipelineSource({
+    ...env, SDLC_EDGE_WORKSPACE_ID: workspace, SDLC_PIPELINES: mappings,
+  });
+
+  const routes = {
+    "bob-mono": monoRoute,
+    "another-product": { ...monoRoute, eventSource: "another", target: { ...monoTarget, projectId: "another" } },
+  };
+
+  const source = scoped(JSON.stringify(routes));
+  expect(source.match(monoItem, [])?.slug).toBe("bob-mono");
+  const otherProject = { ...monoItem, execution: { ...monoItem.execution, target: routes["another-product"].target } };
+  expect(source.match(otherProject, [])?.slug).toBe("another-product");
+
+  for (const target of [
+    { ...monoTarget, projectId: "not-bound" },
+    { ...monoTarget, environmentId: "other" },
+    { ...monoTarget, repository: { ...monoTarget.repository, integrationId: "forgegraph" } },
+    { ...monoTarget, repository: { ...monoTarget.repository, repositoryId: "mono" } },
+  ]) {
+    expect(source.match({ ...monoItem, execution: { ...monoItem.execution, target } }, [])).toBeNull();
+  }
+
+  expect(scoped(JSON.stringify(routes), "wrong").match(monoItem, [])).toBeNull();
+  expect(scoped(JSON.stringify({ ...routes, duplicate: monoRoute })).match(monoItem, [])).toBeNull();
+  expect(scoped(JSON.stringify({ "org/bob": monoRoute })).match(item, [])).toBeNull();
+  expect(scoped(JSON.stringify({ "org/bob": { ...monoRoute, target: null } })).match(item, [])).toBeNull();
+});
