@@ -19,6 +19,7 @@
     "@bob/auth": "workspace:*",
     "@bob/config": "workspace:*",
     "@bob/db": "workspace:*",
+    "@bob/events": "workspace:*",
     "@bob/execution": "workspace:*",
     "@bob/observability": "workspace:*",
     "@bob/sdlc-view": "workspace:*",

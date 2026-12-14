@@ -1,6 +1,7 @@
 // BOB-80 (BOB-75 Phase 3): the SdlcEdge's attempt level. Watches (up to MAX_WATCHED_ITEMS
 // per socket since BOB-94, in the socket's hibernation-safe attachment), the ephemeral live tail, and display-only CI.
 // Runs under node tests with fakes; edge-do.ts wires it to the DO.
+import { isReadonlyArrayEmpty, isReadonlyArrayNonEmpty } from "effect/Array";
 import type { PipelineSource } from "./pipeline";
 import { currentPipeline, watchedIds, type AttemptMessage, type ItemSnapshot, type PlanSnapshot, type TailFrame, type TopologyRepo, type WatchMessage } from "@bob/sdlc-view";
 import { mayWatch, readAttachment, watchesOf, type AttachedSocket } from "./edge-sockets";
@@ -92,12 +93,27 @@ export class AttemptEdge {
     const target = source.match(item, topology);
     if (!target) return;
     const message = await source.read(item, topology, cachedOnly);
-    const latest = this.options.item(item.itemId);
-    if (!latest || !message || !currentPipeline(latest, message)) return;
-    if (source.match(latest, this.options.topology())?.slug !== target.slug) return;
-    for (const socket of this.watchers(item.itemId)) {
-      if (!only || socket === only) send(socket, message);
-    }
+
+    if (!message) return;
+
+    const recipients = () => {
+      const latest = this.options.item(item.itemId);
+
+      if (!latest || !currentPipeline(latest, message) ||
+        source.match(latest, this.options.topology())?.slug !== target.slug) return [];
+
+      return this.watchers(item.itemId).filter(socket => !only || socket === only);
+    };
+
+    const viewers = recipients();
+
+    if (isReadonlyArrayEmpty(viewers)) return;
+
+    for (const socket of viewers) send(socket, message);
+
+    const publication = source.publish(target.slug, message, () => isReadonlyArrayNonEmpty(recipients()));
+
+    if (publication) this.schedule(publication);
   }
 
   ingestOutput(slug: string, frame: unknown): boolean {
