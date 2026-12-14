@@ -17,7 +17,7 @@ import {
 } from "../handlers/cockpitControls.js";
 import { cockpitStatus } from "../handlers/cockpitStatus.js";
 import { dispatchControlSet } from "../handlers/dispatchControl.js";
-import { proxyControlSet } from "../handlers/proxyControl.js";
+import { proxyControlSet, proxySignIn } from "../handlers/proxyControl.js";
 import { budgetSetPolicy, budgetState, budgetThroughput } from "../handlers/budget.js";
 import { forgegraphImportAllApps } from "../handlers/forgegraph.js";
 import {
@@ -95,6 +95,13 @@ export const makeOperationsHandlers = (ctx: HandlerContext) => {
       (ctx, input: Parameters<typeof proxyControlSet>[1]) =>
         proxyControlSet(
           ctx as unknown as Parameters<typeof proxyControlSet>[0],
+          input,
+        ),
+    ),
+    "proxyControl.signIn": bind(
+      (ctx, input: Parameters<typeof proxySignIn>[1]) =>
+        proxySignIn(
+          ctx as unknown as Parameters<typeof proxySignIn>[0],
           input,
         ),
     ),

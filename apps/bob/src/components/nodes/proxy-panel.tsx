@@ -14,14 +14,19 @@
  * that frame and `pending` is the request still in flight. With no `onAction`
  * the panel is read-only and renders no controls: a button that does nothing
  * is worse than none.
+ *
+ * Signing an account in uses `signIn` (proxyControl.signIn): its answers come
+ * back to this page only, because they carry the provider's sign-in URL.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { Badge } from "@gmacko/core/ui/badge";
 import { cn } from "@gmacko/core/ui";
 import type { HostSnapshotWire, ProxyControlAction } from "@bob/ws";
-import { buildProxyPanel, type ProxyTone } from "@bob/ws";
+import { buildProxyPanel, providerLabel, proxySignInInstructions, type ProxyTone } from "@bob/ws";
+
+import type { ProxySignInControls } from "./use-proxy-sign-in";
 
 const TONE_DOT: Record<ProxyTone, string> = {
   green: "bg-emerald-500",
@@ -51,16 +56,112 @@ export interface ProxyPanelProps {
   pending?: ProxyActionRequest | null;
   /** The proxy's answer to the last action. */
   lastResult?: { ok: boolean; detail?: string } | null;
+  /** Present when the viewer may sign accounts in. */
+  signIn?: ProxySignInControls;
+  /** Asks before removing an account; injectable for tests. Defaults to a typed prompt. */
+  confirmRemove?: (account: { providerLabel: string; label: string; provider: string }) => boolean;
 }
 
 const ACTION_BUTTON =
   "rounded-md border border-border px-2 py-0.5 text-xs font-medium hover:bg-muted disabled:opacity-50";
 
-export function ProxyPanel({ snapshot, now, onAction, pending, lastResult }: ProxyPanelProps) {
+const IN_FLIGHT_LABELS: Partial<Record<ProxyControlAction, string>> = {
+  refresh: "Refreshing…",
+  disable: "Disabling…",
+  enable: "Enabling…",
+  verify: "Verifying…",
+  reset_cooldown: "Clearing…",
+  remove: "Removing…",
+};
+
+/** Removing deletes the credential from the proxy, so the operator types the provider name. */
+function promptRemove(account: { providerLabel: string; label: string; provider: string }): boolean {
+  if (typeof window === "undefined") return false;
+  const typed = window.prompt(
+    `Remove ${account.providerLabel} account ${account.label} from the proxy? Its credential is deleted and runs stop using it. Type "${account.provider}" to confirm.`,
+  );
+  return typed?.trim().toLowerCase() === account.provider.toLowerCase();
+}
+
+function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
+  const [redirect, setRedirect] = useState("");
+  const { phase } = signIn;
+  if (phase.kind === "idle") return null;
+  const label = providerLabel(phase.provider);
+
+  return (
+    <div className="border-b border-border bg-muted/40 px-3 py-3 text-sm" role="dialog" aria-label={`${label} sign-in`} data-testid="proxy-sign-in">
+      {phase.kind === "starting" ? <p>Starting {label} sign-in on the proxy…</p> : null}
+
+      {phase.kind === "waiting" ? (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">{proxySignInInstructions(phase.flow)}</p>
+          <a
+            href={phase.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block rounded-md border border-primary px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+            data-testid="proxy-sign-in-open"
+          >
+            Open {label} sign-in page
+          </a>
+          {phase.flow === "redirect" ? (
+            <form
+              className="flex flex-wrap gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                signIn.submitRedirect(redirect);
+                setRedirect("");
+              }}
+            >
+              <input
+                type="url"
+                value={redirect}
+                onChange={(event) => setRedirect(event.target.value)}
+                placeholder="Paste the address the sign-in page ended on"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                aria-label="Address the sign-in page ended on"
+                autoComplete="off"
+              />
+              <button type="submit" className={ACTION_BUTTON} disabled={phase.submitting || !redirect.trim()}>
+                {phase.submitting ? "Sending…" : "Finish sign-in"}
+              </button>
+            </form>
+          ) : null}
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Waiting for the proxy to save the account…</span>
+            <button type="button" className={cn(ACTION_BUTTON, "ml-auto")} onClick={signIn.cancel}>
+              Cancel
+            </button>
+          </div>
+          {phase.note ? (
+            <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
+              {phase.note}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {phase.kind === "done" ? (
+        <div className="flex items-center gap-2">
+          <p className={cn("text-xs", phase.ok ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300")} role="status">
+            {phase.message}
+          </p>
+          <button type="button" className={cn(ACTION_BUTTON, "ml-auto")} onClick={signIn.dismiss}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signIn, confirmRemove = promptRemove }: ProxyPanelProps) {
   const panel = useMemo(() => buildProxyPanel(snapshot, now), [snapshot, now]);
   if (!panel) return null;
 
   const busy = Boolean(pending);
+  const signingIn = Boolean(signIn && signIn.phase.kind !== "idle" && signIn.phase.kind !== "done");
   const act = (request: ProxyActionRequest) => onAction?.(request);
 
   return (
@@ -77,6 +178,25 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult }: Pro
         <span className="ml-auto text-xs text-muted-foreground">
           {panel.latencyLabel ? `${panel.latencyLabel} · ` : ""}checked {panel.checkedLabel}
         </span>
+        {signIn && panel.signInProviders.length > 0 ? (
+          <select
+            className={cn(ACTION_BUTTON, "bg-background")}
+            value=""
+            disabled={signingIn}
+            aria-label="Add an account to the proxy"
+            data-testid="proxy-add-account"
+            onChange={(event) => {
+              if (event.target.value) signIn.start({ provider: event.target.value });
+            }}
+          >
+            <option value="">Add account…</option>
+            {panel.signInProviders.map((option) => (
+              <option key={option.provider} value={option.provider}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
         {onAction ? (
           <button
             type="button"
@@ -89,6 +209,8 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult }: Pro
           </button>
         ) : null}
       </header>
+
+      {signIn ? <SignInBox signIn={signIn} /> : null}
 
       {panel.alerts.length > 0 ? (
         <ul
@@ -143,6 +265,20 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult }: Pro
             <tbody className="divide-y divide-border">
               {panel.accounts.map((account) => {
                 const inFlight = pending?.accountId === account.id ? pending.action : null;
+                const button = (action: ProxyControlAction, label: string, extra?: string) => (
+                  <button
+                    type="button"
+                    className={cn(ACTION_BUTTON, extra)}
+                    disabled={busy}
+                    data-testid={`proxy-action-${action}-${account.id}`}
+                    onClick={() => {
+                      if (action === "remove" && !confirmRemove(account)) return;
+                      act({ action, accountId: account.id });
+                    }}
+                  >
+                    {inFlight === action ? (IN_FLIGHT_LABELS[action] ?? label) : label}
+                  </button>
+                );
                 return (
                   <tr key={account.id} data-testid={`inference-proxy-account-${account.id}`}>
                     <td className="px-3 py-2">
@@ -159,41 +295,29 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult }: Pro
                       {account.requestsLabel}
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{account.detail ?? ""}</td>
-                    {onAction ? (
+                    {onAction || signIn ? (
                       <td className="px-3 py-2 text-right">
-                        <div className="inline-flex gap-1.5">
-                          {account.canRefresh ? (
-                            <button
-                              type="button"
-                              className={ACTION_BUTTON}
-                              disabled={busy}
-                              data-testid={`proxy-action-refresh-${account.id}`}
-                              onClick={() => act({ action: "refresh", accountId: account.id })}
-                            >
-                              {inFlight === "refresh" ? "Refreshing…" : "Refresh"}
-                            </button>
-                          ) : null}
-                          {account.canDisable ? (
-                            <button
-                              type="button"
-                              className={ACTION_BUTTON}
-                              disabled={busy}
-                              data-testid={`proxy-action-disable-${account.id}`}
-                              onClick={() => act({ action: "disable", accountId: account.id })}
-                            >
-                              {inFlight === "disable" ? "Disabling…" : "Disable"}
-                            </button>
-                          ) : null}
-                          {account.canEnable ? (
+                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          {signIn && account.canSignInAgain ? (
                             <button
                               type="button"
                               className={cn(ACTION_BUTTON, "border-primary text-primary")}
-                              disabled={busy}
-                              data-testid={`proxy-action-enable-${account.id}`}
-                              onClick={() => act({ action: "enable", accountId: account.id })}
+                              disabled={signingIn}
+                              data-testid={`proxy-action-sign-in-${account.id}`}
+                              onClick={() => signIn.start({ provider: account.provider, accountId: account.id })}
                             >
-                              {inFlight === "enable" ? "Enabling…" : "Enable"}
+                              Sign in again
                             </button>
+                          ) : null}
+                          {onAction ? (
+                            <>
+                              {account.canRefresh ? button("refresh", "Refresh") : null}
+                              {account.canVerify ? button("verify", "Verify") : null}
+                              {account.canResetCooldown ? button("reset_cooldown", "Clear cooldown") : null}
+                              {account.canDisable ? button("disable", "Disable") : null}
+                              {account.canEnable ? button("enable", "Enable", "border-primary text-primary") : null}
+                              {account.canRemove ? button("remove", "Remove", "text-red-700 dark:text-red-300") : null}
+                            </>
                           ) : null}
                         </div>
                       </td>

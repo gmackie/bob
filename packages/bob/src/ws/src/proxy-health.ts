@@ -47,6 +47,21 @@ export interface ManagementAuthFile {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
+/**
+ * Bob provider id → the proxy's sign-in provider name (`/v8/management/oauth/auth-url`).
+ * Only these providers can be signed in from Bob; the runner refuses anything else.
+ */
+export const PROXY_SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = Object.freeze({
+  claude: "claude",
+  codex: "codex",
+  grok: "xai",
+  kimi: "kimi",
+});
+
+export function canSignInProvider(provider: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PROXY_SIGN_IN_PROVIDERS, provider);
+}
+
 /** The proxy's provider names → Bob's provider ids. Unknown names pass through. */
 const PROVIDER_ALIASES: Record<string, ProxyAccountWire["provider"]> = {
   claude: "claude",

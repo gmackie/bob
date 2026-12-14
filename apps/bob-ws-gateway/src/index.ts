@@ -14,6 +14,7 @@ import { OutboxWorker } from "./outbox.js";
 import { Relay, budgetStore } from "./relay.js";
 import { createBudgetUsageHandler } from "./budget-http.js";
 import { ingestBudgetUsage } from "./budget-ingest.js";
+import { parseProxySignInBody } from "./proxy-sign-in.js";
 import {
   createNudgeHandler,
   createWorkspaceEventHandler,
@@ -456,7 +457,9 @@ const server = createServer(traceHttpRequest(async (req, res) => {
       res.end(JSON.stringify({ error: "Missing workspaceId or requestId" }));
       return;
     }
-    const action = (["refresh", "enable", "disable", "test"] as const).find((a) => a === body.action);
+    const action = (
+      ["refresh", "enable", "disable", "test", "verify", "reset_cooldown", "remove"] as const
+    ).find((a) => a === body.action);
     if (!action) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Unknown action" }));
@@ -492,6 +495,75 @@ const server = createServer(traceHttpRequest(async (req, res) => {
     });
     res.writeHead(delivered ? 200 : 503, { "Content-Type": "application/json" });
     res.end(JSON.stringify(delivered ? { ok: true } : { error: "Host daemon is not connected" }));
+    return;
+  }
+
+  // Sign an account in to the inference proxy, one step per request. Owner-
+  // gated like proxy-control. Unlike proxy-control this waits for the daemon's
+  // answer and returns it in the response instead of broadcasting it: `start`
+  // carries the provider's sign-in URL, which is for the caller alone. Neither
+  // the URL nor the pasted redirect is logged or audited.
+  if (req.method === "POST" && req.url === "/internal/proxy-sign-in") {
+    const bearer = bearerFrom(req.headers.authorization);
+    const principal = bearer ? await validateInternalBearer(bearer) : null;
+    if (!principal) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
+    const body = (await readJsonBody(req)) as {
+      workspaceId?: string;
+      requestId?: string;
+      step?: string;
+      provider?: string;
+      accountId?: string;
+      state?: string;
+      redirectUrl?: string;
+    } | null;
+    const parsed = parseProxySignInBody(body);
+    if ("error" in parsed) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: parsed.error }));
+      return;
+    }
+
+    const ownerId = await workspaceOwnerId(parsed.workspaceId);
+    if (!ownerId || !principalMayActAs(principal, ownerId)) {
+      auditInternal(principal, "internal.denied", {
+        endpoint: "proxy-sign-in",
+        workspaceId: parsed.workspaceId,
+      });
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden: not this workspace's owner" }));
+      return;
+    }
+
+    auditInternal(principal, "internal.proxy_sign_in", {
+      workspaceId: parsed.workspaceId,
+      step: parsed.message.step,
+      ...(parsed.message.provider ? { provider: parsed.message.provider } : {}),
+      ...(parsed.message.accountId ? { accountId: parsed.message.accountId } : {}),
+    });
+
+    const answer = await relay.requestProxySignIn(parsed.workspaceId, parsed.message);
+    if (answer === "offline") {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Host daemon is not connected" }));
+      return;
+    }
+    if (answer === "timeout") {
+      res.writeHead(504, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "The host daemon did not answer in time" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(
+      JSON.stringify({
+        ok: answer.ok,
+        ...(answer.signIn ? { signIn: answer.signIn } : {}),
+        ...(answer.detail ? { detail: answer.detail } : {}),
+      }),
+    );
     return;
   }
 

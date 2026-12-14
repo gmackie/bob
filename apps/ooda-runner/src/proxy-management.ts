@@ -19,6 +19,13 @@ export const MANAGEMENT_PATHS = {
   credentials: "/credentials",
   credentialsRefresh: "/credentials/refresh",
   credentialsStatus: "/credentials/status",
+  /** Newer proxies only; older ones answer 404. */
+  credentialsVerify: "/credentials/verify",
+  cooldownReset: "/routing/cooldown/reset",
+  oauthAuthUrl: "/oauth/auth-url",
+  oauthStatus: "/oauth/status",
+  oauthCallback: "/oauth/callback",
+  oauthSession: "/oauth/session",
   usageQueue: "/observability/usage/queue",
 } as const;
 
@@ -41,8 +48,12 @@ export function managementUrl(baseUrl: string, path: string, query?: Query): str
  * What an HTTP status from the management API means to an operator. A 404 on a
  * v8 route is the one Bob cannot fix from its side: the proxy is too old.
  */
-export function describeManagementStatus(status: number): string {
-  if (status === 404) return "the proxy predates the v8 management API (HTTP 404); upgrade CLIProxyAPI";
+export function describeManagementStatus(status: number, feature?: string): string {
+  if (status === 404) {
+    return feature
+      ? `this proxy version cannot ${feature} (HTTP 404); upgrade CLIProxyAPI`
+      : "the proxy predates the v8 management API (HTTP 404); upgrade CLIProxyAPI";
+  }
   if (status === 401 || status === 403) return `the proxy rejected the management key (HTTP ${status})`;
   return `management API answered HTTP ${status}`;
 }
