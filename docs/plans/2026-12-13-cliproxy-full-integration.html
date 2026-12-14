@@ -50,6 +50,8 @@
   .badge.done     { background: var(--teal-soft);   color: var(--teal); }
   .badge.urgent   { background: var(--red-soft);    color: var(--red); }
   .badge.todo     { background: var(--line);        color: var(--muted); }
+  .badge.review   { background: var(--info-soft);   color: var(--info); }
+  .badge.partial  { background: var(--warn-soft);   color: var(--warn); }
 
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin: 1.5rem 0; }
   .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; }
@@ -106,9 +108,9 @@
 <header class="hero">
   <div class="hero-inner">
     <div class="kicker">Implementation plan · patching the last cables</div>
-    <h1>Bob × CLIProxyAPI: full integration <span class="badge draft">Draft</span></h1>
+    <h1>Bob × CLIProxyAPI: full integration <span class="badge review">In review</span></h1>
     <p class="meta">
-      <span>2026-12-13</span>
+      <span>2026-12-13 · updated 2026-12-14</span>
       <span>repo: <code>bob</code> @ <code>master</code> + <code>CLIProxyAPI</code> fork</span>
       <span>author: Claude</span>
     </p>
@@ -126,7 +128,7 @@
   </div>
 
   <div class="progress" aria-label="Phase progress">
-    <i class="done"></i><i class="active"></i><i></i><i></i><i></i><i></i><i></i>
+    <i class="done"></i><i class="done"></i><i class="active"></i><i class="active"></i><i class="active"></i><i class="active"></i><i></i>
   </div>
 
   <h2>Overview</h2>
@@ -212,13 +214,34 @@
   <h2>Milestones</h2>
   <ul class="timeline">
     <li class="done"><b>Phase 0: Baseline</b><br>Surveyed 2026-12-13: what Bob calls, what v8 offers, and what production runs.</li>
-    <li class="hot"><b>Phase 1: Move every management call to v8</b><br>Must be deployed by 2026-12-24, which leaves a week of slack before the retirement date.</li>
-    <li><b>Phase 2: Bring the proxy fork current</b><br>Starts only after the Phase 1 runner is deployed.</li>
-    <li><b>Phase 3: Sign in and repair accounts from Bob</b><br>OAuth flow, re-auth, verify, cooldown reset and remove, on web and phone.</li>
-    <li><b>Phase 4: Route everything that can go through the proxy</b><br>Grok, the HTTP callers, per-caller keys and the model catalog.</li>
-    <li><b>Phase 5: See what the proxy did</b><br>Serving account per run, usage sparkline, logs, in-flight requests and a sign-in push.</li>
+    <li class="done"><b>Phase 1: Move every management call to v8</b><br>Merged 2026-12-14 (bob #376). Still has to be deployed to the runner hosts by 2026-12-24.</li>
+    <li class="active"><b>Phase 2: Bring the proxy fork current</b><br>In review (fork #11). Deploy only after the Phase 1 runner is live.</li>
+    <li class="active"><b>Phase 3: Sign in and repair accounts from Bob</b><br>In review (bob #379).</li>
+    <li class="active"><b>Phase 4: Route everything that can go through the proxy</b><br>In review (bob #380).</li>
+    <li class="active"><b>Phase 5: See what the proxy did</b><br>In review (bob #379).</li>
     <li><b>Phase 6: Certify</b><br>Live acceptance from the phone, retire leftovers, record receipts.</li>
   </ul>
+
+  <h2>Status, 2026-12-14</h2>
+  <table>
+    <thead><tr><th>Change</th><th>Carries</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>bob #376</td><td>Phase 1: v8 management client, too-old-proxy message, v0 guard in CI</td><td>Runner 340/342 (2 pre-existing macOS sandbox and file-watch failures); full CI green</td><td><span class="badge done">Merged</span></td></tr>
+      <tr><td>bob #377</td><td>Phase 3. Merged into the Phase 1 branch after #376 had already landed, so it never reached master</td><td>Carried by #379</td><td><span class="badge partial">Superseded</span></td></tr>
+      <tr><td>bob #379</td><td>Phases 3 and 5: sign-in and repair, Served by, version and update, in-flight, models, sparkline, logs, sign-in push (migration 0047)</td><td>Runner 51, ws 133, gateway relay 69, db 18, api 9, web 26, mobile 570, contracts 75; typecheck clean; a lint fix pushed</td><td><span class="badge review">Open</span></td></tr>
+      <tr><td>bob #380</td><td>Phase 4: resolver in <code>@gmacko/core</code>, Claude and Grok HTTP calls through the proxy, OpenAI opt-in, <code>CLIPROXY_INFERENCE_API_KEY</code></td><td>Core 12, Grok runner 4, OODA 7, execution providers 141; product boundary passes</td><td><span class="badge review">Open</span></td></tr>
+      <tr><td>CLIProxyAPI fork #11</td><td>Phase 2: owned commits replayed onto current upstream, Bob contract tests, plugin module tidy</td><td><code>go test ./...</code> 115 packages; plugin <code>-race</code>; UI verify 757 tests; gofmt clean</td><td><span class="badge review">Open</span></td></tr>
+    </tbody>
+  </table>
+  <details>
+    <summary>What was learned along the way</summary>
+    <ul>
+      <li>Merging upstream into the fork conflicted on 1,062 files. The old fork history interleaved upstream commits that upstream has since rewritten. Only 21 commits were the fork's own, so those were replayed onto upstream; one was already upstream. An <code>ours</code> merge keeps the old fork main as an ancestor, so no force push is needed.</li>
+      <li>The proxy turns a session id that isn't a UUID into a UUID. Agent CLIs send UUIDs, which pass through unchanged, so Bob's run links keep working. The contract test now pins this.</li>
+      <li>The production fork lacks <code>/credentials/verify</code> and <code>/observability/requests/in-flight</code>. Bob reports "this proxy version cannot verify accounts" and leaves the in-flight count out until Phase 2 ships.</li>
+      <li>A proxied provider's node-page "Sign in" used to start a host CLI login, which never changed what serves its runs. It now starts the proxy sign-in.</li>
+    </ul>
+  </details>
 
   <h2>Phase 0: Baseline <span class="badge done">Done</span></h2>
   <p>Established by reading Bob, the fork, and upstream on 2026-12-13. Later phases cite these facts instead of re-checking them.</p>
@@ -240,55 +263,55 @@
     <span class="from">GET /v0/management/usage-queue</span><span class="arrow">→</span><span class="to">GET /v8/management/observability/usage/queue</span>
   </div>
 
-  <h2>Phase 1: Move every management call to v8 <span class="badge urgent">Urgent</span></h2>
+  <h2>Phase 1: Move every management call to v8 <span class="badge done">Merged</span> <span class="badge urgent">Deploy by 12-24</span></h2>
   <p>A small, mechanical change with a hard deadline. Production already serves v8, so this does not wait on any proxy deploy.</p>
   <table>
     <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>Create one management client that owns the <code>/v8/management</code> prefix and every path. The monitor, control relay, usage poller and collector all call it.</td><td>new <code>apps/ooda-runner/src/proxy-management.ts</code>, <code>proxy-monitor.ts</code>, <code>proxy-control.ts</code>, <code>budget/usage-poller.ts</code>, <code>budget/collector.ts</code></td><td>Unit tests check the exact v8 URL and bearer header for each call.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Report a 404 on v8 clearly. The panel should say "proxy predates the v8 management API" instead of a bare HTTP 404.</td><td><code>proxy-management.ts</code>, <code>proxy-monitor.ts</code></td><td>Test with a 404 fixture.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Update the fixtures, tests and comments that name v0 paths.</td><td><code>proxy-monitor.test.ts</code>, <code>proxy-control.test.ts</code>, <code>budget/*.test.ts</code>, <code>budget/usage-ledger.ts</code></td><td><code>pnpm test</code> in <code>apps/ooda-runner</code> and <code>packages/bob/src/ws</code>.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add a guard test that fails on any <code>/v0/management</code> string in source. Plans and docs history are exempt.</td><td>new <code>scripts/verify-proxy-management-v8.test.mjs</code></td><td>Runs in CI next to the product-boundary check.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Update the ops docs.</td><td><code>docs/ops/budget-collector.md</code>, <code>docs/ops/multi-provider-host-setup.md</code></td><td>Review.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Create one management client that owns the <code>/v8/management</code> prefix and every path. The monitor, control relay, usage poller and collector all call it.</td><td>new <code>apps/ooda-runner/src/proxy-management.ts</code>, <code>proxy-monitor.ts</code>, <code>proxy-control.ts</code>, <code>budget/usage-poller.ts</code>, <code>budget/collector.ts</code></td><td>Unit tests check the exact v8 URL and bearer header for each call.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Report a 404 on v8 clearly. The panel should say "proxy predates the v8 management API" instead of a bare HTTP 404.</td><td><code>proxy-management.ts</code>, <code>proxy-monitor.ts</code></td><td>Test with a 404 fixture.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Update the fixtures, tests and comments that name v0 paths.</td><td><code>proxy-monitor.test.ts</code>, <code>proxy-control.test.ts</code>, <code>budget/*.test.ts</code>, <code>budget/usage-ledger.ts</code></td><td><code>pnpm test</code> in <code>apps/ooda-runner</code> and <code>packages/bob/src/ws</code>.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Add a guard test that fails on any <code>/v0/management</code> string in source. Plans and docs history are exempt.</td><td>new <code>scripts/verify-proxy-management-v8.test.mjs</code></td><td>Runs in CI next to the product-boundary check.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Update the ops docs.</td><td><code>docs/ops/budget-collector.md</code>, <code>docs/ops/multi-provider-host-setup.md</code></td><td>Review.</td><td><span class="badge done">Done</span></td></tr>
       <tr><td>Deploy the runner and the budget collector.</td><td>runner hosts, collector unit</td><td>Nodes lists the accounts. Hourly budget buckets keep advancing. A refresh from Bob succeeds. Receipt recorded.</td><td><span class="badge todo">Todo</span></td></tr>
     </tbody>
   </table>
 
-  <h2>Phase 2: Bring the proxy fork current <span class="badge todo">Todo</span></h2>
+  <h2>Phase 2: Bring the proxy fork current <span class="badge review">In review</span></h2>
   <p>This work happens in the CLIProxyAPI fork, not in Bob, and is gated on the Phase 1 deploy. Once the fork is rebased, the retirement applies to us too.</p>
   <table>
     <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>Rebase the owned fork patches (CLIP-1 to CLIP-14: owned UI, tracing, usage insights, quota monitor) onto current upstream.</td><td>CLIProxyAPI fork</td><td>Fork CI green. The owned UI and tracing still work.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add a contract test in the fork, which produces the data, for the fields Bob reads. On credentials: <code>id</code>, <code>name</code>, <code>auth_index</code>, <code>provider</code>, <code>status</code>, <code>disabled</code>, <code>unavailable</code>, <code>email</code>, <code>cooldowns</code>, <code>recent_requests</code>, <code>last_refresh</code>, <code>quota</code>, <code>model_quotas</code>. On usage-queue records: <code>timestamp</code>, <code>provider</code>, <code>model</code>, <code>auth_index</code>, <code>api_key</code>, <code>session_id</code>, <code>failed</code>, <code>tokens</code>.</td><td>fork test package</td><td>The test fails when any of these fields is renamed or dropped.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Carry the proxy version and the latest available version in the snapshot. Nodes shows "update available".</td><td><code>proxy-monitor.ts</code>, <code>packages/bob/src/ws/src/protocol.ts</code>, <code>proxy-panel.tsx</code>, <code>ProxyCard.tsx</code></td><td>Model tests.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Rebase the owned fork patches (CLIP-1 to CLIP-14: owned UI, tracing, usage insights, quota monitor) onto current upstream.</td><td>CLIProxyAPI fork</td><td>Fork CI green. The owned UI and tracing still work.</td><td><span class="badge review">Fork #11</span></td></tr>
+      <tr><td>Add a contract test in the fork, which produces the data, for the fields Bob reads. On credentials: <code>id</code>, <code>name</code>, <code>auth_index</code>, <code>provider</code>, <code>status</code>, <code>disabled</code>, <code>unavailable</code>, <code>email</code>, <code>cooldowns</code>, <code>recent_requests</code>, <code>last_refresh</code>, <code>quota</code>, <code>model_quotas</code>. On usage-queue records: <code>timestamp</code>, <code>provider</code>, <code>model</code>, <code>auth_index</code>, <code>api_key</code>, <code>session_id</code>, <code>failed</code>, <code>tokens</code>.</td><td>fork test package</td><td>The test fails when any of these fields is renamed or dropped.</td><td><span class="badge review">Fork #11</span></td></tr>
+      <tr><td>Carry the proxy version and the latest available version in the snapshot. Nodes shows "update available".</td><td><code>proxy-monitor.ts</code>, <code>packages/bob/src/ws/src/protocol.ts</code>, <code>proxy-panel.tsx</code>, <code>ProxyCard.tsx</code></td><td>Model tests.</td><td><span class="badge review">#379</span></td></tr>
       <tr><td>Deploy through ForgeGraph, keeping the previous image for rollback.</td><td>app <code>cli-proxy-api</code></td><td>Budget meters refresh within an hour. Accounts unchanged. Receipt recorded.</td><td><span class="badge todo">Todo</span></td></tr>
     </tbody>
   </table>
 
-  <h2>Phase 3: Sign in and repair accounts from Bob <span class="badge todo">Todo</span></h2>
+  <h2>Phase 3: Sign in and repair accounts from Bob <span class="badge review">In review</span></h2>
   <p>Every new action uses the existing <code>proxy_control</code> relay, so the management key stays on the runner and the server never holds it.</p>
   <table>
     <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>Add new actions to <code>ProxyControlAction</code>: <code>signIn</code>, <code>signInStatus</code>, <code>signInComplete</code>, <code>signInCancel</code>, <code>reauth</code>, <code>verify</code>, <code>resetCooldown</code>, <code>remove</code>.</td><td><code>packages/bob/src/ws/src/protocol.ts</code>, <code>apps/ooda-runner/src/proxy-control.ts</code>, <code>packages/bob/src/api/src/handlers/proxyControl.ts</code></td><td>Runner tests on recorded v8 responses. Unknown actions are refused.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Map each action to its v8 call. Sign-in starts with <code>POST /oauth/auth-url</code>, called with <code>provider</code> for a new account or <code>auth_index</code> for re-auth, which makes the proxy check that the account matches. Then <code>GET /oauth/status?state=</code> until it returns ok or error, <code>POST /oauth/callback</code> for the pasted redirect, and <code>DELETE /oauth/session</code> to cancel. The other actions use <code>POST /credentials/verify</code>, <code>POST /routing/cooldown/reset</code> and <code>DELETE /credentials</code>.</td><td><code>proxy-management.ts</code></td><td>One test per endpoint. Paste-back body confirmed against the fork.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Send the login URL only to the client that asked for it. It is never broadcast or persisted. Owner-only, and every action is audited.</td><td><code>apps/bob-ws-gateway/src/relay.ts</code>, <code>proxyControl.ts</code></td><td>Relay test: a second subscriber never sees the URL. An audit row is written for each action.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Web: "Add account" on the proxy panel, "Sign in again" on rows in error, verify and clear cooldown on each row, and remove behind a typed confirmation.</td><td><code>apps/bob/src/components/nodes/proxy-panel.tsx</code></td><td>View-model tests.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Phone: the same actions on the proxy card. A sign-in sheet opens the URL in the system browser, polls status, accepts a pasted redirect, and handles device-code flows (<code>flow: "device"</code>).</td><td><code>apps/mobile-bob/src/features/nodes/ProxyCard.tsx</code>, new sign-in sheet</td><td>Model tests, then a manual run on the phone.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Replace the "sign in on the proxy" message with a "Sign in again" button that starts the flow.</td><td><code>provider-health.ts</code>, dispatch-gate remedy copy</td><td>Test.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add new actions to <code>ProxyControlAction</code>: <code>signIn</code>, <code>signInStatus</code>, <code>signInComplete</code>, <code>signInCancel</code>, <code>reauth</code>, <code>verify</code>, <code>resetCooldown</code>, <code>remove</code>.</td><td><code>packages/bob/src/ws/src/protocol.ts</code>, <code>apps/ooda-runner/src/proxy-control.ts</code>, <code>packages/bob/src/api/src/handlers/proxyControl.ts</code></td><td>Runner tests on recorded v8 responses. Unknown actions are refused.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Map each action to its v8 call. Sign-in starts with <code>POST /oauth/auth-url</code>, called with <code>provider</code> for a new account or <code>auth_index</code> for re-auth, which makes the proxy check that the account matches. Then <code>GET /oauth/status?state=</code> until it returns ok or error, <code>POST /oauth/callback</code> for the pasted redirect, and <code>DELETE /oauth/session</code> to cancel. The other actions use <code>POST /credentials/verify</code>, <code>POST /routing/cooldown/reset</code> and <code>DELETE /credentials</code>.</td><td><code>proxy-management.ts</code></td><td>One test per endpoint. Paste-back body confirmed against the fork.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Send the login URL only to the client that asked for it. It is never broadcast or persisted. Owner-only, and every action is audited.</td><td><code>apps/bob-ws-gateway/src/relay.ts</code>, <code>proxyControl.ts</code></td><td>Relay test: a second subscriber never sees the URL. An audit row is written for each action.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Web: "Add account" on the proxy panel, "Sign in again" on rows in error, verify and clear cooldown on each row, and remove behind a typed confirmation.</td><td><code>apps/bob/src/components/nodes/proxy-panel.tsx</code></td><td>View-model tests.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Phone: the same actions on the proxy card. A sign-in sheet opens the URL in the system browser, polls status, accepts a pasted redirect, and handles device-code flows (<code>flow: "device"</code>).</td><td><code>apps/mobile-bob/src/features/nodes/ProxyCard.tsx</code>, new sign-in sheet</td><td>Model tests, then a manual run on the phone.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Replace the "sign in on the proxy" message with a "Sign in again" button that starts the flow.</td><td><code>provider-health.ts</code>, dispatch-gate remedy copy</td><td>Test.</td><td><span class="badge review">#379</span></td></tr>
     </tbody>
   </table>
 
-  <h2>Phase 4: Route everything that can go through the proxy <span class="badge todo">Todo</span></h2>
+  <h2>Phase 4: Route everything that can go through the proxy <span class="badge review">In review</span></h2>
   <table>
     <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>Move the route resolver to <code>@gmacko/core</code>, which owns infrastructure, and re-export it from <code>@bob/execution/providers</code> so current callers don't change.</td><td>new <code>packages/core/src/inference-proxy/</code>, <code>apps/bob-execution/src/providers/proxy-route.ts</code></td><td>Product-boundary test passes. Existing route tests pass unchanged.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Route Grok through the proxy's <code>/v1/chat/completions</code> with the proxy key. The grok CLI has no base-URL setting, so only the HTTP path is proxied. Grok's lights come from the proxy's xAI accounts; the <code>xai → grok</code> alias already exists.</td><td><code>apps/ooda-runner/src/grok-runner.ts</code>, <code>proxy-route.ts</code>, <code>cli-provider.ts</code></td><td>Unit tests, then one live Grok run.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>HTTP callers take their base URL and key from the route. Per provider, <code>api_key</code> remains an explicit opt-out.</td><td><code>apps/ooda-runner/src/runner-server.ts</code>, <code>packages/core/src/inference/providers.ts</code>, <code>packages/ooda/src/kernel/host-providers.ts</code></td><td>Tests: proxy URL when a route exists, vendor URL otherwise.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Give agent runs and server-side inference separate proxy keys, so the ledger and governor attribute each kind of spend.</td><td>collector config <code>BOB_BUDGET_BOB_API_KEYS</code>, ops docs</td><td>Ledger test with two keys.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add a model catalog. The snapshot lists the models the proxy serves for each provider, and model pickers offer only those.</td><td><code>proxy-monitor.ts</code>, <code>protocol.ts</code>, provider settings UI</td><td>Unit tests.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Move the route resolver to <code>@gmacko/core</code>, which owns infrastructure, and re-export it from <code>@bob/execution/providers</code> so current callers don't change.</td><td>new <code>packages/core/src/inference-proxy/</code>, <code>apps/bob-execution/src/providers/proxy-route.ts</code></td><td>Product-boundary test passes. Existing route tests pass unchanged.</td><td><span class="badge review">#380</span></td></tr>
+      <tr><td>Route Grok through the proxy's <code>/v1/chat/completions</code> with the proxy key. The grok CLI has no base-URL setting, so only the HTTP path is proxied. Grok's lights come from the proxy's xAI accounts; the <code>xai → grok</code> alias already exists.</td><td><code>apps/ooda-runner/src/grok-runner.ts</code>, <code>proxy-route.ts</code>, <code>cli-provider.ts</code></td><td>Unit tests, then one live Grok run.</td><td><span class="badge review">#380</span></td></tr>
+      <tr><td>HTTP callers take their base URL and key from the route. Per provider, <code>api_key</code> remains an explicit opt-out.</td><td><code>apps/ooda-runner/src/runner-server.ts</code>, <code>packages/core/src/inference/providers.ts</code>, <code>packages/ooda/src/kernel/host-providers.ts</code></td><td>Tests: proxy URL when a route exists, vendor URL otherwise.</td><td><span class="badge review">#380</span></td></tr>
+      <tr><td>Give agent runs and server-side inference separate proxy keys, so the ledger and governor attribute each kind of spend.</td><td>collector config <code>BOB_BUDGET_BOB_API_KEYS</code>, ops docs</td><td>Ledger test with two keys.</td><td><span class="badge review">#380</span></td></tr>
+      <tr><td>Add a model catalog. The snapshot lists the models the proxy serves for each provider, and model pickers offer only those.</td><td><code>proxy-monitor.ts</code>, <code>protocol.ts</code>, provider settings UI</td><td>Unit tests.</td><td><span class="badge partial">Snapshot only</span></td></tr>
     </tbody>
   </table>
   <details>
@@ -296,15 +319,15 @@
     <p>The proxy holds a Kimi account. No Bob CLI is Kimi-native, though. Claude Code pointed at the proxy could run Kimi through the <code>/v1/messages</code> translation, but that makes it a model choice, not a provider. It waits on the catalog task and on a decision (see Open Questions).</p>
   </details>
 
-  <h2>Phase 5: See what the proxy did <span class="badge todo">Todo</span></h2>
+  <h2>Phase 5: See what the proxy did <span class="badge review">In review</span></h2>
   <table>
     <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>Run detail shows the auth mode, the serving account (masked), the model and the tokens. The data comes from <code>BobSessionUsageWire.authIndex</code>, joined to the run through the session links.</td><td><code>apps/bob/src/app/(dashboard)/runs/[runId]/page.tsx</code>, budget RPC, mobile run detail</td><td>View-model tests, then one live run.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add a 24-hour usage sparkline per provider on Nodes, drawn from the hourly buckets already ingested.</td><td><code>proxy-panel.tsx</code>, budget RPC</td><td>Renders correctly from a fixture.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add <code>logs</code> and <code>errors</code> actions that read <code>/v8/management/observability/logs</code> and <code>/logs/errors</code> through the relay. Output is redacted, owner-only, and shown in a drawer.</td><td><code>proxy-control.ts</code>, <code>proxy-panel.tsx</code></td><td>Redaction test: no key, bearer token or email survives.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Carry the in-flight request count in the snapshot. It appears on Nodes and in the sidebar status strip.</td><td><code>proxy-monitor.ts</code>, sidebar status strip</td><td>Unit tests.</td><td><span class="badge todo">Todo</span></td></tr>
-      <tr><td>Add a push for "account needs sign-in", sent when an account has been in error for more than 15 minutes. It deep-links to the Phase 3 sign-in action.</td><td>notification preferences, enum migration, push gate</td><td>Preference tests. The push is sent once per state change.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Run detail shows the auth mode, the serving account (masked), the model and the tokens. The data comes from <code>BobSessionUsageWire.authIndex</code>, joined to the run through the session links.</td><td><code>apps/bob/src/app/(dashboard)/runs/[runId]/page.tsx</code>, budget RPC, mobile run detail</td><td>View-model tests, then one live run.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Add a 24-hour usage sparkline per provider on Nodes, drawn from the hourly buckets already ingested.</td><td><code>proxy-panel.tsx</code>, budget RPC</td><td>Renders correctly from a fixture.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Add <code>logs</code> and <code>errors</code> actions that read <code>/v8/management/observability/logs</code> and <code>/logs/errors</code> through the relay. Output is redacted, owner-only, and shown in a drawer.</td><td><code>proxy-control.ts</code>, <code>proxy-panel.tsx</code></td><td>Redaction test: no key, bearer token or email survives.</td><td><span class="badge review">#379</span></td></tr>
+      <tr><td>Carry the in-flight request count in the snapshot. It appears on Nodes and in the sidebar status strip.</td><td><code>proxy-monitor.ts</code>, sidebar status strip</td><td>Unit tests.</td><td><span class="badge partial">Nodes only</span></td></tr>
+      <tr><td>Add a push for "account needs sign-in", sent when an account has been in error for more than 15 minutes. It deep-links to the Phase 3 sign-in action.</td><td>notification preferences, enum migration, push gate</td><td>Preference tests. The push is sent once per state change.</td><td><span class="badge review">#379</span></td></tr>
     </tbody>
   </table>
 
@@ -317,6 +340,10 @@
       <tr><td>Point the open items of the 2026-09-20 plan at this plan.</td><td><code>docs/plans/2026-09-20-cliproxy-monitoring-and-navigation.html</code></td><td>Review.</td><td><span class="badge todo">Todo</span></td></tr>
     </tbody>
   </table>
+
+  <div class="callout">
+    <strong>Deploy order.</strong> (1) Merge #379 and #380 and redeploy the runner hosts and the budget collector. Phase 1 is merged but does nothing until the runners run it. (2) Confirm Nodes lists the accounts and the budget ledger is advancing. (3) Only then merge fork #11 and deploy <code>cli-proxy-api</code>, keeping the current image for rollback.
+  </div>
 
   <h2>Risks &amp; Mitigations</h2>
   <table>
