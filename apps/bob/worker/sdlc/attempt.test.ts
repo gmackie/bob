@@ -2,6 +2,7 @@
 // fan-out, watches across hibernation, the unavailable marker, ResolveInput checks.
 import { describe, expect, it, vi } from "vitest";
 import { encodeAnswers, MAX_WATCHED_ITEMS, TAIL_LIMITS, type CiMessage, type ItemSnapshot, type PendingInput, type PlanSnapshot, type TailFrame } from "@bob/sdlc-view";
+import { normalizeEvents } from "@bob/events/ingest";
 import { PipelineSource } from "./pipeline";
 import { AttemptEdge, tailResponse } from "./attempt-edge";
 import { EdgeController } from "./controller";
@@ -556,4 +557,195 @@ it("sends matching Verify streams only to still-authorized watchers, without cha
   expect(revoked.sent).toEqual([]);
   expect(idle.sent).toEqual([]);
   expect(h.controller.store.item("i1")).toEqual(before);
+});
+
+const watchedHead = "a".repeat(40);
+const writer = "x".repeat(40);
+
+const pipelineRoute = {
+  workspaceId: "w",
+  target,
+  eventSource: "bob-pipeline",
+  verify: "repo",
+  scope: "suite",
+};
+
+const feedEnv = {
+  SDLC_EDGE_WORKSPACE_ID: "w",
+  SDLC_EDGE_INGEST_TOKEN: TOKEN,
+  SDLC_PIPELINES: JSON.stringify({ product: pipelineRoute }),
+  SDLC_EVENT_ORIGIN: "https://events.example",
+  SDLC_EVENT_WRITER_KEYS: JSON.stringify({ "bob-pipeline": writer }),
+  SDLC_VERIFY_TOKEN: "v".repeat(40),
+  SDLC_VERIFY_ORIGIN: "https://verify.example",
+};
+
+const watched = item("validating", { publishedSha: watchedHead });
+
+const output = {
+  repositoryId: "repo", scopeId: "suite", sha: watchedHead,
+  runId: "job", sequence: 1, status: "running", lines: ["sensitive output"],
+};
+
+it("publishes each watched observation once to its own Bob writer with no private output", async () => {
+  const post = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ accepted: 1 }));
+
+  const source = new PipelineSource(feedEnv, (url, init) => init.method === "POST"
+    ? post(url, init) : Promise.resolve(Response.json({ reports: [] })));
+
+  const h = harness([watched], source);
+  const first = h.connect("u1");
+
+  h.watch(first, "i1");
+  h.watch(h.connect("u2"), "i1");
+  await h.settle();
+  await h.settle();
+  expect(post).toHaveBeenCalledTimes(1);
+
+  const [url, init] = post.mock.calls[0]!;
+
+  expect(url).toBe("https://events.example/api/v1/adlc/events/sources/bob-pipeline");
+  expect(init).toMatchObject({ method: "POST", redirect: "error", signal: expect.any(AbortSignal) });
+  expect(Object.fromEntries(new Headers(init.headers))).toEqual({
+    authorization: "Bearer " + writer, "content-type": "application/json",
+  });
+  expect(JSON.parse(String(init.body))).toEqual({
+    id: expect.any(String),
+    record: { type: "pipeline", workspaceId: "w", itemId: "i1", attemptId: "a1", sha: watchedHead, reports: [], output: [] },
+  });
+  expect(h.edge.ingestOutput("product", output)).toBe(true);
+  await h.settle();
+  await h.settle();
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(post.mock.calls[1]![1].body)).record.output).toEqual([
+    { runId: "job", sequence: 1, status: "running", lines: [], at: expect.any(Number) },
+  ]);
+
+  const [event] = normalizeEvents(
+    { tenantId: "tenant", productId: "bob", source: "bob", appIds: ["mono:bob"], workspaceId: "w" },
+    JSON.parse(String(post.mock.calls[1]![1].body)),
+  );
+
+  expect(event?.detail).toMatchObject({ kind: "bob.pipeline", itemId: "i1", sha: watchedHead });
+  expect(JSON.stringify(post.mock.calls)).not.toContain("sensitive output");
+  expect(messages(first).at(-1)).toMatchObject({ output: [{ lines: ["sensitive output"] }] });
+  await h.edge.pollCi();
+  await h.settle();
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("distinguishes unavailable from unconfigured while publishing a stream before the provider replies", async () => {
+  const source = new PipelineSource(feedEnv);
+
+  expect(source.ingest("product", output)).toBe(true);
+
+  const message = await source.read(watched, [], true);
+
+  expect(message?.reports).toBeNull();
+  expect(message?.flights).toBeUndefined();
+});
+
+it("never publishes with an unsafe destination, a reused credential, or an ambiguous source", async () => {
+  const duplicate = { ...pipelineRoute, target: { ...target, projectId: "other" } };
+
+  for (const override of [
+    { SDLC_EVENT_ORIGIN: "http://events.example" },
+    { SDLC_EVENT_ORIGIN: "https://user@events.example" },
+    { SDLC_EVENT_ORIGIN: "https://events.example/path" },
+    { SDLC_EVENT_WRITER_KEYS: undefined },
+    { SDLC_EVENT_WRITER_KEYS: JSON.stringify({ "bob-pipeline": writer, other: writer }) },
+    { SDLC_EVENT_WRITER_KEYS: JSON.stringify({ "bob-pipeline": TOKEN }) },
+    { SDLC_VERIFY_STREAM_KEYS: JSON.stringify({ product: writer }) },
+    { SDLC_VERIFY_TOKEN: writer },
+    { SDLC_PIPELINES: JSON.stringify({ product: pipelineRoute, duplicate }) },
+  ]) {
+    const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ reports: [] }));
+    const h = harness([watched], new PipelineSource({ ...feedEnv, ...override }, send));
+    const viewer = h.connect("u1");
+
+    h.watch(viewer, "i1");
+    await h.settle();
+    await h.settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![1].method).toBe("GET");
+    expect(messages(viewer)).toContainEqual(expect.objectContaining({ type: "pipeline" }));
+  }
+});
+
+it("retries an unacknowledged observation by ID and issues a new ID after recovery", async () => {
+  let now = 50;
+  let available = false;
+  const sent: string[] = [];
+
+  const source = new PipelineSource(feedEnv, async (_url, init) => {
+    if (init.method === "GET") return available ? Response.json({ reports: [] }) : new Response(null, { status: 503 });
+
+    sent.push(String(init.body));
+
+    if (sent.length === 1) throw new Error("connection lost");
+
+    return Response.json({ accepted: 1 });
+  }, () => now);
+
+  const h = harness([watched], source);
+
+  h.watch(h.connect("u1"), "i1");
+  await h.settle();
+  await h.settle();
+
+  for (available of [false, false, true, false]) {
+    now += 21_000;
+    await h.edge.pollCi();
+    await h.settle();
+  }
+
+  expect(sent).toHaveLength(4);
+  expect(sent[1]).toBe(sent[0]);
+  expect(sent.map(body => JSON.parse(body).record.reports)).toEqual([null, null, [], null]);
+  expect(new Set(sent.map(body => JSON.parse(body).id)).size).toBe(3);
+});
+
+it("rechecks watchers, target, attempt and head before a queued observation leaves the edge", async () => {
+  for (const change of ["viewer", "target", "attempt", "sha"]) {
+    let release = () => {};
+
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+
+    const post = vi.fn(async () => {
+      await gate;
+
+      return Response.json({ accepted: 1 });
+    });
+
+    const source = new PipelineSource(feedEnv, (_url, init) => init.method === "POST"
+      ? post() : Promise.resolve(Response.json({ reports: [] })));
+
+    const h = harness([watched], source);
+
+    h.watch(h.connect("u1"), "i1");
+    await h.settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(h.edge.ingestOutput("product", output)).toBe(true);
+    const running = h.settle();
+
+    await Promise.resolve();
+
+    const next = { ...watched, resourceVersion: 6 };
+
+    if (change === "viewer") h.setViewers("");
+
+    if (change === "attempt") next.currentAttemptId = "retry";
+
+    if (change === "target") next.execution = { ...watched.execution!, target: { ...target, projectId: "elsewhere" } };
+
+    if (change === "sha") next.publishedSha = "b".repeat(40);
+
+    h.ingest({ kind: "changes", fromSequence: 1, watermark: 2, items: [next] });
+    release();
+    await running;
+    await h.settle();
+    expect(post).toHaveBeenCalledTimes(1);
+  }
 });

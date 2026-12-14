@@ -10,3 +10,5 @@ export * from "./attempt-beats";
 export * from "./scopes";
 export * from "./activity";
 export * from "./control-room";
+export * from "./entities";
+export * from "./signals";

@@ -2,6 +2,7 @@ import {
   publishedHead,
   isPipelineDigest,
   stripTerminalControls,
+  type ExecutionTarget,
   type ItemSnapshot,
   type PipelineMessage,
   type RunwayFlight,
@@ -9,11 +10,18 @@ import {
   type VerifyOutput,
   type TopologyRepo,
 } from "@bob/sdlc-view";
-import { fullRepoSlug } from "./fg";
+import { z } from "zod";
+import { fullRepoSlug, type FgEnv } from "./fg";
+import { pipelinePublisher } from "./pipeline-events";
 import { readCapped } from "./routes";
 
-export interface PipelineEnv {
+export interface PipelineEnv extends FgEnv {
+  SDLC_EVENT_ORIGIN?: string;
+  SDLC_EVENT_WRITER_KEYS?: string;
+  SDLC_EDGE_INGEST_TOKEN?: string;
+  SDLC_VERIFY_STREAM_KEYS?: string;
   SDLC_PIPELINES?: string;
+  SDLC_EDGE_WORKSPACE_ID?: string;
   SDLC_RUNWAY_ORIGIN?: string;
   SDLC_RUNWAY_WORKSPACE?: string;
   SDLC_RUNWAY_TOKEN?: string;
@@ -21,14 +29,35 @@ export interface PipelineEnv {
   SDLC_VERIFY_ORIGIN?: string;
   SDLC_VERIFY_TOKEN?: string;
 }
-type Mapping = { runway?: string; verify?: string; scope?: string };
+
+const ref = z.string().min(1).max(256).regex(/^[^\s\p{Cc}]+$/u);
+
+const route = z.strictObject({
+  workspaceId: ref,
+  target: z.strictObject({
+    environmentId: ref,
+    projectId: ref,
+    repository: z.strictObject({ integrationId: z.enum(["forgejo", "forgegraph"]), repositoryId: ref }),
+  }),
+  eventSource: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
+});
+
+type Mapping = { runway?: string; verify?: string; scope?: string; route?: z.infer<typeof route> };
+
+function sameTarget(left: ExecutionTarget, right: ExecutionTarget) {
+  return left.environmentId === right.environmentId && left.projectId === right.projectId &&
+    left.repository.integrationId === right.repository.integrationId &&
+    left.repository.repositoryId === right.repository.repositoryId;
+}
+
 type Read = (url: string, init: RequestInit) => Promise<Response>;
 const obj = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const id = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= 256 && stripTerminalControls(v) === v;
 const integer = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-const mapConfig = (raw?: string) => {
+
+const mapConfig = (raw?: string, workspace?: string) => {
   const result = new Map<string, Mapping>();
   try {
     const parsed: unknown = JSON.parse(raw ?? "{}");
@@ -36,6 +65,15 @@ const mapConfig = (raw?: string) => {
       for (const [slug, m] of Object.entries(parsed)) {
         if (!obj(m) || !id(slug)) continue;
         const mapping: Mapping = {};
+
+        // An incomplete scoped mapping must never turn into a legacy slug match.
+        if ("target" in m || "workspaceId" in m || "eventSource" in m) {
+          const parsedRoute = route.safeParse({ target: m.target, workspaceId: m.workspaceId, eventSource: m.eventSource });
+
+          if (!parsedRoute.success || parsedRoute.data.workspaceId !== workspace) continue;
+          mapping.route = parsedRoute.data;
+        }
+
         if (id(m.runway)) mapping.runway = m.runway;
         if (id(m.verify) && id(m.scope)) {
           mapping.verify = m.verify;
@@ -149,6 +187,7 @@ type CacheEntry = {
 // One instance per workspace DO. Share in-flight reads across watchers without retaining
 // full upstream flight objects, credentials, clearances or report payloads in snapshots.
 export class PipelineSource {
+  private readonly publishEvent: ReturnType<typeof pipelinePublisher>;
   private readonly mappings: Map<string, Mapping>;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly pending = new Map<string, Promise<unknown>>();
@@ -157,8 +196,22 @@ export class PipelineSource {
     private send: Read = (url, init) => fetch(url, init),
     private now = Date.now,
   ) {
-    this.mappings = mapConfig(env.SDLC_PIPELINES);
+    this.mappings = mapConfig(env.SDLC_PIPELINES, env.SDLC_EDGE_WORKSPACE_ID);
+    this.publishEvent = pipelinePublisher(env, send);
   }
+
+  publish(slug: string, message: PipelineMessage, current: () => boolean) {
+    const source = this.mappings.get(slug)?.route?.eventSource;
+
+    if (!source) return;
+
+    for (const [other, mapping] of this.mappings) {
+      if (other !== slug && mapping.route?.eventSource === source) return;
+    }
+
+    return this.publishEvent(source, message, current);
+  }
+
   // Stream frames replace a bounded tail. They never enter the ledger or a gate decision.
   private tails = new Map<string, { slug: string; sha: string; output: VerifyOutput }>();
   ingest(slug: string, frame: unknown): frame is { sha: string } {
@@ -253,10 +306,16 @@ export class PipelineSource {
     key: string,
     cachedOnly: boolean,
     load: () => Promise<A>,
-  ): Promise<A | null> | A | null | undefined {
+  ): Promise<A | null> | A | null {
     const hit = this.cache.get(key);
-    // Runner traffic cannot trigger or wait for provider reads.
-    if (cachedOnly) return hit?.value as A | null | undefined;
+
+    // Runner traffic cannot trigger or wait for provider reads. Only unconfigured
+    // providers are absent. A configured provider with no answer is unavailable.
+    if (cachedOnly) {
+      // SAFETY: distinct prefixes bind each cache key to its provider's result type.
+      return (hit?.value ?? null) as A | null;
+    }
+
     if (hit && this.now() < hit.until) return hit.promise as Promise<A | null>;
     const promise = load().catch(() => null);
     if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!);
@@ -269,9 +328,21 @@ export class PipelineSource {
   }
   match(item: ItemSnapshot, topology: TopologyRepo[]) {
     const sha = publishedHead(item);
-    const slug = item.execution && fullRepoSlug(item.execution.target.repository, topology);
+    const target = item.execution?.target;
+
+    if (!sha || !target?.repository) return null;
+
+    const matches = [...this.mappings].filter(([, m]) => m.route && sameTarget(m.route.target, target));
+
+    if (matches.length > 1) return null;
+
+    if (matches[0]) return { sha, slug: matches[0][0], mapping: matches[0][1] };
+
+    const slug = fullRepoSlug(target.repository, topology);
     const mapping = slug && this.mappings.get(slug);
-    if (!mapping || !sha || !slug) return null;
+
+    if (!mapping || mapping.route || !slug) return null;
+
     return { sha, slug, mapping };
   }
   async read(
