@@ -85,6 +85,45 @@ therefore wrong for proxied providers; retire it once the runner is deployed
 with this change and confirm the Nodes page shows `via: proxy` for Claude and
 Codex.
 
+## Server-side inference through the proxy
+
+HTTP model calls use the same resolver (`@gmacko/core/inference-proxy`), so
+they go through the proxy's subscription accounts too:
+
+| Caller | Claude | Grok | OpenAI |
+|---|---|---|---|
+| Grok agent routing (`apps/ooda-runner/src/grok-runner.ts`) | n/a | proxy | n/a |
+| Vault note distiller (`runner-server.ts`) | proxy | n/a | n/a |
+| Inference gateway (`@gmacko/core/inference`) | proxy | proxy | vendor key unless opted in |
+| OODA conversational host (`hostProviderConfigFromEnv`) | proxy | proxy | vendor key unless opted in |
+
+- Claude and Grok go through the proxy by default whenever a route exists.
+  The proxy's Claude and xAI subscription accounts serve every model those
+  callers ask for, and a routed host needs no `ANTHROPIC_API_KEY` or
+  `XAI_API_KEY` for them. Grok agent routing is available with either a proxy
+  route or `XAI_API_KEY`.
+- OpenAI stays on `OPENAI_API_KEY` unless `BOB_PROVIDER_AUTH_MODE_OPENAI=proxy`.
+  These callers ask for API models such as `gpt-4o-mini` that a Codex
+  subscription does not serve, so the host-wide `BOB_PROVIDER_AUTH_MODE=proxy`
+  does not turn this on.
+- Opt out per provider with `BOB_PROVIDER_AUTH_MODE_CLAUDE=api_key` or
+  `BOB_PROVIDER_AUTH_MODE_GROK=api_key`, or for every provider with
+  `BOB_PROVIDER_AUTH_MODE=api_key`. A per-provider setting wins.
+- The Grok CLI still has no base-URL setting. Grok *agent runs* stay on host
+  login; only the HTTP path above is proxied.
+
+| Variable | Meaning |
+|---|---|
+| `CLIPROXY_INFERENCE_API_KEY` | Optional. A separate proxy API key for these HTTP callers, so the proxy's usage records tell server-side inference from agent runs. Falls back to `CLIPROXY_API_KEY`. |
+
+If you set `CLIPROXY_INFERENCE_API_KEY`, also add it to the budget collector's
+`BOB_BUDGET_BOB_API_KEYS` (see [Budget collector](./budget-collector.md)).
+Otherwise its spend is counted as interactive use, and the governor holds back
+budget for it from your own reserve.
+
+Workers never reach the proxy host directly. A Cloudflare Worker that needs
+inference goes through the `babbit` gateway binding.
+
 ## Install and authenticate
 
 ```bash

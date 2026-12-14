@@ -1,3 +1,4 @@
+import { proxyAnthropicMessagesUrl, proxyOpenAiBase } from "../inference-proxy/index";
 import type { InferenceKeys } from "./env";
 import { hasKeyFor } from "./env";
 import type {
@@ -29,6 +30,10 @@ function openaiBase(
 ): { url: string; key: string; model: string } {
   switch (spec.api) {
     case "xai":
+      // The proxy's xAI subscription first; the metered key only without one.
+      if (keys.proxy?.grok) {
+        return { url: proxyOpenAiBase(keys.proxy.grok), key: keys.proxy.grok.apiKey, model: spec.model };
+      }
       return {
         url: "https://api.x.ai/v1",
         key: keys.xai || keys.openrouter,
@@ -65,6 +70,9 @@ function openaiBase(
         model: spec.model,
       };
     default:
+      if (spec.api === "openai" && keys.proxy?.openai) {
+        return { url: proxyOpenAiBase(keys.proxy.openai), key: keys.proxy.openai.apiKey, model: spec.model };
+      }
       return {
         url: "https://api.openai.com/v1",
         key: keys.openai || keys.openrouter,
@@ -154,12 +162,13 @@ async function anthropicChat(
   messages: ChatMessage[],
   req: ChatCompletionRequest,
 ): Promise<CompletionResult> {
-  const key = keys.anthropic || keys.openrouter;
+  const proxy = keys.proxy?.claude;
+  const key = proxy?.apiKey || keys.anthropic || keys.openrouter;
   if (!key) {
     throw new InferenceError(503, "No API key configured for anthropic");
   }
 
-  if (keys.openrouter && !keys.anthropic) {
+  if (!proxy && keys.openrouter && !keys.anthropic) {
     return openaiCompatChat(
       keys,
       { api: "openrouter", model: `anthropic/${spec.model}` },
@@ -175,7 +184,7 @@ async function anthropicChat(
   const rest = messages.filter((m) => m.role !== "system");
   const json = req.response_format?.type === "json_object";
 
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetch(proxy ? proxyAnthropicMessagesUrl(proxy) : "https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
       "x-api-key": key,
