@@ -510,6 +510,57 @@ describe("Relay", () => {
       expect(browser.sentOfType("proxy_control_result")).toHaveLength(1);
     });
 
+    it("reports no daemon for a sign-in rather than waiting", async () => {
+      await expect(
+        relay.requestProxySignIn("ws-nobody", { type: "proxy_sign_in", requestId: "si-0", step: "start", provider: "claude" }),
+      ).resolves.toBe("offline");
+    });
+
+    it("returns a sign-in answer to the request that asked and never broadcasts the URL", async () => {
+      const daemon = new FakeWs();
+      relay.handleConnection(daemon as any);
+      daemon.receive({ type: "hello", clientId: "hetzner-bob", deviceType: "daemon", token: "good-daemon", workspaceId: "ws-1" } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+
+      const browser = new FakeWs();
+      relay.handleConnection(browser as any);
+      browser.receive({ type: "hello", clientId: "web", deviceType: "web", token: "good-browser" });
+      await new Promise((r) => setImmediate(r));
+      browser.receive({ type: "subscribe_workspace", workspaceId: "ws-1" });
+      await new Promise((r) => setImmediate(r));
+
+      const answer = relay.requestProxySignIn("ws-1", { type: "proxy_sign_in", requestId: "si-1", step: "start", provider: "claude" });
+      expect(daemon.sentOfType("proxy_sign_in")).toEqual([
+        expect.objectContaining({ requestId: "si-1", step: "start", provider: "claude" }),
+      ]);
+
+      // A browser cannot answer for the daemon.
+      browser.receive({ type: "proxy_sign_in_result", requestId: "si-1", ok: true, signIn: { step: "start", status: "ok" } } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+
+      daemon.receive({
+        type: "proxy_sign_in_result",
+        requestId: "si-1",
+        ok: true,
+        signIn: { step: "start", status: "pending", state: "st-1", url: "https://claude.ai/oauth/authorize?x=1" },
+      } as ClientMessage);
+      await expect(answer).resolves.toMatchObject({ ok: true, signIn: { status: "pending", url: "https://claude.ai/oauth/authorize?x=1" } });
+
+      await new Promise((r) => setImmediate(r));
+      expect(browser.sentOfType("proxy_sign_in_result")).toEqual([]);
+      expect(JSON.stringify(browser.sent)).not.toContain("oauth/authorize");
+    });
+
+    it("times out a sign-in the daemon never answers", async () => {
+      const daemon = new FakeWs();
+      relay.handleConnection(daemon as any);
+      daemon.receive({ type: "hello", clientId: "hetzner-bob", deviceType: "daemon", token: "good-daemon", workspaceId: "ws-1" } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      await expect(
+        relay.requestProxySignIn("ws-1", { type: "proxy_sign_in", requestId: "si-2", step: "status", state: "st-1" }, 10),
+      ).resolves.toBe("timeout");
+    });
+
     it("includes planning draft and produced task counts in workspace snapshots", async () => {
       (db.query.chatConversations.findMany as any).mockResolvedValueOnce([
         {

@@ -10,6 +10,7 @@
  */
 
 import type { HostSnapshotWire, ProxyAccountWire } from "./protocol";
+import { canSignInProvider, PROXY_SIGN_IN_PROVIDERS } from "./proxy-health";
 
 export type ProxyTone = "green" | "amber" | "red" | "grey";
 
@@ -28,6 +29,14 @@ export interface ProxyPanelAccount {
   canEnable: boolean;
   canDisable: boolean;
   canRefresh: boolean;
+  /** Ask the proxy to prove the account still serves. */
+  canVerify: boolean;
+  /** Clear the proxy's own routing cooldown; needs the account's auth_index. */
+  canResetCooldown: boolean;
+  /** Delete the credential from the proxy; needs its file name. */
+  canRemove: boolean;
+  /** The account is in error and Bob can run the provider's sign-in again in place. */
+  canSignInAgain: boolean;
 }
 
 export interface ProxyPanelProvider {
@@ -56,6 +65,8 @@ export interface ProxyPanelModel {
   accounts: ProxyPanelAccount[];
   /** Things that stop work, most severe first. Empty when all is well. */
   alerts: string[];
+  /** Providers an operator can add an account for. Empty when accounts are not listed. */
+  signInProviders: Array<{ provider: string; label: string }>;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -165,6 +176,11 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
       canEnable: account.status === "disabled",
       canDisable: account.status !== "disabled",
       canRefresh: account.status !== "disabled",
+      canVerify: account.status !== "disabled",
+      canResetCooldown: account.status === "cooldown" && Boolean(account.ref?.authIndex),
+      canRemove: Boolean(account.ref?.name),
+      canSignInAgain:
+        account.status === "error" && Boolean(account.ref?.authIndex) && canSignInProvider(account.provider),
     };
   });
 
@@ -203,5 +219,9 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
     providers,
     accounts,
     alerts,
+    // Signing in needs the management key, which is also what lists accounts.
+    signInProviders: proxy.accounts
+      ? Object.keys(PROXY_SIGN_IN_PROVIDERS).map((provider) => ({ provider, label: providerLabel(provider) }))
+      : [],
   };
 }

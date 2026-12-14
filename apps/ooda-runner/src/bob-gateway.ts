@@ -31,6 +31,7 @@ import {
   extractPlanningDrafts,
   PLANNING_DRAFT_INSTRUCTION,
 } from "@bob/execution/planning/extractPlanDrafts";
+import type { ProxyControlAction, ServerProxySignIn } from "@bob/ws";
 import { ProxyControl } from "./proxy-control";
 import { UsagePoller } from "./budget/usage-poller";
 import { NativeSessionTracker } from "./budget/native-session";
@@ -941,7 +942,7 @@ export class BobGatewayConnector {
       case "proxy_control": {
         const m = msg as {
           requestId: string;
-          action: "refresh" | "enable" | "disable" | "test";
+          action: ProxyControlAction;
           accountId?: string;
         };
         if (!this.proxyControl) {
@@ -959,6 +960,32 @@ export class BobGatewayConnector {
             error instanceof Error ? error.message : error,
           );
         });
+        break;
+      }
+      // Sign-in answers go back to the one request that asked; the gateway
+      // never broadcasts them, because `start` carries the sign-in URL.
+      case "proxy_sign_in": {
+        const m = msg as ServerProxySignIn;
+        if (!this.proxyControl) {
+          this.send({
+            type: "proxy_sign_in_result",
+            requestId: m.requestId,
+            ok: false,
+            detail: "this host is not routed through an inference proxy",
+          } as never);
+          break;
+        }
+        void this.proxyControl
+          .signIn(m.requestId, {
+            step: m.step,
+            provider: m.provider,
+            accountId: m.accountId,
+            state: m.state,
+            redirectUrl: m.redirectUrl,
+          })
+          .catch((error: unknown) => {
+            console.error("[bob-gw] proxy sign-in failed:", error instanceof Error ? error.message : error);
+          });
         break;
       }
       case "event_ack": {

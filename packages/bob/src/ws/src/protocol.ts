@@ -673,7 +673,20 @@ export interface ServerDispatchState {
   detail?: string;
 }
 
-export type ProxyControlAction = "refresh" | "enable" | "disable" | "test";
+/**
+ * Account actions on the inference proxy. `verify` asks the proxy to prove the
+ * account can still serve; `reset_cooldown` clears the proxy's own routing
+ * cooldown (it does not lift a provider's quota); `remove` deletes the
+ * account's credential from the proxy.
+ */
+export type ProxyControlAction =
+  | "refresh"
+  | "enable"
+  | "disable"
+  | "test"
+  | "verify"
+  | "reset_cooldown"
+  | "remove";
 /**
  * Server → daemon: act on the inference proxy. The daemon holds the proxy's
  * management key; the server never does. `accountId` is the ProxyAccountWire
@@ -684,6 +697,52 @@ export interface ServerProxyControl {
   requestId: string;
   action: ProxyControlAction;
   accountId?: string;
+}
+
+/** The steps of signing an account in to the proxy (OAuth or device code). */
+export type ProxySignInStep = "start" | "status" | "complete" | "cancel";
+/**
+ * Server → daemon: sign an account in to the inference proxy.
+ *
+ * Unlike proxy_control, the answer is not broadcast: `start` returns the
+ * provider's sign-in URL, which is for the person who asked and nobody else.
+ * The gateway hands the daemon's answer back to the one HTTP request that
+ * asked for it.
+ */
+export interface ServerProxySignIn {
+  type: "proxy_sign_in";
+  requestId: string;
+  step: ProxySignInStep;
+  /** start: the Bob provider to add an account for (claude, codex, grok, kimi). */
+  provider?: string;
+  /** start: sign this existing account in again; the proxy checks the account matches. */
+  accountId?: string;
+  /** status, complete, cancel: the proxy's sign-in session id that `start` returned. */
+  state?: string;
+  /** complete: the address the provider's sign-in page sent the browser to. */
+  redirectUrl?: string;
+}
+/** Where a sign-in stands, as the daemon reports it. */
+export interface ProxySignInWire {
+  step: ProxySignInStep;
+  /** pending: waiting for the person; ok: the account is saved; error/cancelled: it is over. */
+  status: "pending" | "ok" | "error" | "cancelled";
+  provider?: string;
+  /** The proxy's sign-in session id; pass it back for status, complete and cancel. */
+  state?: string;
+  /** start only: where to sign in. Delivered to the requester alone; never broadcast or stored. */
+  url?: string;
+  /** "device": the page asks for a code shown at `url`; otherwise a browser redirect flow. */
+  flow?: "redirect" | "device";
+  detail?: string;
+}
+/** Daemon → server: the answer to one proxy_sign_in. Never broadcast. */
+export interface ClientProxySignInResult {
+  type: "proxy_sign_in_result";
+  requestId: string;
+  ok: boolean;
+  signIn?: ProxySignInWire;
+  detail?: string;
 }
 /** Daemon → server: what the proxy said. A fresh host snapshot follows. */
 export interface ClientProxyControlResult {
@@ -781,6 +840,7 @@ export type ClientMessage =
   | ClientAgentAuthResult
   | ClientDispatchState
   | ClientProxyControlResult
+  | ClientProxySignInResult
   | ClientBudgetUsage;
 
 export type ServerMessage =
@@ -812,6 +872,7 @@ export type ServerMessage =
   | ServerDispatchState
   | ServerProxyControl
   | ServerProxyControlResult
+  | ServerProxySignIn
   | ServerAgentAuthPrompt
   | ServerAgentAuthResult;
 

@@ -32,7 +32,7 @@ import {
   type ServerAgentAuthCancel,
   type SessionPresenceParticipant,
 } from "./protocol.js";
-import type { ServerProxyControl } from "./protocol.js";
+import type { ClientProxySignInResult, ServerProxyControl, ServerProxySignIn } from "./protocol.js";
 import type { SessionEventRecord } from "./persistence.js";
 import { pushToUser } from "./push.js";
 import { workspaceOwnerId } from "./auth.js";
@@ -863,6 +863,14 @@ export class Relay {
             ok: msg.ok,
             detail: msg.detail,
           });
+        }
+        return;
+      // Never broadcast: a sign-in `start` answer carries the provider's sign-in
+      // URL. It goes back to the one request waiting for it, and only from a
+      // daemon of that request's workspace.
+      case "proxy_sign_in_result":
+        if (conn.kind === "daemon" && conn.workspaceId) {
+          this.settleProxySignIn(conn.workspaceId, msg);
         }
         return;
       // BOB-76 token ledger. Daemon-only: the totals decide how much budget the
@@ -2935,6 +2943,50 @@ export class Relay {
     if (!daemon) return false;
     this.send(daemon, msg);
     return true;
+  }
+
+  /** Sign-in requests waiting for their daemon's answer, by requestId. */
+  private readonly pendingProxySignIns = new Map<
+    string,
+    { workspaceId: string; resolve: (result: ClientProxySignInResult | "timeout") => void; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  /**
+   * Ask the workspace's daemon to take one sign-in step and wait for its
+   * answer. The answer goes back to this caller only and is never broadcast:
+   * `start` carries the provider's sign-in URL, which is for the person who
+   * asked. "offline" means no daemon is connected; "timeout" means it did not
+   * answer in time.
+   */
+  requestProxySignIn(
+    workspaceId: string,
+    msg: ServerProxySignIn,
+    timeoutMs = 25_000,
+  ): Promise<ClientProxySignInResult | "offline" | "timeout"> {
+    const daemon = this.daemonByWorkspace.get(workspaceId);
+    if (!daemon) return Promise.resolve("offline");
+    if (this.pendingProxySignIns.has(msg.requestId)) {
+      return Promise.resolve({ type: "proxy_sign_in_result", requestId: msg.requestId, ok: false, detail: "duplicate request id" });
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingProxySignIns.delete(msg.requestId);
+        resolve("timeout");
+      }, timeoutMs);
+      timer.unref?.();
+      this.pendingProxySignIns.set(msg.requestId, { workspaceId, resolve, timer });
+      this.send(daemon, msg);
+    });
+  }
+
+  /** A daemon's sign-in answer, delivered only to the request it belongs to. */
+  private settleProxySignIn(workspaceId: string, result: ClientProxySignInResult): void {
+    const pending = this.pendingProxySignIns.get(result.requestId);
+    // A daemon may only answer for its own workspace's requests.
+    if (!pending || pending.workspaceId !== workspaceId) return;
+    this.pendingProxySignIns.delete(result.requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(result);
   }
 
   private async broadcastHostSnapshot(workspaceId: string, snapshot: HostSnapshotWire): Promise<void> {
