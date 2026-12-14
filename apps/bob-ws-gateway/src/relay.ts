@@ -32,7 +32,13 @@ import {
   type ServerAgentAuthCancel,
   type SessionPresenceParticipant,
 } from "./protocol.js";
-import type { ServerProxyControl } from "./protocol.js";
+import type {
+  ClientProxyLogsResult,
+  ClientProxySignInResult,
+  ServerProxyControl,
+  ServerProxyLogs,
+  ServerProxySignIn,
+} from "./protocol.js";
 import type { SessionEventRecord } from "./persistence.js";
 import { pushToUser } from "./push.js";
 import { workspaceOwnerId } from "./auth.js";
@@ -863,6 +869,15 @@ export class Relay {
             ok: msg.ok,
             detail: msg.detail,
           });
+        }
+        return;
+      // Never broadcast: a sign-in `start` answer carries the provider's sign-in
+      // URL. It goes back to the one request waiting for it, and only from a
+      // daemon of that request's workspace.
+      case "proxy_sign_in_result":
+      case "proxy_logs_result":
+        if (conn.kind === "daemon" && conn.workspaceId) {
+          this.settleProxyAnswer(conn.workspaceId, msg);
         }
         return;
       // BOB-76 token ledger. Daemon-only: the totals decide how much budget the
@@ -2935,6 +2950,82 @@ export class Relay {
     if (!daemon) return false;
     this.send(daemon, msg);
     return true;
+  }
+
+  /**
+   * Proxy requests waiting for their daemon's answer, by requestId. Their
+   * answers are private: they go back to the one caller and are never
+   * broadcast (a sign-in URL, proxy log lines).
+   */
+  private readonly pendingProxyAnswers = new Map<
+    string,
+    {
+      workspaceId: string;
+      type: "proxy_sign_in_result" | "proxy_logs_result";
+      resolve: (result: ClientProxySignInResult | ClientProxyLogsResult | "timeout") => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  private awaitProxyAnswer<R extends ClientProxySignInResult | ClientProxyLogsResult>(
+    workspaceId: string,
+    msg: ServerProxySignIn | ServerProxyLogs,
+    type: R["type"],
+    timeoutMs: number,
+  ): Promise<R | "offline" | "timeout"> {
+    const daemon = this.daemonByWorkspace.get(workspaceId);
+    if (!daemon) return Promise.resolve("offline");
+    if (this.pendingProxyAnswers.has(msg.requestId)) {
+      return Promise.resolve({ type, requestId: msg.requestId, ok: false, detail: "duplicate request id" } as R);
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingProxyAnswers.delete(msg.requestId);
+        resolve("timeout");
+      }, timeoutMs);
+      timer.unref?.();
+      this.pendingProxyAnswers.set(msg.requestId, {
+        workspaceId,
+        type,
+        resolve: resolve as (result: ClientProxySignInResult | ClientProxyLogsResult | "timeout") => void,
+        timer,
+      });
+      this.send(daemon, msg);
+    });
+  }
+
+  /**
+   * Ask the workspace's daemon to take one sign-in step and wait for its
+   * answer. The answer goes back to this caller only and is never broadcast:
+   * `start` carries the provider's sign-in URL, which is for the person who
+   * asked. "offline" means no daemon is connected; "timeout" means it did not
+   * answer in time.
+   */
+  requestProxySignIn(
+    workspaceId: string,
+    msg: ServerProxySignIn,
+    timeoutMs = 25_000,
+  ): Promise<ClientProxySignInResult | "offline" | "timeout"> {
+    return this.awaitProxyAnswer<ClientProxySignInResult>(workspaceId, msg, "proxy_sign_in_result", timeoutMs);
+  }
+
+  /** Recent proxy log lines, redacted by the daemon; for this caller only. */
+  requestProxyLogs(
+    workspaceId: string,
+    msg: ServerProxyLogs,
+    timeoutMs = 25_000,
+  ): Promise<ClientProxyLogsResult | "offline" | "timeout"> {
+    return this.awaitProxyAnswer<ClientProxyLogsResult>(workspaceId, msg, "proxy_logs_result", timeoutMs);
+  }
+
+  /** A daemon's private answer, delivered only to the request it belongs to. */
+  private settleProxyAnswer(workspaceId: string, result: ClientProxySignInResult | ClientProxyLogsResult): void {
+    const pending = this.pendingProxyAnswers.get(result.requestId);
+    // A daemon may only answer for its own workspace's requests, with the kind of answer asked for.
+    if (!pending || pending.workspaceId !== workspaceId || pending.type !== result.type) return;
+    this.pendingProxyAnswers.delete(result.requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(result);
   }
 
   private async broadcastHostSnapshot(workspaceId: string, snapshot: HostSnapshotWire): Promise<void> {

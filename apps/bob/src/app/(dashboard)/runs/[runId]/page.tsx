@@ -30,6 +30,7 @@ import {
 } from "~/components/dashboard/provider-runs-model";
 import { useBobQueryClient } from "~/rpc/react";
 import { TraceStorageLink } from "~/components/runs/trace-storage-link";
+import { RunProxyUsage } from "~/components/runs/run-proxy-usage";
 import type { RunTraceStatus } from "~/lib/traces/run-trace-status";
 import { linkArtifactOf } from "./link-artifact";
 
@@ -332,6 +333,8 @@ function SummaryTab({
           <p className="mt-1 text-sm text-foreground">{run.summary.reason}</p>
         </Card>
       )}
+
+      <RunProxyUsage runId={run.id} running={run.status === "running"} />
 
       <Card className="p-4">
         <h3 className="text-muted-foreground mb-3 text-xs font-medium uppercase tracking-wider">

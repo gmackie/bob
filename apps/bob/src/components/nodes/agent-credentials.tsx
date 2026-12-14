@@ -27,10 +27,13 @@ import type {
   ServerDispatchState,
   DispatchAction,
 } from "@bob/ws";
+import { buildProviderUsageSeries, buildProxyPanel, canSignInProvider, type UsageLedgerPoint } from "@bob/ws";
 
 import { useSessionSocket } from "~/hooks/use-session-socket";
 import { useBobQueryClient } from "~/rpc/react";
 import { ProxyPanel, type ProxyActionRequest } from "~/components/nodes/proxy-panel";
+import { useProxyLogs } from "~/components/nodes/use-proxy-logs";
+import { useProxySignIn } from "~/components/nodes/use-proxy-sign-in";
 import {
   PROVIDER_BILLING_URLS,
   buildHostMissionControl,
@@ -179,6 +182,16 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
   const proxyMutation = useMutation(
     bobQuery("proxyControl.set").mutationOptions({}),
   );
+  const proxySignIn = useProxySignIn(workspaceId);
+  const proxyLogs = useProxyLogs(workspaceId);
+  // Owner-only, like the proxy actions; for anyone else the sparklines just do not appear.
+  const budgetQuery = useQuery(
+    bobQuery("budget.state").queryOptions({}, { refetchInterval: 5 * 60_000, staleTime: 60_000, retry: false }),
+  );
+  const proxyUsage = useMemo(() => {
+    const state = (budgetQuery.data as { state?: { ledger?: UsageLedgerPoint[] } } | undefined)?.state;
+    return state?.ledger ? buildProviderUsageSeries(state.ledger) : undefined;
+  }, [budgetQuery.data]);
 
   const setProxyAction = (request: ProxyActionRequest) => {
     const requestId = crypto.randomUUID();
@@ -200,6 +213,7 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
     [hostSnapshot],
   );
   const providers = host?.providers ?? [];
+  const proxyPanel = useMemo(() => buildProxyPanel(hostSnapshot), [hostSnapshot]);
 
   const startAuth = (provider: string) => {
     const requestId = crypto.randomUUID();
@@ -365,7 +379,26 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
 
             <div className="ml-auto flex items-center gap-2">
               {/* The remedy is state-dependent, and that is the whole point. */}
-              {provider.remedy === "sign_in" ? (
+              {/* A proxied provider's accounts live on the proxy; a host CLI login
+                  would not change what serves its runs, so sign in there instead. */}
+              {provider.remedy === "sign_in" && provider.via === "proxy" && canSignInProvider(provider.provider) ? (
+                <button
+                  type="button"
+                  disabled={proxySignIn.phase.kind === "starting" || proxySignIn.phase.kind === "waiting"}
+                  onClick={() => {
+                    const broken = proxyPanel?.accounts.find(
+                      (account) => account.provider === provider.provider && account.canSignInAgain,
+                    );
+                    proxySignIn.start(
+                      broken ? { provider: provider.provider, accountId: broken.id } : { provider: provider.provider },
+                    );
+                  }}
+                  className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  Sign in on the proxy
+                </button>
+              ) : null}
+              {provider.remedy === "sign_in" && provider.via !== "proxy" ? (
                 <button
                   type="button"
                   onClick={() => startAuth(provider.provider)}
@@ -427,6 +460,9 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
         onAction={setProxyAction}
         pending={proxyPending}
         lastResult={proxyResult}
+        signIn={proxySignIn}
+        logs={proxyLogs}
+        usage={proxyUsage}
       />
 
       {phase.kind !== "idle" ? (

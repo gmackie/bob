@@ -32,6 +32,7 @@ export {
   readBudgetPolicy,
   readBudgetStateRows,
   readRecentBudgetDecisions,
+  readRunProxyUsage,
   readWorkItemCostRows,
   recordBudgetDecision,
   recordMeterSamples,
@@ -41,4 +42,4 @@ export {
   upsertUsageBuckets,
   writeBudgetPolicy,
 } from "./budget-store.js";
-export type { BobSessionInput, BudgetAccountInput, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";
+export type { BobSessionInput, BudgetAccountInput, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, RunProxyUsageRow, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";

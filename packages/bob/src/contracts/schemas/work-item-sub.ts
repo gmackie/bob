@@ -32,6 +32,7 @@ export const NotificationTypeEnum = Schema.Literals([
   "batch_completed",
   "proxy_unreachable",
   "provider_no_ready_accounts",
+  "proxy_account_needs_sign_in",
   "daily_plan_ready",
   "daily_review_ready",
   "budget_projected_miss",

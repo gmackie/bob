@@ -10,8 +10,62 @@
  */
 
 import type { HostSnapshotWire, ProxyAccountWire } from "./protocol";
+import { canSignInProvider, PROXY_SIGN_IN_PROVIDERS } from "./proxy-health";
 
 export type ProxyTone = "green" | "amber" | "red" | "grey";
+
+/** The fields of a budget ledger row (BudgetStateLedgerRow) the usage series reads. */
+export interface UsageLedgerPoint {
+  hour: string;
+  provider: string;
+  source: string;
+  requests: number;
+  failed: number;
+}
+
+export interface ProviderUsageSeries {
+  provider: string;
+  /** Requests per UTC hour, oldest first, ending with the current hour. */
+  requests: number[];
+  /** Bob's share of `requests`; the rest is interactive use through the proxy. */
+  bob: number[];
+  failed: number[];
+  total: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Hourly request counts per provider for the last `hours` hours, from the
+ * proxy's usage ledger (the same rows the budget cockpit reads). Hours with
+ * nothing are zero, so every series has the same length and lines up.
+ */
+export function buildProviderUsageSeries(
+  ledger: readonly UsageLedgerPoint[],
+  now = new Date(),
+  hours = 24,
+): ProviderUsageSeries[] {
+  const currentHour = Math.floor(now.getTime() / HOUR_MS) * HOUR_MS;
+  const firstHour = currentHour - (hours - 1) * HOUR_MS;
+  const byProvider = new Map<string, ProviderUsageSeries>();
+  for (const row of ledger) {
+    const at = Date.parse(row.hour);
+    if (!Number.isFinite(at)) continue;
+    const slot = Math.floor((Math.floor(at / HOUR_MS) * HOUR_MS - firstHour) / HOUR_MS);
+    if (slot < 0 || slot >= hours) continue;
+    let series = byProvider.get(row.provider);
+    if (!series) {
+      series = { provider: row.provider, requests: new Array(hours).fill(0), bob: new Array(hours).fill(0), failed: new Array(hours).fill(0), total: 0 };
+      byProvider.set(row.provider, series);
+    }
+    const requests = Math.max(0, Number(row.requests) || 0);
+    series.requests[slot]! += requests;
+    if (row.source === "bob") series.bob[slot]! += requests;
+    series.failed[slot]! += Math.max(0, Number(row.failed) || 0);
+    series.total += requests;
+  }
+  return [...byProvider.values()].sort((a, b) => b.total - a.total);
+}
 
 export interface ProxyPanelAccount {
   id: string;
@@ -28,6 +82,14 @@ export interface ProxyPanelAccount {
   canEnable: boolean;
   canDisable: boolean;
   canRefresh: boolean;
+  /** Ask the proxy to prove the account still serves. */
+  canVerify: boolean;
+  /** Clear the proxy's own routing cooldown; needs the account's auth_index. */
+  canResetCooldown: boolean;
+  /** Delete the credential from the proxy; needs its file name. */
+  canRemove: boolean;
+  /** The account is in error and Bob can run the provider's sign-in again in place. */
+  canSignInAgain: boolean;
 }
 
 export interface ProxyPanelProvider {
@@ -40,6 +102,8 @@ export interface ProxyPanelProvider {
   /** "1 ready · 1 cooling down" */
   summary: string;
   tone: ProxyTone;
+  /** Model ids the proxy serves for this provider; empty when it did not list them. */
+  models: string[];
 }
 
 export interface ProxyPanelModel {
@@ -50,12 +114,20 @@ export interface ProxyPanelModel {
   latencyLabel: string | null;
   checkedLabel: string;
   usageLabel: string | null;
+  /** "v6.7.2" — the proxy's own build. */
+  versionLabel: string | null;
+  /** "v6.8.0 available" when a newer release exists. */
+  updateLabel: string | null;
+  /** "3 in flight" when the proxy reports it. */
+  inFlightLabel: string | null;
   accountsState: "listed" | "unavailable";
   accountsNote?: string;
   providers: ProxyPanelProvider[];
   accounts: ProxyPanelAccount[];
   /** Things that stop work, most severe first. Empty when all is well. */
   alerts: string[];
+  /** Providers an operator can add an account for. Empty when accounts are not listed. */
+  signInProviders: Array<{ provider: string; label: string }>;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -112,7 +184,25 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}`;
 }
 
-function summarizeProvider(provider: string, accounts: ProxyAccountWire[]): ProxyPanelProvider {
+function versionParts(version: string): number[] | null {
+  const match = /^v?(\d+(?:\.\d+)*)/.exec(version.trim());
+  return match ? match[1]!.split(".").map(Number) : null;
+}
+
+/** True when `latest` is a strictly newer release than `current`; unknown shapes never claim an update. */
+export function isNewerRelease(latest: string, current: string): boolean {
+  const a = versionParts(latest);
+  const b = versionParts(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+function summarizeProvider(provider: string, accounts: ProxyAccountWire[], models: string[] = []): ProxyPanelProvider {
   const ready = accounts.filter((a) => a.status === "ready").length;
   const cooling = accounts.filter((a) => a.status === "cooldown").length;
   const errored = accounts.filter((a) => a.status === "error").length;
@@ -133,6 +223,7 @@ function summarizeProvider(provider: string, accounts: ProxyAccountWire[]): Prox
     disabled,
     summary: parts.join(" · ") || "no accounts",
     tone,
+    models,
   };
 }
 
@@ -165,6 +256,11 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
       canEnable: account.status === "disabled",
       canDisable: account.status !== "disabled",
       canRefresh: account.status !== "disabled",
+      canVerify: account.status !== "disabled",
+      canResetCooldown: account.status === "cooldown" && Boolean(account.ref?.authIndex),
+      canRemove: Boolean(account.ref?.name),
+      canSignInAgain:
+        account.status === "error" && Boolean(account.ref?.authIndex) && canSignInProvider(account.provider),
     };
   });
 
@@ -174,7 +270,9 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
     list.push(account);
     byProvider.set(account.provider, list);
   }
-  const providers = [...byProvider.entries()].map(([provider, list]) => summarizeProvider(provider, list));
+  const providers = [...byProvider.entries()].map(([provider, list]) =>
+    summarizeProvider(provider, list, proxy.models?.[provider] ?? []),
+  );
 
   const alerts: string[] = [];
   if (!proxy.reachable) alerts.push("Inference proxy unreachable — no run can be served");
@@ -198,10 +296,20 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
     latencyLabel: proxy.reachable && typeof proxy.latencyMs === "number" ? `${proxy.latencyMs} ms` : null,
     checkedLabel,
     usageLabel,
+    versionLabel: proxy.version ?? null,
+    updateLabel:
+      proxy.version && proxy.latestVersion && isNewerRelease(proxy.latestVersion, proxy.version)
+        ? `${proxy.latestVersion} available`
+        : null,
+    inFlightLabel: proxy.inFlight ? `${proxy.inFlight.total} in flight` : null,
     accountsState: proxy.accounts ? "listed" : "unavailable",
     ...(proxy.accounts ? {} : { accountsNote: proxy.managementError ?? "accounts not reported" }),
     providers,
     accounts,
     alerts,
+    // Signing in needs the management key, which is also what lists accounts.
+    signInProviders: proxy.accounts
+      ? Object.keys(PROXY_SIGN_IN_PROVIDERS).map((provider) => ({ provider, label: providerLabel(provider) }))
+      : [],
   };
 }
