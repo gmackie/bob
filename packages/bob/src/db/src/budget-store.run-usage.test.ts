@@ -86,8 +86,8 @@ describe("readRunProxyUsage", () => {
       ["a1", "g…@example.com", 3, 0, 110, 220, 1430],
       ["a2", null, 4, 1, 50, 100, 650],
     ]);
-    expect(rows[0]!.firstAt.toISOString()).toBe("2026-12-13T10:00:00.000Z");
-    expect(rows[0]!.lastAt.toISOString()).toBe("2026-12-13T10:12:00.000Z");
+    expect(rows[0]?.firstAt.toISOString()).toBe("2026-12-13T10:00:00.000Z");
+    expect(rows[0]?.lastAt.toISOString()).toBe("2026-12-13T10:12:00.000Z");
   });
 
   it("is empty for a run the proxy never saw, and never crosses workspaces", async () => {
