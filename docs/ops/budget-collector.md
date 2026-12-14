@@ -1,7 +1,7 @@
 # Budget usage collector (BOB-76)
 
 CLIProxyAPI records every request in a usage queue that
-`GET /v0/management/usage-queue?count=N` pops destructively. Exactly one
+`GET /v8/management/observability/usage/queue?count=N` pops destructively. Exactly one
 process may drain it. In production that process is the **budget collector
 on labnuc**, the host the proxy runs on, so the token ledger no longer depends
 on any runner being up.

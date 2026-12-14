@@ -76,8 +76,8 @@ describe("UsagePoller", () => {
     const drained = await poller.drain();
     expect(drained).toBe(3);
     expect(proxy.calls.map((call) => new URL(call.url).pathname)).toEqual([
-      "/v0/management/usage-queue",
-      "/v0/management/usage-queue",
+      "/v8/management/observability/usage/queue",
+      "/v8/management/observability/usage/queue",
     ]);
     expect(proxy.calls.every((call) => call.auth === `Bearer ${MGMT_KEY}`)).toBe(true);
   });

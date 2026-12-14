@@ -2,7 +2,7 @@
  * Token ledger from CLIProxyAPI's usage queue (BOB-76).
  *
  * The proxy publishes one record per upstream request on
- * `/v0/management/usage-queue`, popped destructively and kept only briefly, so
+ * `/v8/management/observability/usage/queue`, popped destructively and kept only briefly, so
  * the runner host drains it often and keeps the result here. Each record names
  * the serving account (`auth_index`), provider, model, the client's proxy API
  * key, the agent session and the full token breakdown.

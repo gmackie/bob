@@ -24,7 +24,7 @@ function proxyStub(input: {
         headers: { "content-type": "application/json" },
       });
     }
-    if (request.url.includes("/v0/management/auth-files")) {
+    if (request.url.includes("/v8/management/credentials")) {
       const m = input.management ?? { status: 200, body: { observed_at: now.toISOString(), files: [] } };
       return new Response(JSON.stringify(m.body), { status: m.status, headers: { "content-type": "application/json" } });
     }
@@ -73,7 +73,7 @@ describe("collectProxySnapshot", () => {
     const calls: Call[] = [];
     await collectProxySnapshot({ route, managementKey: "mgmt-key", fetch: proxyStub({ calls }) }, now);
     const models = calls.find((c) => c.url.endsWith("/v1/models"));
-    const mgmt = calls.find((c) => c.url.includes("/v0/management/auth-files"));
+    const mgmt = calls.find((c) => c.url.includes("/v8/management/credentials"));
     expect(models?.auth).toBe("Bearer proxy-key");
     expect(mgmt?.auth).toBe("Bearer mgmt-key");
   });
@@ -84,7 +84,7 @@ describe("collectProxySnapshot", () => {
     expect(snapshot.reachable).toBe(true);
     expect(snapshot.accounts).toBeUndefined();
     expect(snapshot.managementError).toMatch(/management key/i);
-    expect(calls.some((c) => c.url.includes("/v0/management"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/v8/management"))).toBe(false);
   });
 
   it("reports the management failure without losing reachability", async () => {
@@ -95,6 +95,15 @@ describe("collectProxySnapshot", () => {
     expect(snapshot.reachable).toBe(true);
     expect(snapshot.accounts).toBeUndefined();
     expect(snapshot.managementError).toMatch(/401/);
+  });
+
+  it("names a proxy without the v8 management API as too old", async () => {
+    const snapshot = await collectProxySnapshot(
+      { route, managementKey: "mgmt-key", fetch: proxyStub({ management: { status: 404, body: { error: "not found" } } }) },
+      now,
+    );
+    expect(snapshot.reachable).toBe(true);
+    expect(snapshot.managementError).toMatch(/predates the v8 management API/);
   });
 
   it("reports an unreachable proxy", async () => {

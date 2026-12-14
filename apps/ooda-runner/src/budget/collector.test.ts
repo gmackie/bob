@@ -49,7 +49,7 @@ describe("collector", () => {
     let gatewayUp = false;
     const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/v0/management/usage-queue")) return Response.json(queue.splice(0));
+      if (url.includes("/v8/management/observability/usage/queue")) return Response.json(queue.splice(0));
       posts.push({ url, auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
       return new Response(null, { status: gatewayUp ? 200 : 503 });
     }) as typeof fetch;

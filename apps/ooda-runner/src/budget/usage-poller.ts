@@ -22,6 +22,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { describeManagementStatus, managementFetch, MANAGEMENT_PATHS } from "../proxy-management";
 import { UsageLedger, type UsageLedgerState, type UsageQueueRecord } from "./usage-ledger";
 
 export interface UsagePollerOptions {
@@ -110,11 +111,15 @@ export class UsagePoller {
     const maxBatches = this.options.maxBatchesPerTick ?? 20;
     let total = 0;
     for (let batch = 0; batch < maxBatches; batch += 1) {
-      const response = await this.fetchImpl(`${base}/v0/management/usage-queue?count=${batchSize}`, {
-        headers: { authorization: `Bearer ${this.options.managementKey}` },
-        signal: AbortSignal.timeout(this.options.timeoutMs ?? 8_000),
+      const response = await managementFetch({
+        baseUrl: base,
+        managementKey: this.options.managementKey ?? "",
+        path: MANAGEMENT_PATHS.usageQueue,
+        query: { count: batchSize },
+        fetch: this.fetchImpl,
+        timeoutMs: this.options.timeoutMs ?? 8_000,
       });
-      if (!response.ok) throw new Error(`usage queue answered HTTP ${response.status}`);
+      if (!response.ok) throw new Error(`usage queue: ${describeManagementStatus(response.status)}`);
       const records = (await response.json()) as UsageQueueRecord[] | null;
       const list = Array.isArray(records) ? records : [];
       this.ledger.ingest(list);

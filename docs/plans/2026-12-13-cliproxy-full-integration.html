@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bob × CLIProxyAPI: full integration — Implementation Plan</title>
+<style>
+  :root {
+    --bg: #15130f; --surface: #1d1a15; --surface-2: #26221b; --ink: #efe6d2; --muted: #a89c86;
+    --line: #353025; --accent: #f3a712; --accent-soft: #3d2c08;
+    --red: #e4572e; --red-soft: #3b1c13; --teal: #29a19c; --teal-soft: #11302e;
+    --warn: #f3a712; --warn-soft: #3d2c08; --bad: #e4572e; --bad-soft: #3b1c13;
+    --info: #6cc3d5; --info-soft: #12303a;
+    --display: "Gill Sans", "Gill Sans MT", "Trebuchet MS", sans-serif;
+    --body: Charter, "Iowan Old Style", "Bitstream Charter", Georgia, serif;
+    --mono: "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 var(--body); }
+  main { max-width: 900px; margin: 0 auto; padding: 0 1.5rem 5rem; }
+
+  /* Hero: a patch bay. Rows of jacks, three cables crossing it. */
+  header.hero {
+    position: relative; overflow: hidden; border-bottom: 1px solid var(--line);
+    padding: 4.25rem 1.5rem 2.75rem; margin-bottom: 2rem;
+    background:
+      linear-gradient(172deg, transparent 0 40%, rgba(228,87,46,.55) 40% 41.2%, transparent 41.2%),
+      linear-gradient(186deg, transparent 0 62%, rgba(41,161,156,.55) 62% 63.2%, transparent 63.2%),
+      linear-gradient(178deg, transparent 0 78%, rgba(243,167,18,.5) 78% 79.1%, transparent 79.1%),
+      radial-gradient(circle at 50% 50%, #0b0a08 0 5px, #3a3428 5.5px 8px, transparent 8.5px) 0 0 / 28px 28px,
+      linear-gradient(180deg, #221e17, #15130f);
+  }
+  .hero-inner { position: relative; max-width: 900px; margin: 0 auto; }
+  h1 { font: 700 2.7rem/1.1 var(--display); letter-spacing: -.01em; margin: 0 0 .6rem; text-shadow: 0 2px 0 #000; }
+  .kicker { font: 700 .78rem var(--mono); text-transform: uppercase; letter-spacing: .24em; color: var(--accent); margin-bottom: .8rem; }
+  .meta { color: var(--muted); font: .88rem var(--mono); }
+  .meta span + span::before { content: "·"; margin: 0 .5rem; }
+  .lede { font-size: 1.12rem; color: #e3d8c0; max-width: 68ch; margin-top: 1rem; }
+
+  h2 { font: 700 1.38rem var(--display); margin: 2.75rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+  h2 .badge { margin-left: .5rem; }
+  h3 { font: 650 1.05rem var(--display); margin: 1.5rem 0 .5rem; }
+  p { margin: .5rem 0 1rem; }
+
+  .badge { display: inline-block; padding: .12rem .6rem; border-radius: 999px; font: 700 .7rem var(--mono); letter-spacing: .05em; vertical-align: middle; text-transform: uppercase; }
+  .badge.draft    { background: var(--info-soft);   color: var(--info); }
+  .badge.approved { background: var(--teal-soft);   color: var(--teal); }
+  .badge.risk     { background: var(--warn-soft);   color: var(--warn); }
+  .badge.blocked  { background: var(--bad-soft);    color: var(--bad); }
+  .badge.done     { background: var(--teal-soft);   color: var(--teal); }
+  .badge.urgent   { background: var(--red-soft);    color: var(--red); }
+  .badge.todo     { background: var(--line);        color: var(--muted); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin: 1.5rem 0; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; }
+  .stat b { display: block; font: 700 2.05rem/1.1 var(--display); color: var(--accent); }
+  .stat.hot b { color: var(--red); }
+  .stat span { color: var(--muted); font: .74rem var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+
+  .progress { display: flex; gap: 4px; height: 10px; margin: .75rem 0 2rem; }
+  .progress i { flex: 1; border-radius: 5px; background: var(--line); }
+  .progress i.done { background: var(--teal); }
+  .progress i.active { background: var(--accent); }
+
+  .timeline { list-style: none; margin: 1rem 0; padding: 0 0 0 1.4rem; border-left: 2px solid var(--line); }
+  .timeline li { position: relative; padding: 0 0 1.1rem; }
+  .timeline li::before { content: ""; position: absolute; left: -1.78rem; top: .35rem; width: .7rem; height: .7rem; border-radius: 50%; background: var(--bg); border: 2px solid var(--muted); }
+  .timeline li.done::before { background: var(--teal); border-color: var(--teal); }
+  .timeline li.active::before { border-color: var(--accent); background: var(--accent-soft); }
+  .timeline li.hot::before { border-color: var(--red); background: var(--red-soft); }
+  .timeline b { font-family: var(--display); }
+
+  table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .9rem; }
+  th { text-align: left; color: var(--muted); font: 700 .7rem var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+  th, td { padding: .5rem .65rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td:nth-child(2) code { word-break: break-all; }
+  code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: .08rem .35rem; font: .83em var(--mono); }
+  pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; overflow-x: auto; font: .83rem/1.5 var(--mono); }
+  pre code { border: none; background: none; padding: 0; }
+  ul { padding-left: 1.3rem; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1rem 0; }
+  .goals { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 640px) { .goals { grid-template-columns: 1fr; } h1 { font-size: 2.1rem; } }
+  .goals h3 { margin-top: 0; }
+
+  details { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin: .6rem 0; background: var(--surface); }
+  summary { cursor: pointer; font: 600 1em var(--display); }
+  .callout { border-left: 3px solid var(--warn); background: var(--warn-soft); border-radius: 0 10px 10px 0; padding: .75rem 1rem; margin: 1rem 0; }
+  .callout.bad { border-left-color: var(--red); background: var(--red-soft); }
+  .callout.ok { border-left-color: var(--teal); background: var(--teal-soft); }
+
+  .map { display: grid; grid-template-columns: 1fr auto 1fr; gap: .35rem .75rem; align-items: center; margin: 1rem 0; font: .84rem var(--mono); }
+  .map .from { color: var(--red); text-align: right; }
+  .map .to { color: var(--teal); }
+  .map .arrow { color: var(--muted); }
+  @media (max-width: 640px) { .map { grid-template-columns: 1fr; } .map .from { text-align: left; } .map .arrow { display: none; } .map .to { margin-bottom: .5rem; } }
+
+  figure.diagram { margin: 1.25rem 0 .25rem; background: #100e0b; border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; overflow-x: auto; text-align: center; }
+  figure.diagram svg { max-width: 100%; height: auto; }
+  figure.diagram figcaption { color: var(--muted); font: .85rem var(--display); margin-top: .75rem; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="kicker">Implementation plan · patching the last cables</div>
+    <h1>Bob × CLIProxyAPI: full integration <span class="badge draft">Draft</span></h1>
+    <p class="meta">
+      <span>2026-12-13</span>
+      <span>repo: <code>bob</code> @ <code>master</code> + <code>CLIProxyAPI</code> fork</span>
+      <span>author: Claude</span>
+    </p>
+    <p class="lede">Bob already sends Claude and Codex runs through the proxy, shows its accounts, and reads its usage queue for the budget governor. What's left: move off a management API that is about to be retired, let operators sign accounts in from Bob, route the remaining providers and HTTP callers through the proxy, and show which account served each run.</p>
+  </div>
+</header>
+<main>
+
+  <div class="stats">
+    <div class="stat hot"><b>19</b><span>Days until v0 retires</span></div>
+    <div class="stat"><b>7</b><span>Phases</span></div>
+    <div class="stat"><b>29</b><span>Tasks</span></div>
+    <div class="stat"><b>4</b><span>Metered HTTP callers</span></div>
+    <div class="stat"><b>~9d</b><span>Est. effort</span></div>
+  </div>
+
+  <div class="progress" aria-label="Phase progress">
+    <i class="done"></i><i class="active"></i><i></i><i></i><i></i><i></i><i></i>
+  </div>
+
+  <h2>Overview</h2>
+  <p>Two earlier plans built the current integration. The 2026-09-20 plan added proxy routing, monitoring and account control. The 2026-11-14 plan added the budget governor, which reads the proxy's usage queue and quota headers. Five gaps remain, listed most urgent first:</p>
+  <ol>
+    <li><strong>Contract.</strong> Bob makes four management calls, all on <code>/v0/management</code>. On 2026-12-13 upstream announced that <code>/v0/management</code> retires on <strong>2027-01-01 00:00 UTC</strong>. The production fork already serves the same handlers under <code>/v8/management</code>.</li>
+    <li><strong>Account lifecycle.</strong> When an account expires, Bob tells the operator to "sign in on the proxy" but cannot start that sign-in itself. The v8 API has a complete OAuth flow, plus verify, cooldown reset and delete.</li>
+    <li><strong>Coverage.</strong> The proxy holds xAI and Kimi accounts, but Bob routes only Claude and Codex through it. Four HTTP callers still send requests straight to vendor APIs with metered keys.</li>
+    <li><strong>Visibility.</strong> Runs don't show which account served them, although the ledger already stores <code>authIndex</code> per Bob session. Proxy logs, in-flight requests and version drift are not visible anywhere in Bob.</li>
+    <li><strong>Proxy currency.</strong> The fork is based on upstream from 2026-09-09 and is about 700 commits behind, including the v0 retirement itself.</li>
+  </ol>
+
+  <h2>Architecture</h2>
+  <figure class="diagram">
+<svg id="plan-arch" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 1504.33px; background-color: transparent;" viewBox="4 4 1504.328125 494.0743408203125" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#plan-arch{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#plan-arch .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#plan-arch .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#plan-arch .error-icon{fill:#a44141;}#plan-arch .error-text{fill:#ddd;stroke:#ddd;}#plan-arch .edge-thickness-normal{stroke-width:1px;}#plan-arch .edge-thickness-thick{stroke-width:3.5px;}#plan-arch .edge-pattern-solid{stroke-dasharray:0;}#plan-arch .edge-thickness-invisible{stroke-width:0;fill:none;}#plan-arch .edge-pattern-dashed{stroke-dasharray:3;}#plan-arch .edge-pattern-dotted{stroke-dasharray:2;}#plan-arch .marker{fill:lightgrey;stroke:lightgrey;}#plan-arch .marker.cross{stroke:lightgrey;}#plan-arch svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#plan-arch p{margin:0;}#plan-arch .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#ccc;}#plan-arch .cluster-label text{fill:#F9FFFE;}#plan-arch .cluster-label span{color:#F9FFFE;}#plan-arch .cluster-label span p{background-color:transparent;}#plan-arch .label text,#plan-arch span{fill:#ccc;color:#ccc;}#plan-arch .node rect,#plan-arch .node circle,#plan-arch .node ellipse,#plan-arch .node polygon,#plan-arch .node path{fill:#1f2020;stroke:#ccc;stroke-width:1px;}#plan-arch .rough-node .label text,#plan-arch .node .label text,#plan-arch .image-shape .label,#plan-arch .icon-shape .label{text-anchor:middle;}#plan-arch .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#plan-arch .rough-node .label,#plan-arch .node .label,#plan-arch .image-shape .label,#plan-arch .icon-shape .label{text-align:center;}#plan-arch .node.clickable{cursor:pointer;}#plan-arch .root .anchor path{fill:lightgrey!important;stroke-width:0;stroke:lightgrey;}#plan-arch .arrowheadPath{fill:lightgrey;}#plan-arch .edgePaths .path{stroke:lightgrey;stroke-width:1px;}#plan-arch .flowchart-link{stroke:lightgrey;fill:none;}#plan-arch .edgeLabel{background-color:hsl(0, 0%, 34.4117647059%);text-align:center;}#plan-arch .edgeLabel p{background-color:hsl(0, 0%, 34.4117647059%);}#plan-arch .edgeLabel rect{opacity:0.5;background-color:hsl(0, 0%, 34.4117647059%);fill:hsl(0, 0%, 34.4117647059%);}#plan-arch .labelBkg{background-color:rgba(87.75, 87.75, 87.75, 0.5);}#plan-arch .cluster rect{fill:hsl(180, 1.5873015873%, 28.3529411765%);stroke:rgba(255, 255, 255, 0.25);stroke-width:1px;}#plan-arch .cluster text{fill:#F9FFFE;}#plan-arch .cluster span{color:#F9FFFE;}#plan-arch .node .collapsed-indicator{fill:rgba(255, 255, 255, 0.25);stroke:none;opacity:0.6;}#plan-arch .node .collapsed-separator{stroke:rgba(255, 255, 255, 0.25);stroke-width:0.75px;}#plan-arch div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(20, 1.5873015873%, 12.3529411765%);border:1px solid rgba(255, 255, 255, 0.25);border-radius:2px;pointer-events:none;z-index:100;}#plan-arch .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#ccc;}#plan-arch rect.text{fill:none;stroke-width:0;}#plan-arch .icon-shape,#plan-arch .image-shape{background-color:hsl(0, 0%, 34.4117647059%);text-align:center;}#plan-arch .icon-shape p,#plan-arch .image-shape p{background-color:hsl(0, 0%, 34.4117647059%);padding:2px;}#plan-arch .icon-shape .label rect,#plan-arch .image-shape .label rect{opacity:0.5;background-color:hsl(0, 0%, 34.4117647059%);fill:hsl(0, 0%, 34.4117647059%);}#plan-arch .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#plan-arch .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#plan-arch .node .neo-node{stroke:#ccc;}#plan-arch [data-look="neo"].node rect,#plan-arch [data-look="neo"].cluster rect,#plan-arch [data-look="neo"].node polygon{stroke:url(#plan-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#plan-arch [data-look="neo"].swimlane.cluster rect{filter:none;}#plan-arch [data-look="neo"].node path{stroke:url(#plan-arch-gradient);stroke-width:1px;}#plan-arch [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#plan-arch [data-look="neo"].node .neo-line path{stroke:#ccc;filter:none;}#plan-arch [data-look="neo"].node circle{stroke:url(#plan-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#plan-arch [data-look="neo"].node circle .state-start{fill:#000000;}#plan-arch [data-look="neo"].icon-shape .icon{fill:url(#plan-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#plan-arch [data-look="neo"].icon-shape .icon-neo path{stroke:url(#plan-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#plan-arch :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="plan-arch_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="plan-arch_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"/></marker><marker id="plan-arch_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"/></marker><g class="root"><g class="clusters"><g class="cluster" id="plan-arch-PX" data-look="neo"><rect style="" x="1090.625" y="117.25" width="409.703125" height="245"/><g class="cluster-label" transform="translate(1236.7578125, 117.25)"><foreignObject width="117.4375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>CLIProxyAPI fork</p></span></div></foreignObject></g></g><g class="cluster" id="plan-arch-RUN" data-look="neo"><rect style="" x="537.25" y="12" width="424" height="458"/><g class="cluster-label" transform="translate(706.75, 12)"><foreignObject width="85" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Runner host</p></span></div></foreignObject></g></g><g class="cluster" id="plan-arch-SRV" data-look="neo"><rect style="" x="272" y="42.77696990966797" width="203.25" height="447.29737854003906"/><g class="cluster-label" transform="translate(276, 42.77696990966797)"><foreignObject width="195.25" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Bob server and ws-gateway</p></span></div></foreignObject></g></g><g class="cluster" id="plan-arch-UI" data-look="neo"><rect style="" x="12" y="137.03717422485352" width="200" height="343"/><g class="cluster-label" transform="translate(41.5703125, 137.03717422485352)"><foreignObject width="140.859375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Bob UI: web, phone</p></span></div></foreignObject></g></g></g><g class="edges edgePaths"><path d="M188,322.0371742248535L222,322.0371742248535L234.92893218813452,322.0371742248535Q242,322.0371742248535 242,314.96610641298804L242,307.3967193621584Q242,300.32565155029295 249.07106781186548,300.32565155029295L262,300.325651550293L292,300.325651550293" id="plan-arch-L_NP_RPC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 116.38324737548828 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_NP_RPC_0" data-points="W3sieCI6MTg4LCJ5IjozMjIuMDM3MTc0MjI0ODUzNX0seyJ4IjoyMjIsInkiOjMyMi4wMzcxNzQyMjQ4NTM1fSx7IngiOjI0MiwieSI6MzIyLjAzNzE3NDIyNDg1MzV9LHsieCI6MjQyLCJ5IjozMDAuMzI1NjUxNTUwMjkyOTV9LHsieCI6MjYyLCJ5IjozMDAuMzI1NjUxNTUwMjkzfSx7IngiOjI5NiwieSI6MzAwLjMyNTY1MTU1MDI5M31d" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M188,212.03717422485354L222,212.03717422485354L234.92893218813452,212.03717422485354Q242,212.03717422485354 242,219.10824203671902L242,276.4545837384275Q242,283.525651550293 249.07106781186548,283.525651550293L262,283.525651550293L292,283.525651550293" id="plan-arch-L_SI_RPC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 166.16024780273438 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_SI_RPC_0" data-points="W3sieCI6MTg4LCJ5IjoyMTIuMDM3MTc0MjI0ODUzNTR9LHsieCI6MjIyLCJ5IjoyMTIuMDM3MTc0MjI0ODUzNTR9LHsieCI6MjQyLCJ5IjoyMTIuMDM3MTc0MjI0ODUzNTR9LHsieCI6MjQyLCJ5IjoyODMuNTI1NjUxNTUwMjkzfSx7IngiOjI2MiwieSI6MjgzLjUyNTY1MTU1MDI5M30seyJ4IjoyOTYsInkiOjI4My41MjU2NTE1NTAyOTN9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M188,432.0371742248535L222,432.0371742248535L236.98141288757324,432.0371742248535Q242,432.0371742248535 242,427.01858711242676L242,427.01858711242676Q242,422 247.01858711242676,422L262,422L296,422" id="plan-arch-L_RD_BUD_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 110.25554656982422 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RD_BUD_0" data-points="W3sieCI6MTg4LCJ5Ijo0MzIuMDM3MTc0MjI0ODUzNX0seyJ4IjoyMjIsInkiOjQzMi4wMzcxNzQyMjQ4NTM1fSx7IngiOjI0MiwieSI6NDMyLjAzNzE3NDIyNDg1MzV9LHsieCI6MjQyLCJ5Ijo0MjJ9LHsieCI6MjYyLCJ5Ijo0MjJ9LHsieCI6MzAwLCJ5Ijo0MjJ9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M448,291.92565155029297L487.25,291.92565155029297L500.1789321881345,291.92565155029297Q507.25,291.92565155029297 507.25,298.99671936215844L507.25,304.9289321881345Q507.25,312 514.3210678118655,312L527.25,312L557.25,312" id="plan-arch-L_RPC_CTL_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 119.99604797363281 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RPC_CTL_0" data-points="W3sieCI6NDQ4LCJ5IjoyOTEuOTI1NjUxNTUwMjkyOTd9LHsieCI6NDg3LjI1LCJ5IjoyOTEuOTI1NjUxNTUwMjkyOTd9LHsieCI6NTA3LjI1LCJ5IjoyOTEuOTI1NjUxNTUwMjkyOTd9LHsieCI6NTA3LjI1LCJ5IjozMTJ9LHsieCI6NTI3LjI1LCJ5IjozMTJ9LHsieCI6NTYxLjI1LCJ5IjozMTJ9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M561.25,202L527.25,202L514.3210678118655,202Q507.25,202 507.25,194.92893218813452L507.25,156.92237854184597Q507.25,149.8513107299805 500.1789321881345,149.8513107299805L487.25,149.8513107299805L452,149.8513107299805" id="plan-arch-L_MON_SNAP_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 152.07040405273438 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MON_SNAP_0" data-points="W3sieCI6NTYxLjI1LCJ5IjoyMDJ9LHsieCI6NTI3LjI1LCJ5IjoyMDJ9LHsieCI6NTA3LjI1LCJ5IjoyMDJ9LHsieCI6NTA3LjI1LCJ5IjoxNDkuODUxMzEwNzI5OTgwNX0seyJ4Ijo0ODcuMjUsInkiOjE0OS44NTEzMTA3Mjk5ODA1fSx7IngiOjQ0OCwieSI6MTQ5Ljg1MTMxMDcyOTk4MDV9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M561.25,422L527.25,422L487.25,422L448,422" id="plan-arch-L_UP_BUD_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 109.25 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_UP_BUD_0" data-points="W3sieCI6NTYxLjI1LCJ5Ijo0MjJ9LHsieCI6NTI3LjI1LCJ5Ijo0MjJ9LHsieCI6NDg3LjI1LCJ5Ijo0MjJ9LHsieCI6NDQ0LCJ5Ijo0MjJ9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M713.25,202L748.1789321881345,202Q755.25,202 755.25,209.07106781186548L755.25,329.3289321881345Q755.25,336.4 762.3210678118655,336.4L781.25,336.4" id="plan-arch-L_MON_MC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 193.07171630859375 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MON_MC_0" data-points="W3sieCI6NzEzLjI1LCJ5IjoyMDJ9LHsieCI6NzU1LjI1LCJ5IjoyMDJ9LHsieCI6NzU1LjI1LCJ5IjozMzYuNH0seyJ4Ijo3ODUuMjUsInkiOjMzNi40fV0=" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M713.25,312L736.1789321881345,312Q743.25,312 743.25,319.0710678118655L743.25,347.9289321881345Q743.25,355 750.3210678118655,355L781.25,355" id="plan-arch-L_CTL_MC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 101.67170715332031 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_CTL_MC_0" data-points="W3sieCI6NzEzLjI1LCJ5IjozMTJ9LHsieCI6NzQzLjI1LCJ5IjozMTJ9LHsieCI6NzQzLjI1LCJ5IjozNTV9LHsieCI6Nzg1LjI1LCJ5IjozNTV9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M713.25,422L736.1789321881345,422Q743.25,422 743.25,414.9289321881345L743.25,380.6710678118655Q743.25,373.6 750.3210678118655,373.6L781.25,373.6" id="plan-arch-L_UP_MC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 107.0716781616211 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_UP_MC_0" data-points="W3sieCI6NzEzLjI1LCJ5Ijo0MjJ9LHsieCI6NzQzLjI1LCJ5Ijo0MjJ9LHsieCI6NzQzLjI1LCJ5IjozNzMuNn0seyJ4Ijo3ODUuMjUsInkiOjM3My42fV0=" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M937.25,355L971.25,355L984.1789321881345,355Q991.25,355 991.25,347.9289321881345L991.25,321.3210678118655Q991.25,314.25 998.3210678118655,314.25L1025.9375,314.25L1080.625,314.25L1110.625,314.25" id="plan-arch-L_MC_MG_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 204.79672241210938 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MC_MG_0" data-points="W3sieCI6OTM3LjI1LCJ5IjozNTV9LHsieCI6OTcxLjI1LCJ5IjozNTV9LHsieCI6OTkxLjI1LCJ5IjozNTV9LHsieCI6OTkxLjI1LCJ5IjozMTQuMjV9LHsieCI6MTAyNS45Mzc1LCJ5IjozMTQuMjV9LHsieCI6MTA4MC42MjUsInkiOjMxNC4yNX0seyJ4IjoxMTE0LjYyNSwieSI6MzE0LjI1fV0=" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M937.25,99L971.25,99L984.1789321881345,99Q991.25,99 991.25,106.07106781186548L991.25,136.17893218813452Q991.25,143.25 998.3210678118655,143.25L1025.9375,143.25L1053.5539321881345,143.25Q1060.625,143.25 1060.625,150.32106781186548L1060.625,188.77893218813452Q1060.625,195.85 1067.6960678118655,195.85L1080.625,195.85L1112.5260416666665,195.85" id="plan-arch-L_JOBS_INF_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 257.4694519042969 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_JOBS_INF_0" data-points="W3sieCI6OTM3LjI1LCJ5Ijo5OX0seyJ4Ijo5NzEuMjUsInkiOjk5fSx7IngiOjk5MS4yNSwieSI6OTl9LHsieCI6OTkxLjI1LCJ5IjoxNDMuMjV9LHsieCI6MTAyNS45Mzc1LCJ5IjoxNDMuMjV9LHsieCI6MTA2MC42MjUsInkiOjE0My4yNX0seyJ4IjoxMDYwLjYyNSwieSI6MTk1Ljg1fSx7IngiOjEwODAuNjI1LCJ5IjoxOTUuODV9LHsieCI6MTExNi41MjYwNDE2NjY2NjY1LCJ5IjoxOTUuODV9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M937.25,221L971.25,221L1056.45,221Q1060.625,221 1060.625,216.825L1060.625,216.825Q1060.625,212.65 1064.8,212.65L1080.625,212.65L1112.5260416666665,212.65" id="plan-arch-L_HTTP_INF_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_HTTP_INF_0" data-points="W3sieCI6OTM3LjI1LCJ5IjoyMjF9LHsieCI6OTcxLjI1LCJ5IjoyMjF9LHsieCI6MTA2MC42MjUsInkiOjIyMX0seyJ4IjoxMDYwLjYyNSwieSI6MjEyLjY1fSx7IngiOjEwODAuNjI1LCJ5IjoyMTIuNjV9LHsieCI6MTExNi41MjYwNDE2NjY2NjY1LCJ5IjoyMTIuNjV9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M1268.5260416666667,204.25L1295.2570571881345,204.25Q1302.328125,204.25 1302.328125,211.32106781186548L1302.328125,233.08748270489883Q1302.328125,240.1585505167643 1309.3991928118655,240.1585505167643L1328.328125,240.1585505167643" id="plan-arch-L_INF_ACC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 86.38238525390625 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_INF_ACC_0" data-points="W3sieCI6MTI2OC41MjYwNDE2NjY2NjY3LCJ5IjoyMDQuMjV9LHsieCI6MTMwMi4zMjgxMjUsInkiOjIwNC4yNX0seyJ4IjoxMzAyLjMyODEyNSwieSI6MjQwLjE1ODU1MDUxNjc2NDN9LHsieCI6MTMzMi4zMjgxMjUsInkiOjI0MC4xNTg1NTA1MTY3NjQzfV0=" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/><path d="M1272.328125,314.25L1295.2570571881345,314.25Q1302.328125,314.25 1302.328125,307.1789321881345L1302.328125,285.41251729510117Q1302.328125,278.3414494832357 1309.3991928118655,278.3414494832357L1328.328125,278.3414494832357" id="plan-arch-L_MG_ACC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 82.58023834228516 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MG_ACC_0" data-points="W3sieCI6MTI3Mi4zMjgxMjUsInkiOjMxNC4yNX0seyJ4IjoxMzAyLjMyODEyNSwieSI6MzE0LjI1fSx7IngiOjEzMDIuMzI4MTI1LCJ5IjoyNzguMzQxNDQ5NDgzMjM1N30seyJ4IjoxMzMyLjMyODEyNSwieSI6Mjc4LjM0MTQ0OTQ4MzIzNTd9XQ==" data-look="neo" marker-end="url(#plan-arch_flowchart-v2-pointEnd-margin)"/></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(1025.9375, 220.5)"><g class="label" data-id="L_HTTP_INF_0" transform="translate(-14.6875, -12)"><foreignObject width="29.375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>new</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="plan-arch-flowchart-NP-0" data-look="neo" transform="translate(112, 322.0371742248535)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Nodes proxy panel</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-RD-1" data-look="neo" transform="translate(112, 432.0371742248535)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Run detail</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-SI-2" data-look="neo" transform="translate(112, 212.03717422485354)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Sign-in sheet</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-RPC-3" data-look="neo" transform="translate(372, 291.92565155029297)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>RPC: proxy actions</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-SNAP-4" data-look="neo" transform="translate(376, 149.8513107299805)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,85.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-85.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -56.07434944237918)"/><g class="label" style="" transform="translate(-60, -14)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>host snapshot cache</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-BUD-5" data-look="neo" transform="translate(372, 422)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,61.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-61.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -44.07434944237918)"/><g class="label" style="" transform="translate(-60, -2)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>budget ledger</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-MC-6" data-look="neo" transform="translate(861.25, 355)"><rect class="basic label-container" style="" x="-76" y="-48" width="152" height="96"/><g class="label" style="" transform="translate(-60, -36)"><rect/><foreignObject width="120" height="72"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>proxy-management client: v8 only</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-MON-7" data-look="neo" transform="translate(637.25, 202)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>proxy-monitor</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-CTL-8" data-look="neo" transform="translate(637.25, 312)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>proxy-control relay</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-UP-9" data-look="neo" transform="translate(637.25, 422)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>usage-poller</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-JOBS-10" data-look="neo" transform="translate(861.25, 99)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>CLI runs: claude, codex</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-HTTP-11" data-look="neo" transform="translate(861.25, 221)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>HTTP callers: grok, core, ooda</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-MG-12" data-look="neo" transform="translate(1193.4765625, 314.25)"><rect class="basic label-container" style="" x="-78.8515625" y="-24" width="157.703125" height="48"/><g class="label" style="" transform="translate(-62.8515625, -12)"><rect/><foreignObject width="125.703125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>/v8/management</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-INF-13" data-look="neo" transform="translate(1192.5260416666667, 204.25)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>/v1 messages, responses, chat</p></span></div></foreignObject></g></g><g class="node default" id="plan-arch-flowchart-ACC-14" data-look="neo" transform="translate(1404.328125, 259.25)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,109.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-109.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -68.07434944237919)"/><g class="label" style="" transform="translate(-60, -26)"><rect/><foreignObject width="120" height="72"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>accounts: claude, codex, xai, kimi</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="plan-arch-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#FFFFFF"/></filter></defs><defs><filter id="plan-arch-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#FFFFFF"/></filter></defs><linearGradient id="plan-arch-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#cccccc" stop-opacity="1"/><stop offset="100%" stop-color="hsl(180, 0%, 18.3529411765%)" stop-opacity="1"/></linearGradient></svg>
+    <figcaption>All management calls go through one v8-only client on the runner, so the management key never leaves that host. The new edge, shown dashed, routes the HTTP callers through the proxy.</figcaption>
+  </figure>
+  <details class="mermaid-source">
+    <summary>Diagram source (mermaid)</summary>
+    <pre><code>flowchart LR
+  subgraph UI[&quot;Bob UI: web, phone&quot;]
+    NP[Nodes proxy panel]
+    RD[Run detail]
+    SI[Sign-in sheet]
+  end
+  subgraph SRV[&quot;Bob server and ws-gateway&quot;]
+    RPC[RPC: proxy actions]
+    SNAP[(host snapshot cache)]
+    BUD[(budget ledger)]
+  end
+  subgraph RUN[&quot;Runner host&quot;]
+    MC[proxy-management client: v8 only]
+    MON[proxy-monitor]
+    CTL[proxy-control relay]
+    UP[usage-poller]
+    JOBS[CLI runs: claude, codex]
+    HTTP[HTTP callers: grok, core, ooda]
+  end
+  subgraph PX[&quot;CLIProxyAPI fork&quot;]
+    MG[&quot;/v8/management&quot;]
+    INF[&quot;/v1 messages, responses, chat&quot;]
+    ACC[(accounts: claude, codex, xai, kimi)]
+  end
+  NP --&gt; RPC
+  SI --&gt; RPC
+  RD --&gt; BUD
+  RPC --&gt; CTL
+  MON --&gt; SNAP
+  UP --&gt; BUD
+  MON --&gt; MC
+  CTL --&gt; MC
+  UP --&gt; MC
+  MC --&gt; MG
+  JOBS --&gt; INF
+  HTTP -. new .-&gt; INF
+  INF --&gt; ACC
+  MG --&gt; ACC</code></pre>
+  </details>
+
+  <h2>Goals &amp; Non-goals</h2>
+  <div class="goals">
+    <div class="card">
+      <h3>Goals</h3>
+      <ul>
+        <li>Remove every <code>/v0/management</code> call from Bob and deploy the change before the proxy is upgraded. A CI guard keeps v0 calls from returning.</li>
+        <li>Let an operator add an account, sign an expired account in again, verify it, or clear its cooldown from web or phone.</li>
+        <li>Route every provider and HTTP caller the proxy can serve through it, each under its own proxy key so the governor can attribute the spend.</li>
+        <li>Show on every run the account, model and tokens that served it.</li>
+        <li>Bring the fork current with upstream, with a producer-side contract test for the fields Bob reads.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Non-goals</h3>
+      <ul>
+        <li>Rebuilding the proxy's own control panel inside Bob: no config editing, API-key CRUD or plugin store.</li>
+        <li>Embeddings. The proxy doesn't serve them for subscription accounts, so <code>packages/ooda/src/oracle/embeddings.ts</code> stays on the vendor API.</li>
+        <li>Changing the management-key custody model. The key stays on the runner host.</li>
+        <li>Letting Workers reach the proxy host directly. A Worker that needs inference goes through the <code>babbit</code> gateway binding.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Milestones</h2>
+  <ul class="timeline">
+    <li class="done"><b>Phase 0: Baseline</b><br>Surveyed 2026-12-13: what Bob calls, what v8 offers, and what production runs.</li>
+    <li class="hot"><b>Phase 1: Move every management call to v8</b><br>Must be deployed by 2026-12-24, which leaves a week of slack before the retirement date.</li>
+    <li><b>Phase 2: Bring the proxy fork current</b><br>Starts only after the Phase 1 runner is deployed.</li>
+    <li><b>Phase 3: Sign in and repair accounts from Bob</b><br>OAuth flow, re-auth, verify, cooldown reset and remove, on web and phone.</li>
+    <li><b>Phase 4: Route everything that can go through the proxy</b><br>Grok, the HTTP callers, per-caller keys and the model catalog.</li>
+    <li><b>Phase 5: See what the proxy did</b><br>Serving account per run, usage sparkline, logs, in-flight requests and a sign-in push.</li>
+    <li><b>Phase 6: Certify</b><br>Live acceptance from the phone, retire leftovers, record receipts.</li>
+  </ul>
+
+  <h2>Phase 0: Baseline <span class="badge done">Done</span></h2>
+  <p>Established by reading Bob, the fork, and upstream on 2026-12-13. Later phases cite these facts instead of re-checking them.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>List Bob's management calls. There are four, all on v0.</td><td><code>apps/ooda-runner/src/proxy-monitor.ts:81</code>, <code>proxy-control.ts:89,95</code>, <code>budget/usage-poller.ts:113</code></td><td>Grep of <code>/v0/management</code> in source finds exactly these four.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Map each call to its v8 route. Both trees register the same handler function.</td><td>fork <code>internal/api/server_management_v8.go</code></td><td>Route table below.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Diff the v8 responses. The changes are additive: Codex entries gain <code>quota_plugin_id</code> and <code>siwc_*</code>, <code>quota_probe</code> is hidden, and refresh returns <code>{ok, auth}</code>. Bob reads none of these fields.</td><td>fork <code>management/auth_files.go</code>, <code>auth_files_refresh.go</code></td><td>Code read at fork commit <code>3bd9e323</code>.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Check production. The proxy runs fork <code>3bd9e323</code> (2026-10-30), which already registers all four v8 routes.</td><td>ForgeGraph app <code>cli-proxy-api</code></td><td>Routes present in that commit's v8 file.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Find what bypasses the proxy. Only <code>claude</code>, <code>codex</code> and <code>openai</code> are routed. Grok uses the CLI's own login or calls <code>api.x.ai</code> with <code>XAI_API_KEY</code>. Four HTTP callers use metered keys.</td><td><code>bob-execution/src/providers/proxy-route.ts</code>, <code>ooda-runner/src/grok-runner.ts</code>, <code>runner-server.ts</code>, <code>packages/core/src/inference/providers.ts</code>, <code>packages/ooda/src/kernel/host-providers.ts</code></td><td>Grep for vendor hosts in non-test source.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Check the product boundary. The route resolver lives in <code>@bob/execution</code>, and <code>packages/ooda</code> may not import <code>@bob/*</code>, so the resolver has to move to <code>@gmacko/core</code> before OODA can use it.</td><td><code>scripts/verify-product-boundary.test.mjs</code></td><td>CLAUDE.md boundary rule.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="map" aria-label="v0 to v8 route map">
+    <span class="from">GET /v0/management/auth-files</span><span class="arrow">→</span><span class="to">GET /v8/management/credentials</span>
+    <span class="from">POST /v0/management/auth-files/refresh</span><span class="arrow">→</span><span class="to">POST /v8/management/credentials/refresh</span>
+    <span class="from">PATCH /v0/management/auth-files/status</span><span class="arrow">→</span><span class="to">PATCH /v8/management/credentials/status</span>
+    <span class="from">GET /v0/management/usage-queue</span><span class="arrow">→</span><span class="to">GET /v8/management/observability/usage/queue</span>
+  </div>
+
+  <h2>Phase 1: Move every management call to v8 <span class="badge urgent">Urgent</span></h2>
+  <p>A small, mechanical change with a hard deadline. Production already serves v8, so this does not wait on any proxy deploy.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Create one management client that owns the <code>/v8/management</code> prefix and every path. The monitor, control relay, usage poller and collector all call it.</td><td>new <code>apps/ooda-runner/src/proxy-management.ts</code>, <code>proxy-monitor.ts</code>, <code>proxy-control.ts</code>, <code>budget/usage-poller.ts</code>, <code>budget/collector.ts</code></td><td>Unit tests check the exact v8 URL and bearer header for each call.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Report a 404 on v8 clearly. The panel should say "proxy predates the v8 management API" instead of a bare HTTP 404.</td><td><code>proxy-management.ts</code>, <code>proxy-monitor.ts</code></td><td>Test with a 404 fixture.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Update the fixtures, tests and comments that name v0 paths.</td><td><code>proxy-monitor.test.ts</code>, <code>proxy-control.test.ts</code>, <code>budget/*.test.ts</code>, <code>budget/usage-ledger.ts</code></td><td><code>pnpm test</code> in <code>apps/ooda-runner</code> and <code>packages/bob/src/ws</code>.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add a guard test that fails on any <code>/v0/management</code> string in source. Plans and docs history are exempt.</td><td>new <code>scripts/verify-proxy-management-v8.test.mjs</code></td><td>Runs in CI next to the product-boundary check.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Update the ops docs.</td><td><code>docs/ops/budget-collector.md</code>, <code>docs/ops/multi-provider-host-setup.md</code></td><td>Review.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Deploy the runner and the budget collector.</td><td>runner hosts, collector unit</td><td>Nodes lists the accounts. Hourly budget buckets keep advancing. A refresh from Bob succeeds. Receipt recorded.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 2: Bring the proxy fork current <span class="badge todo">Todo</span></h2>
+  <p>This work happens in the CLIProxyAPI fork, not in Bob, and is gated on the Phase 1 deploy. Once the fork is rebased, the retirement applies to us too.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Rebase the owned fork patches (CLIP-1 to CLIP-14: owned UI, tracing, usage insights, quota monitor) onto current upstream.</td><td>CLIProxyAPI fork</td><td>Fork CI green. The owned UI and tracing still work.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add a contract test in the fork, which produces the data, for the fields Bob reads. On credentials: <code>id</code>, <code>name</code>, <code>auth_index</code>, <code>provider</code>, <code>status</code>, <code>disabled</code>, <code>unavailable</code>, <code>email</code>, <code>cooldowns</code>, <code>recent_requests</code>, <code>last_refresh</code>, <code>quota</code>, <code>model_quotas</code>. On usage-queue records: <code>timestamp</code>, <code>provider</code>, <code>model</code>, <code>auth_index</code>, <code>api_key</code>, <code>session_id</code>, <code>failed</code>, <code>tokens</code>.</td><td>fork test package</td><td>The test fails when any of these fields is renamed or dropped.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Carry the proxy version and the latest available version in the snapshot. Nodes shows "update available".</td><td><code>proxy-monitor.ts</code>, <code>packages/bob/src/ws/src/protocol.ts</code>, <code>proxy-panel.tsx</code>, <code>ProxyCard.tsx</code></td><td>Model tests.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Deploy through ForgeGraph, keeping the previous image for rollback.</td><td>app <code>cli-proxy-api</code></td><td>Budget meters refresh within an hour. Accounts unchanged. Receipt recorded.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 3: Sign in and repair accounts from Bob <span class="badge todo">Todo</span></h2>
+  <p>Every new action uses the existing <code>proxy_control</code> relay, so the management key stays on the runner and the server never holds it.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Add new actions to <code>ProxyControlAction</code>: <code>signIn</code>, <code>signInStatus</code>, <code>signInComplete</code>, <code>signInCancel</code>, <code>reauth</code>, <code>verify</code>, <code>resetCooldown</code>, <code>remove</code>.</td><td><code>packages/bob/src/ws/src/protocol.ts</code>, <code>apps/ooda-runner/src/proxy-control.ts</code>, <code>packages/bob/src/api/src/handlers/proxyControl.ts</code></td><td>Runner tests on recorded v8 responses. Unknown actions are refused.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Map each action to its v8 call. Sign-in starts with <code>POST /oauth/auth-url</code>, called with <code>provider</code> for a new account or <code>auth_index</code> for re-auth, which makes the proxy check that the account matches. Then <code>GET /oauth/status?state=</code> until it returns ok or error, <code>POST /oauth/callback</code> for the pasted redirect, and <code>DELETE /oauth/session</code> to cancel. The other actions use <code>POST /credentials/verify</code>, <code>POST /routing/cooldown/reset</code> and <code>DELETE /credentials</code>.</td><td><code>proxy-management.ts</code></td><td>One test per endpoint. Paste-back body confirmed against the fork.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Send the login URL only to the client that asked for it. It is never broadcast or persisted. Owner-only, and every action is audited.</td><td><code>apps/bob-ws-gateway/src/relay.ts</code>, <code>proxyControl.ts</code></td><td>Relay test: a second subscriber never sees the URL. An audit row is written for each action.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Web: "Add account" on the proxy panel, "Sign in again" on rows in error, verify and clear cooldown on each row, and remove behind a typed confirmation.</td><td><code>apps/bob/src/components/nodes/proxy-panel.tsx</code></td><td>View-model tests.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Phone: the same actions on the proxy card. A sign-in sheet opens the URL in the system browser, polls status, accepts a pasted redirect, and handles device-code flows (<code>flow: "device"</code>).</td><td><code>apps/mobile-bob/src/features/nodes/ProxyCard.tsx</code>, new sign-in sheet</td><td>Model tests, then a manual run on the phone.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Replace the "sign in on the proxy" message with a "Sign in again" button that starts the flow.</td><td><code>provider-health.ts</code>, dispatch-gate remedy copy</td><td>Test.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 4: Route everything that can go through the proxy <span class="badge todo">Todo</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Move the route resolver to <code>@gmacko/core</code>, which owns infrastructure, and re-export it from <code>@bob/execution/providers</code> so current callers don't change.</td><td>new <code>packages/core/src/inference-proxy/</code>, <code>apps/bob-execution/src/providers/proxy-route.ts</code></td><td>Product-boundary test passes. Existing route tests pass unchanged.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Route Grok through the proxy's <code>/v1/chat/completions</code> with the proxy key. The grok CLI has no base-URL setting, so only the HTTP path is proxied. Grok's lights come from the proxy's xAI accounts; the <code>xai → grok</code> alias already exists.</td><td><code>apps/ooda-runner/src/grok-runner.ts</code>, <code>proxy-route.ts</code>, <code>cli-provider.ts</code></td><td>Unit tests, then one live Grok run.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>HTTP callers take their base URL and key from the route. Per provider, <code>api_key</code> remains an explicit opt-out.</td><td><code>apps/ooda-runner/src/runner-server.ts</code>, <code>packages/core/src/inference/providers.ts</code>, <code>packages/ooda/src/kernel/host-providers.ts</code></td><td>Tests: proxy URL when a route exists, vendor URL otherwise.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Give agent runs and server-side inference separate proxy keys, so the ledger and governor attribute each kind of spend.</td><td>collector config <code>BOB_BUDGET_BOB_API_KEYS</code>, ops docs</td><td>Ledger test with two keys.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add a model catalog. The snapshot lists the models the proxy serves for each provider, and model pickers offer only those.</td><td><code>proxy-monitor.ts</code>, <code>protocol.ts</code>, provider settings UI</td><td>Unit tests.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+  <details>
+    <summary>Why Kimi isn't on this list</summary>
+    <p>The proxy holds a Kimi account. No Bob CLI is Kimi-native, though. Claude Code pointed at the proxy could run Kimi through the <code>/v1/messages</code> translation, but that makes it a model choice, not a provider. It waits on the catalog task and on a decision (see Open Questions).</p>
+  </details>
+
+  <h2>Phase 5: See what the proxy did <span class="badge todo">Todo</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Run detail shows the auth mode, the serving account (masked), the model and the tokens. The data comes from <code>BobSessionUsageWire.authIndex</code>, joined to the run through the session links.</td><td><code>apps/bob/src/app/(dashboard)/runs/[runId]/page.tsx</code>, budget RPC, mobile run detail</td><td>View-model tests, then one live run.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add a 24-hour usage sparkline per provider on Nodes, drawn from the hourly buckets already ingested.</td><td><code>proxy-panel.tsx</code>, budget RPC</td><td>Renders correctly from a fixture.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add <code>logs</code> and <code>errors</code> actions that read <code>/v8/management/observability/logs</code> and <code>/logs/errors</code> through the relay. Output is redacted, owner-only, and shown in a drawer.</td><td><code>proxy-control.ts</code>, <code>proxy-panel.tsx</code></td><td>Redaction test: no key, bearer token or email survives.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Carry the in-flight request count in the snapshot. It appears on Nodes and in the sidebar status strip.</td><td><code>proxy-monitor.ts</code>, sidebar status strip</td><td>Unit tests.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Add a push for "account needs sign-in", sent when an account has been in error for more than 15 minutes. It deep-links to the Phase 3 sign-in action.</td><td>notification preferences, enum migration, push gate</td><td>Preference tests. The push is sent once per state change.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 6: Certify <span class="badge todo">Todo</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Live acceptance from the phone. Run Claude, Codex and Grok, each served by the proxy, and check that Runs shows the account for each. Disable an account on web and watch the light change on the phone. Sign an account in again from Bob. Confirm the ledger attributes every token to one of Bob's keys.</td><td>none</td><td>Receipt appended to this plan.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Retire leftovers: the host credential-health unit, and the vendor API keys on runner hosts once their callers go through the proxy.</td><td>host units, env files</td><td>Unit gone. Env audited by variable name only.</td><td><span class="badge todo">Todo</span></td></tr>
+      <tr><td>Point the open items of the 2026-09-20 plan at this plan.</td><td><code>docs/plans/2026-09-20-cliproxy-monitoring-and-navigation.html</code></td><td>Review.</td><td><span class="badge todo">Todo</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Risks &amp; Mitigations</h2>
+  <table>
+    <thead><tr><th>Risk</th><th>Severity</th><th>Mitigation</th></tr></thead>
+    <tbody>
+      <tr><td>The proxy is upgraded before the v8 runner is deployed, and the panel and budget ledger go blind.</td><td><span class="badge blocked">High</span></td><td>Phase 2 is gated on the Phase 1 deploy receipt. The panel names the cause on a v8 404. The previous proxy image is kept for rollback.</td></tr>
+      <tr><td>The rebase loses the quota-header capture, and the governor loses its meters.</td><td><span class="badge risk">Medium</span></td><td>The producer-side contract test covers <code>quota</code> and <code>model_quotas</code>. When meters go stale, the governor already falls back to its ledger estimate.</td></tr>
+      <tr><td>Someone else completes a leaked login URL and adds their own account to the proxy.</td><td><span class="badge risk">Medium</span></td><td>Owner-only. The URL goes only to the requester and is never stored. The proxy session expires on its own and is cancelled when the sheet closes. Re-auth uses <code>auth_index</code>, so the proxy rejects a mismatched account. Every action is audited.</td></tr>
+      <tr><td>Server-side inference eats into the subscription budget kept for agent runs.</td><td><span class="badge risk">Medium</span></td><td>Separate keys per caller class make that spend visible. The governor counts it, and <code>api_key</code> stays available as a per-provider opt-out.</td></tr>
+      <tr><td>The proxy becomes a single point of failure for more traffic.</td><td><span class="badge risk">Medium</span></td><td>Auth mode stays per provider and per host. <code>proxy_unreachable</code> already has its own remedy and push.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Verification</h2>
+  <ul>
+    <li>Automated: <code>pnpm typecheck</code> and <code>pnpm test</code> in <code>apps/ooda-runner</code>, <code>apps/bob-execution</code>, <code>apps/bob-ws-gateway</code>, <code>packages/bob/src/ws</code>, <code>apps/bob</code> and <code>apps/mobile-bob</code>, then <code>pnpm exec turbo run test --concurrency=1 -- --no-file-parallelism</code>.</li>
+    <li>Guards: the v8-only test and <code>verify-product-boundary</code> both pass in CI.</li>
+    <li>Contract: the fork's test for the fields Bob reads passes on every fork build.</li>
+    <li>Live: the Phase 1, 2 and 6 receipts are recorded here with timestamps and run ids, and no secret values.</li>
+  </ul>
+
+  <h2>Open Questions</h2>
+  <div class="callout">
+    <strong>Server-side inference on subscriptions?</strong> Should the four HTTP callers move to the proxy, or stay on metered keys to protect the agent-run budget? <em>Recommended: move them, each under its own key, so the governor sees the spend and can pace it.</em>
+  </div>
+  <div class="callout">
+    <strong>Kimi in Bob?</strong> Should Kimi become a model choice on the Claude Code path, or stay out of Bob? <em>Recommended: model choice only, after the Phase 4 catalog work.</em>
+  </div>
+  <div class="callout">
+    <strong>Removing accounts from Bob?</strong> Allow it in Bob, or keep it in the proxy's own UI? <em>Recommended: allow it, owner-only, behind a typed confirmation.</em>
+  </div>
+  <div class="callout">
+    <strong>Keep the fork?</strong> Keep the owned fork (UI, tracing, usage insights), or return to upstream plus plugins? <em>Recommended: keep the fork and rebase it monthly, with the contract test as the gate.</em>
+  </div>
+</main>
+</body>
+</html>
