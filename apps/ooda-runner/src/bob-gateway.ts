@@ -31,7 +31,7 @@ import {
   extractPlanningDrafts,
   PLANNING_DRAFT_INSTRUCTION,
 } from "@bob/execution/planning/extractPlanDrafts";
-import type { ProxyControlAction, ServerProxySignIn } from "@bob/ws";
+import type { ProxyControlAction, ServerProxyLogs, ServerProxySignIn } from "@bob/ws";
 import { ProxyControl } from "./proxy-control";
 import { UsagePoller } from "./budget/usage-poller";
 import { NativeSessionTracker } from "./budget/native-session";
@@ -986,6 +986,23 @@ export class BobGatewayConnector {
           .catch((error: unknown) => {
             console.error("[bob-gw] proxy sign-in failed:", error instanceof Error ? error.message : error);
           });
+        break;
+      }
+      // Like sign-in: answered to the one request that asked, never broadcast.
+      case "proxy_logs": {
+        const m = msg as ServerProxyLogs;
+        if (!this.proxyControl) {
+          this.send({
+            type: "proxy_logs_result",
+            requestId: m.requestId,
+            ok: false,
+            detail: "this host is not routed through an inference proxy",
+          } as never);
+          break;
+        }
+        void this.proxyControl.logs(m.requestId, { after: m.after, limit: m.limit }).catch((error: unknown) => {
+          console.error("[bob-gw] proxy logs failed:", error instanceof Error ? error.message : error);
+        });
         break;
       }
       case "event_ack": {

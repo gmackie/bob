@@ -17,7 +17,8 @@ import {
 } from "../handlers/cockpitControls.js";
 import { cockpitStatus } from "../handlers/cockpitStatus.js";
 import { dispatchControlSet } from "../handlers/dispatchControl.js";
-import { proxyControlSet, proxySignIn } from "../handlers/proxyControl.js";
+import { proxyControlSet, proxyLogs, proxySignIn } from "../handlers/proxyControl.js";
+import { agentRunProxyUsage } from "../handlers/agentRun.js";
 import { budgetSetPolicy, budgetState, budgetThroughput } from "../handlers/budget.js";
 import { forgegraphImportAllApps } from "../handlers/forgegraph.js";
 import {
@@ -91,10 +92,20 @@ export const makeOperationsHandlers = (ctx: HandlerContext) => {
     "budget.setPolicy": bind((ctx, input: Parameters<typeof budgetSetPolicy>[1]) =>
       budgetSetPolicy(ctx as unknown as Parameters<typeof budgetSetPolicy>[0], input),
     ),
+    "budget.runUsage": bind((ctx, input: Parameters<typeof agentRunProxyUsage>[1]) =>
+      agentRunProxyUsage(ctx as unknown as Parameters<typeof agentRunProxyUsage>[0], input),
+    ),
     "proxyControl.set": bind(
       (ctx, input: Parameters<typeof proxyControlSet>[1]) =>
         proxyControlSet(
           ctx as unknown as Parameters<typeof proxyControlSet>[0],
+          input,
+        ),
+    ),
+    "proxyControl.logs": bind(
+      (ctx, input: Parameters<typeof proxyLogs>[1]) =>
+        proxyLogs(
+          ctx as unknown as Parameters<typeof proxyLogs>[0],
           input,
         ),
     ),

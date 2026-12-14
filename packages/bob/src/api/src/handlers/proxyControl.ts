@@ -218,3 +218,84 @@ export async function proxySignIn(
     ...(typeof body.detail === "string" && body.detail ? { detail: body.detail } : {}),
   };
 }
+
+export interface ProxyLogsState {
+  lines: string[];
+  latest?: number;
+  errorLogCount?: number;
+}
+
+function readLogs(value: unknown): ProxyLogsState | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!Array.isArray(raw.lines)) return undefined;
+  const latest = Number(raw.latest);
+  const errorLogCount = Number(raw.errorLogCount);
+  return {
+    lines: raw.lines.filter((line): line is string => typeof line === "string").slice(-300),
+    ...(Number.isFinite(latest) && latest > 0 ? { latest } : {}),
+    ...(Number.isFinite(errorLogCount) && errorLogCount >= 0 ? { errorLogCount } : {}),
+  };
+}
+
+/**
+ * The inference proxy's recent log lines, redacted on the runner, for the
+ * workspace owner only. Returned in the response, never broadcast.
+ */
+export async function proxyLogs(
+  ctx: Ctx,
+  input: { workspaceId: string; requestId: string; after?: number; limit?: number },
+): Promise<{ ok: boolean; requestId: string; logs?: ProxyLogsState; detail?: string }> {
+  await assertWorkspaceOwner(ctx, input.workspaceId);
+
+  const gatewayUrl = process.env.GATEWAY_URL;
+  const secret = process.env.NUDGE_SHARED_SECRET;
+  if (!gatewayUrl || !secret) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Gateway is not configured; cannot reach the host daemon",
+    });
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${gatewayUrl}/internal/proxy-logs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({
+        workspaceId: input.workspaceId,
+        requestId: input.requestId,
+        ...(input.after !== undefined ? { after: input.after } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Gateway unreachable" });
+  }
+  if (response.status === 503) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The host daemon is not connected." });
+  }
+  if (response.status === 504) {
+    throw new TRPCError({ code: "TIMEOUT", message: "The host daemon did not answer in time; try again" });
+  }
+  if (!response.ok) {
+    throw new TRPCError({
+      code: response.status === 403 ? "FORBIDDEN" : "INTERNAL_SERVER_ERROR",
+      message: `Gateway rejected the request (${response.status})`,
+    });
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await response.json()) as Record<string, unknown>;
+  } catch {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Gateway answered with an unreadable body" });
+  }
+  const logs = readLogs(body.logs);
+  return {
+    ok: body.ok === true,
+    requestId: input.requestId,
+    ...(logs ? { logs } : {}),
+    ...(typeof body.detail === "string" && body.detail ? { detail: body.detail } : {}),
+  };
+}

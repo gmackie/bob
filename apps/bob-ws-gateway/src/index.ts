@@ -567,6 +567,58 @@ const server = createServer(traceHttpRequest(async (req, res) => {
     return;
   }
 
+  // The proxy's recent log lines, redacted on the runner. Owner-gated and
+  // returned to the caller only, like sign-in.
+  if (req.method === "POST" && req.url === "/internal/proxy-logs") {
+    const bearer = bearerFrom(req.headers.authorization);
+    const principal = bearer ? await validateInternalBearer(bearer) : null;
+    if (!principal) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
+    const body = (await readJsonBody(req)) as {
+      workspaceId?: unknown;
+      requestId?: unknown;
+      after?: unknown;
+      limit?: unknown;
+    } | null;
+    if (typeof body?.workspaceId !== "string" || typeof body?.requestId !== "string" || !body.workspaceId || !body.requestId) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Missing workspaceId or requestId" }));
+      return;
+    }
+    const ownerId = await workspaceOwnerId(body.workspaceId);
+    if (!ownerId || !principalMayActAs(principal, ownerId)) {
+      auditInternal(principal, "internal.denied", { endpoint: "proxy-logs", workspaceId: body.workspaceId });
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden: not this workspace's owner" }));
+      return;
+    }
+    const after = typeof body.after === "number" && Number.isFinite(body.after) ? body.after : undefined;
+    const limit = typeof body.limit === "number" && Number.isFinite(body.limit) ? body.limit : undefined;
+    const answer = await relay.requestProxyLogs(body.workspaceId, {
+      type: "proxy_logs",
+      requestId: body.requestId.slice(0, 64),
+      ...(after !== undefined ? { after } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    if (answer === "offline" || answer === "timeout") {
+      res.writeHead(answer === "offline" ? 503 : 504, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: answer === "offline" ? "Host daemon is not connected" : "The host daemon did not answer in time" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(
+      JSON.stringify({
+        ok: answer.ok,
+        ...(answer.logs ? { logs: answer.logs } : {}),
+        ...(answer.detail ? { detail: answer.detail } : {}),
+      }),
+    );
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/internal/session-stop") {
     const bearer = bearerFrom(req.headers.authorization);
     const principal = bearer ? await validateInternalBearer(bearer) : null;

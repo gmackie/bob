@@ -6,6 +6,7 @@ import {
   PROXY_CONTROL_ACTIONS,
   PROXY_SIGN_IN_STEPS,
   proxyControlSet,
+  proxyLogs,
   proxySignIn,
 } from "../handlers/proxyControl";
 
@@ -48,5 +49,18 @@ export const proxyControlRouter = {
     )
     .mutation(({ ctx, input }) =>
       proxySignIn({ db: ctx.db, userId: ctx.session.user.id } as never, input),
+    ),
+  /** The proxy's recent log lines, redacted on the runner; owner-only. */
+  logs: protectedProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        requestId: z.string().min(8).max(64),
+        after: z.number().int().positive().optional(),
+        limit: z.number().int().min(1).max(300).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      proxyLogs({ db: ctx.db, userId: ctx.session.user.id } as never, input),
     ),
 } satisfies TRPCRouterRecord;

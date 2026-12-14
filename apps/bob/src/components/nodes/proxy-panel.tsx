@@ -23,9 +23,11 @@ import { useMemo, useState } from "react";
 
 import { Badge } from "@gmacko/core/ui/badge";
 import { cn } from "@gmacko/core/ui";
-import type { HostSnapshotWire, ProxyControlAction } from "@bob/ws";
+import type { HostSnapshotWire, ProviderUsageSeries, ProxyControlAction } from "@bob/ws";
 import { buildProxyPanel, providerLabel, proxySignInInstructions, type ProxyTone } from "@bob/ws";
 
+import { UsageSparkline } from "./usage-sparkline";
+import type { ProxyLogsControls } from "./use-proxy-logs";
 import type { ProxySignInControls } from "./use-proxy-sign-in";
 
 const TONE_DOT: Record<ProxyTone, string> = {
@@ -58,6 +60,10 @@ export interface ProxyPanelProps {
   lastResult?: { ok: boolean; detail?: string } | null;
   /** Present when the viewer may sign accounts in. */
   signIn?: ProxySignInControls;
+  /** Present when the viewer may read the proxy's logs. */
+  logs?: ProxyLogsControls;
+  /** Hourly requests per provider for the last 24h, from the budget ledger. */
+  usage?: readonly ProviderUsageSeries[];
   /** Asks before removing an account; injectable for tests. Defaults to a typed prompt. */
   confirmRemove?: (account: { providerLabel: string; label: string; provider: string }) => boolean;
 }
@@ -156,7 +162,34 @@ function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
   );
 }
 
-export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signIn, confirmRemove = promptRemove }: ProxyPanelProps) {
+function LogsBox({ logs }: { logs: ProxyLogsControls }) {
+  if (!logs.open) return null;
+  return (
+    <div className="border-b border-border px-3 py-2" data-testid="inference-proxy-logs">
+      <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+        <span>Recent proxy log, redacted on the runner</span>
+        {typeof logs.errorLogCount === "number" ? (
+          <span>· {logs.errorLogCount} request error log{logs.errorLogCount === 1 ? "" : "s"} kept on the proxy host</span>
+        ) : null}
+        <button type="button" className={cn(ACTION_BUTTON, "ml-auto")} disabled={logs.loading} onClick={logs.refresh}>
+          {logs.loading ? "Loading…" : "Refresh"}
+        </button>
+      </div>
+      {logs.error ? (
+        <p className="text-xs text-red-700 dark:text-red-300" role="status">
+          {logs.error}
+        </p>
+      ) : null}
+      {logs.lines.length > 0 ? (
+        <pre className="max-h-72 overflow-auto rounded bg-muted/50 p-2 font-mono text-[11px] leading-4">{logs.lines.join("\n")}</pre>
+      ) : !logs.error && !logs.loading ? (
+        <p className="text-xs text-muted-foreground">No log lines.</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signIn, logs, usage, confirmRemove = promptRemove }: ProxyPanelProps) {
   const panel = useMemo(() => buildProxyPanel(snapshot, now), [snapshot, now]);
   if (!panel) return null;
 
@@ -175,7 +208,18 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
         <span className="font-medium">Inference proxy</span>
         <Badge className={cn("text-xs", TONE_BADGE[panel.tone])}>{panel.statusLabel}</Badge>
         <span className="font-mono text-xs text-muted-foreground">{panel.origin}</span>
+        {panel.versionLabel ? (
+          <span className="font-mono text-xs text-muted-foreground" data-testid="inference-proxy-version">
+            {panel.versionLabel}
+          </span>
+        ) : null}
+        {panel.updateLabel ? (
+          <Badge className={cn("text-xs", TONE_BADGE.amber)} data-testid="inference-proxy-update">
+            {panel.updateLabel}
+          </Badge>
+        ) : null}
         <span className="ml-auto text-xs text-muted-foreground">
+          {panel.inFlightLabel ? `${panel.inFlightLabel} · ` : ""}
           {panel.latencyLabel ? `${panel.latencyLabel} · ` : ""}checked {panel.checkedLabel}
         </span>
         {signIn && panel.signInProviders.length > 0 ? (
@@ -197,6 +241,11 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
             ))}
           </select>
         ) : null}
+        {logs && panel.accountsState === "listed" ? (
+          <button type="button" className={ACTION_BUTTON} data-testid="proxy-logs-toggle" onClick={logs.toggle}>
+            {logs.open ? "Hide logs" : "Logs"}
+          </button>
+        ) : null}
         {onAction ? (
           <button
             type="button"
@@ -211,6 +260,7 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
       </header>
 
       {signIn ? <SignInBox signIn={signIn} /> : null}
+      {logs ? <LogsBox logs={logs} /> : null}
 
       {panel.alerts.length > 0 ? (
         <ul
@@ -245,7 +295,9 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
       ) : (
         <>
           <div className="flex flex-wrap gap-2 px-3 py-2">
-            {panel.providers.map((provider) => (
+            {panel.providers.map((provider) => {
+              const series = usage?.find((s) => s.provider === provider.provider);
+              return (
               <span
                 key={provider.provider}
                 className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs"
@@ -254,8 +306,15 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
                 <span className={cn("inline-block size-2 rounded-full", TONE_DOT[provider.tone])} />
                 <span className="font-medium">{provider.label}</span>
                 <span className="text-muted-foreground">{provider.summary}</span>
+                {series && series.total > 0 ? <UsageSparkline series={series} /> : null}
+                {provider.models.length > 0 ? (
+                  <span className="text-muted-foreground" title={provider.models.join(", ")}>
+                    · {provider.models.length} model{provider.models.length === 1 ? "" : "s"}
+                  </span>
+                ) : null}
               </span>
-            ))}
+              );
+            })}
             {panel.usageLabel ? (
               <span className="ml-auto self-center text-xs text-muted-foreground">{panel.usageLabel}</span>
             ) : null}

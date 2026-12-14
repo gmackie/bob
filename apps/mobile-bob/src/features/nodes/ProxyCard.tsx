@@ -222,8 +222,16 @@ export function ProxyCard({
         </View>
         <Text className="text-muted mt-1 pl-4.5 text-xs" numberOfLines={1}>
           {panel.origin}
+          {panel.versionLabel ? ` · ${panel.versionLabel}` : ""}
           {panel.latencyLabel ? ` · ${panel.latencyLabel}` : ""} · checked {panel.checkedLabel}
         </Text>
+        {panel.updateLabel || panel.inFlightLabel ? (
+          <Text className="text-muted mt-1 pl-4.5 text-xs">
+            {panel.inFlightLabel ?? ""}
+            {panel.inFlightLabel && panel.updateLabel ? " · " : ""}
+            {panel.updateLabel ? <Text className="text-warning">{panel.updateLabel}</Text> : null}
+          </Text>
+        ) : null}
         {panel.usageLabel ? <Text className="text-muted mt-1 pl-4.5 text-xs">{panel.usageLabel}</Text> : null}
         {canAct && panel.signInProviders.length > 0 ? (
           <View className="mt-2 flex-row flex-wrap items-center gap-2 pl-4.5">

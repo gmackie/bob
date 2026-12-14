@@ -27,6 +27,12 @@ export const MANAGEMENT_PATHS = {
   oauthCallback: "/oauth/callback",
   oauthSession: "/oauth/session",
   usageQueue: "/observability/usage/queue",
+  /** Newer proxies only. Counts, never request contents. */
+  inFlight: "/observability/requests/in-flight",
+  logs: "/observability/logs",
+  errorLogs: "/observability/logs/errors",
+  /** The proxy asks GitHub; poll it rarely. */
+  latestVersion: "/server/latest-version",
 } as const;
 
 export type ManagementPath = (typeof MANAGEMENT_PATHS)[keyof typeof MANAGEMENT_PATHS];

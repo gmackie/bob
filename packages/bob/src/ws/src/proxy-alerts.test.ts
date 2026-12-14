@@ -95,7 +95,7 @@ describe("diffProxyAlerts", () => {
         type: "provider_no_ready_accounts",
         provider: "claude",
         title: "Claude has no ready account on the proxy",
-        body: "Runs on Claude will fail until an account is enabled, refreshed, or its cooldown lifts.",
+        body: "Runs on Claude will fail until an account is enabled, refreshed, signed in again, or its cooldown lifts.",
       },
     ]);
   });

@@ -404,6 +404,89 @@ export async function upsertSessionLinks(db: Db, input: { workspaceId: string; l
   return rows.length;
 }
 
+/** What served one Bob run session, per serving account and model. */
+export interface RunProxyUsageRow {
+  authIndex: string;
+  provider: string;
+  model: string;
+  /** The account's masked label as the runner last reported it; null when it was never reported. */
+  accountLabel: string | null;
+  requests: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  totalTokens: number;
+  firstAt: Date;
+  lastAt: Date;
+}
+
+/**
+ * Proxy usage for one Bob run session (chat_conversations.id): its agent CLI
+ * sessions as the proxy saw them, through the session links, summed per
+ * serving account and model. Empty when the run did not go through the proxy
+ * or its usage has not been collected.
+ */
+export async function readRunProxyUsage(db: Db, input: { workspaceId: string; bobSessionId: string }): Promise<RunProxyUsageRow[]> {
+  const sum = (column: AnyPgColumn) => sql<string>`sum(${column})::bigint`;
+  const rows = await db
+    .select({
+      authIndex: budgetSessionUsage.authIndex,
+      provider: budgetSessionUsage.provider,
+      model: budgetSessionUsage.model,
+      requests: sql<number>`sum(${budgetSessionUsage.requests})::int`,
+      failed: sql<number>`sum(${budgetSessionUsage.failed})::int`,
+      inputTokens: sum(budgetSessionUsage.inputTokens),
+      outputTokens: sum(budgetSessionUsage.outputTokens),
+      reasoningTokens: sum(budgetSessionUsage.reasoningTokens),
+      cacheReadTokens: sum(budgetSessionUsage.cacheReadTokens),
+      cacheCreationTokens: sum(budgetSessionUsage.cacheCreationTokens),
+      totalTokens: sum(budgetSessionUsage.totalTokens),
+      firstAt: sql<string>`min(${budgetSessionUsage.firstAt})`,
+      lastAt: sql<string>`max(${budgetSessionUsage.lastAt})`,
+    })
+    .from(budgetSessionLinks)
+    .innerJoin(
+      budgetSessionUsage,
+      and(eq(budgetSessionUsage.workspaceId, budgetSessionLinks.workspaceId), eq(budgetSessionUsage.sessionId, budgetSessionLinks.nativeSessionId)),
+    )
+    .where(and(eq(budgetSessionLinks.workspaceId, input.workspaceId), eq(budgetSessionLinks.bobSessionId, input.bobSessionId)))
+    .groupBy(budgetSessionUsage.authIndex, budgetSessionUsage.provider, budgetSessionUsage.model);
+  if (rows.length === 0) return [];
+
+  const labels = new Map<string, string>();
+  const accounts = await db
+    .select({ authIndex: budgetAccounts.authIndex, label: budgetAccounts.label, updatedAt: budgetAccounts.updatedAt })
+    .from(budgetAccounts)
+    .where(eq(budgetAccounts.workspaceId, input.workspaceId))
+    .orderBy(budgetAccounts.updatedAt);
+  // Oldest first, so the latest report of an auth_index wins.
+  for (const account of accounts) {
+    if (account.authIndex) labels.set(account.authIndex, account.label);
+  }
+
+  return rows
+    .map((r) => ({
+      authIndex: r.authIndex,
+      provider: r.provider,
+      model: r.model,
+      accountLabel: labels.get(r.authIndex) ?? null,
+      requests: Number(r.requests),
+      failed: Number(r.failed),
+      inputTokens: Number(r.inputTokens),
+      outputTokens: Number(r.outputTokens),
+      reasoningTokens: Number(r.reasoningTokens),
+      cacheReadTokens: Number(r.cacheReadTokens),
+      cacheCreationTokens: Number(r.cacheCreationTokens),
+      totalTokens: Number(r.totalTokens),
+      firstAt: new Date(r.firstAt),
+      lastAt: new Date(r.lastAt),
+    }))
+    .sort((a, b) => a.firstAt.getTime() - b.firstAt.getTime());
+}
+
 /** One row per (work item, serving account): the tokens its runs spent, with the item's facts. */
 export interface WorkItemCostRow {
   workItemId: string;

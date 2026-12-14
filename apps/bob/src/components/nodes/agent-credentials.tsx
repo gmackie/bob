@@ -27,11 +27,12 @@ import type {
   ServerDispatchState,
   DispatchAction,
 } from "@bob/ws";
-import { buildProxyPanel, canSignInProvider } from "@bob/ws";
+import { buildProviderUsageSeries, buildProxyPanel, canSignInProvider, type UsageLedgerPoint } from "@bob/ws";
 
 import { useSessionSocket } from "~/hooks/use-session-socket";
 import { useBobQueryClient } from "~/rpc/react";
 import { ProxyPanel, type ProxyActionRequest } from "~/components/nodes/proxy-panel";
+import { useProxyLogs } from "~/components/nodes/use-proxy-logs";
 import { useProxySignIn } from "~/components/nodes/use-proxy-sign-in";
 import {
   PROVIDER_BILLING_URLS,
@@ -182,6 +183,15 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
     bobQuery("proxyControl.set").mutationOptions({}),
   );
   const proxySignIn = useProxySignIn(workspaceId);
+  const proxyLogs = useProxyLogs(workspaceId);
+  // Owner-only, like the proxy actions; for anyone else the sparklines just do not appear.
+  const budgetQuery = useQuery(
+    bobQuery("budget.state").queryOptions({}, { refetchInterval: 5 * 60_000, staleTime: 60_000, retry: false }),
+  );
+  const proxyUsage = useMemo(() => {
+    const state = (budgetQuery.data as { state?: { ledger?: UsageLedgerPoint[] } } | undefined)?.state;
+    return state?.ledger ? buildProviderUsageSeries(state.ledger) : undefined;
+  }, [budgetQuery.data]);
 
   const setProxyAction = (request: ProxyActionRequest) => {
     const requestId = crypto.randomUUID();
@@ -451,6 +461,8 @@ export function AgentCredentials({ workspaceId }: { workspaceId: string }) {
         pending={proxyPending}
         lastResult={proxyResult}
         signIn={proxySignIn}
+        logs={proxyLogs}
+        usage={proxyUsage}
       />
 
       {phase.kind !== "idle" ? (

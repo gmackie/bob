@@ -149,6 +149,31 @@ export const OperationsRpc = RpcGroup.make(
     success: Schema.Record(Schema.String, Schema.Unknown),
     error,
   }),
+  // Which inference-proxy accounts served one run, and what each spent.
+  Rpc.make("budget.runUsage", {
+    payload: Schema.Struct({ runId: uuid }),
+    success: Schema.Struct({
+      runId: Schema.String,
+      served: Schema.Array(
+        Schema.Struct({
+          provider: Schema.String,
+          model: Schema.String,
+          account: Schema.String,
+          requests: Schema.Number,
+          failed: Schema.Number,
+          inputTokens: Schema.Number,
+          outputTokens: Schema.Number,
+          reasoningTokens: Schema.Number,
+          cacheReadTokens: Schema.Number,
+          cacheCreationTokens: Schema.Number,
+          totalTokens: Schema.Number,
+          firstAt: Schema.String,
+          lastAt: Schema.String,
+        }),
+      ),
+    }),
+    error,
+  }),
   Rpc.make("proxyControl.set", {
     payload: Schema.Struct({
       workspaceId: uuid,
@@ -157,6 +182,28 @@ export const OperationsRpc = RpcGroup.make(
       accountId: Schema.optional(text(1, 256)),
     }),
     success: Schema.Struct({ ok: Schema.Boolean, requestId: Schema.String }),
+    error,
+  }),
+  // The inference proxy's recent log lines, redacted on the runner; owner-only.
+  Rpc.make("proxyControl.logs", {
+    payload: Schema.Struct({
+      workspaceId: uuid,
+      requestId,
+      after: Schema.optional(integer(1, Number.MAX_SAFE_INTEGER)),
+      limit: Schema.optional(integer(1, 300)),
+    }),
+    success: Schema.Struct({
+      ok: Schema.Boolean,
+      requestId: Schema.String,
+      logs: Schema.optional(
+        Schema.Struct({
+          lines: Schema.Array(Schema.String),
+          latest: Schema.optional(Schema.Number),
+          errorLogCount: Schema.optional(Schema.Number),
+        }),
+      ),
+      detail: Schema.optional(Schema.String),
+    }),
     error,
   }),
   // One step of signing an account in to the inference proxy. The answer is

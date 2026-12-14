@@ -124,6 +124,8 @@ export const workItemNotificationType = [
   // a provider with no ready account on it. Added by migration 0033.
   "proxy_unreachable",
   "provider_no_ready_accounts",
+  // An account needing sign-in for 15 minutes. Added by migration 0047.
+  "proxy_account_needs_sign_in",
   // The daily loop: the morning plan is ready to approve, the evening review
   // is ready to read. Added by migration 0034.
   "daily_plan_ready",

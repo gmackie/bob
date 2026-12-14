@@ -74,6 +74,12 @@ const PROVIDER_ALIASES: Record<string, ProxyAccountWire["provider"]> = {
   gemini: "gemini",
 };
 
+/** A proxy provider or model-owner name as Bob's provider id; unknown names pass through, lowercased. */
+export function normalizeProxyProvider(name: string): string {
+  const key = name.trim().toLowerCase();
+  return PROVIDER_ALIASES[key] ?? key;
+}
+
 /**
  * First character plus the domain: enough to tell two accounts apart in a
  * list, not enough to reconstruct the address. The raw email never reaches

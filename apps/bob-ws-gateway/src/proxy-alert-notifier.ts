@@ -14,7 +14,7 @@
  */
 
 import type { HostSnapshotWire } from "./protocol.js";
-import { deriveProxyAlertState, diffProxyAlerts, type ProxyAlertState } from "@bob/ws";
+import { deriveProxyAlertState, diffProxyAlerts, recordProxyAlerts, type ProxyAlertState, type ProxyAlertType } from "@bob/ws";
 
 export interface ProxyAlertNotifierOptions {
   push: (
@@ -24,7 +24,7 @@ export interface ProxyAlertNotifierOptions {
       body: string;
       data?: Record<string, unknown>;
       priority?: "high" | "default";
-      type?: "proxy_unreachable" | "provider_no_ready_accounts";
+      type?: ProxyAlertType;
     },
   ) => Promise<unknown>;
   ownerOf: (workspaceId: string) => Promise<string | null>;
@@ -38,10 +38,11 @@ export class ProxyAlertNotifier {
 
   async observe(workspaceId: string, snapshot: HostSnapshotWire): Promise<void> {
     const now = this.opts.now?.() ?? new Date();
-    const next = deriveProxyAlertState(snapshot, now);
-    const alerts = diffProxyAlerts(this.previous.get(workspaceId), next);
+    const previous = this.previous.get(workspaceId);
+    const next = deriveProxyAlertState(snapshot, now, previous);
+    const alerts = diffProxyAlerts(previous, next, now);
     // Record first: a push that fails must not be retried on every heartbeat.
-    this.previous.set(workspaceId, next);
+    this.previous.set(workspaceId, recordProxyAlerts(next, alerts, now));
     if (alerts.length === 0) return;
 
     const ownerId = await this.opts.ownerOf(workspaceId);
@@ -58,6 +59,7 @@ export class ProxyAlertNotifier {
             type: "proxy.alert",
             alert: alert.type,
             ...(alert.provider ? { provider: alert.provider } : {}),
+            ...(alert.accountId ? { accountId: alert.accountId } : {}),
             workspaceId,
             // The phone routes a tap by `url`; the web by `href`. Same place.
             href: "/nodes",

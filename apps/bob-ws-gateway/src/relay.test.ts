@@ -561,6 +561,29 @@ describe("Relay", () => {
       ).resolves.toBe("timeout");
     });
 
+    it("returns proxy logs to the caller only, and only as the kind of answer asked for", async () => {
+      const daemon = new FakeWs();
+      relay.handleConnection(daemon as any);
+      daemon.receive({ type: "hello", clientId: "hetzner-bob", deviceType: "daemon", token: "good-daemon", workspaceId: "ws-1" } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      const browser = new FakeWs();
+      relay.handleConnection(browser as any);
+      browser.receive({ type: "hello", clientId: "web", deviceType: "web", token: "good-browser" });
+      await new Promise((r) => setImmediate(r));
+      browser.receive({ type: "subscribe_workspace", workspaceId: "ws-1" });
+      await new Promise((r) => setImmediate(r));
+
+      const answer = relay.requestProxyLogs("ws-1", { type: "proxy_logs", requestId: "lg-1", limit: 20 }, 200);
+      expect(daemon.sentOfType("proxy_logs")).toEqual([expect.objectContaining({ requestId: "lg-1", limit: 20 })]);
+
+      // A sign-in answer under the logs request's id is not the answer asked for.
+      daemon.receive({ type: "proxy_sign_in_result", requestId: "lg-1", ok: true } as ClientMessage);
+      daemon.receive({ type: "proxy_logs_result", requestId: "lg-1", ok: true, logs: { lines: ["line one"], latest: 5 } } as ClientMessage);
+      await expect(answer).resolves.toMatchObject({ type: "proxy_logs_result", ok: true, logs: { lines: ["line one"] } });
+      await new Promise((r) => setImmediate(r));
+      expect(JSON.stringify(browser.sent)).not.toContain("line one");
+    });
+
     it("includes planning draft and produced task counts in workspace snapshots", async () => {
       (db.query.chatConversations.findMany as any).mockResolvedValueOnce([
         {

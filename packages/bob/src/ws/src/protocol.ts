@@ -131,9 +131,16 @@ export interface ProxySnapshotWire {
   /** Origin only (scheme + host + port); never a path, never a key. */
   origin: string;
   reachable: boolean;
+  /** The proxy's own build version, from its management responses. */
   version?: string;
+  /** The newest CLIProxyAPI release the proxy knows of; checked a few times a day. */
+  latestVersion?: string;
   latencyMs?: number;
   checkedAt: string;
+  /** Model ids the proxy serves, per Bob provider, from `/v1/models`. */
+  models?: Record<string, string[]>;
+  /** Requests the proxy is serving right now. Counts only; newer proxies only. */
+  inFlight?: { total: number; byProvider: Record<string, number>; oldestStartedAt?: string };
   /** Present when the management API answered; absent when only /v1/models did. */
   accounts?: ProxyAccountWire[];
   usage?: ProxyUsageWire;
@@ -744,6 +751,35 @@ export interface ClientProxySignInResult {
   signIn?: ProxySignInWire;
   detail?: string;
 }
+
+/**
+ * Server → daemon: the proxy's recent log lines. Like sign-in, the answer goes
+ * back to the one request that asked and is never broadcast.
+ */
+export interface ServerProxyLogs {
+  type: "proxy_logs";
+  requestId: string;
+  /** Only lines after this proxy timestamp (seconds), from a previous answer's `latest`. */
+  after?: number;
+  /** At most this many lines; the daemon caps it. */
+  limit?: number;
+}
+/** Recent proxy log lines, redacted on the runner (keys, tokens, emails, addresses). */
+export interface ProxyLogsWire {
+  lines: string[];
+  /** Pass back as `after` to read only newer lines. */
+  latest?: number;
+  /** How many request-error logs the proxy holds; the logs themselves stay on the proxy host. */
+  errorLogCount?: number;
+}
+/** Daemon → server: the answer to one proxy_logs. Never broadcast. */
+export interface ClientProxyLogsResult {
+  type: "proxy_logs_result";
+  requestId: string;
+  ok: boolean;
+  logs?: ProxyLogsWire;
+  detail?: string;
+}
 /** Daemon → server: what the proxy said. A fresh host snapshot follows. */
 export interface ClientProxyControlResult {
   type: "proxy_control_result";
@@ -841,6 +877,7 @@ export type ClientMessage =
   | ClientDispatchState
   | ClientProxyControlResult
   | ClientProxySignInResult
+  | ClientProxyLogsResult
   | ClientBudgetUsage;
 
 export type ServerMessage =
@@ -873,6 +910,7 @@ export type ServerMessage =
   | ServerProxyControl
   | ServerProxyControlResult
   | ServerProxySignIn
+  | ServerProxyLogs
   | ServerAgentAuthPrompt
   | ServerAgentAuthResult;
 

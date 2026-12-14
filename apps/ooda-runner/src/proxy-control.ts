@@ -23,6 +23,7 @@ import {
   PROXY_SIGN_IN_PROVIDERS,
   type ProxyAccountWire,
   type ProxyControlAction,
+  type ProxyLogsWire,
   type ProxySignInWire,
   type ServerProxySignIn,
 } from "@bob/ws";
@@ -32,6 +33,8 @@ import { describeManagementStatus, managementUrl, MANAGEMENT_PATHS } from "./pro
 const CONTROL_TIMEOUT_MS = 15_000;
 /** The proxy expires its own sign-in sessions well inside this; it only bounds the map. */
 const SIGN_IN_TTL_MS = 30 * 60_000;
+const DEFAULT_LOG_LINES = 100;
+const MAX_LOG_LINES = 300;
 
 const ACTIONS: readonly ProxyControlAction[] = [
   "refresh",
@@ -112,6 +115,48 @@ export class ProxyControl {
         // The new account appears with the next heartbeat instead.
       }
     }
+  }
+
+  /**
+   * The proxy's recent log lines, redacted here before they leave the host:
+   * keys, bearer tokens, emails and IP addresses never reach the wire. Request
+   * error logs (full request dumps) stay on the proxy host; only their count
+   * is reported.
+   */
+  async logs(requestId: string, request: { after?: number; limit?: number }): Promise<void> {
+    let result: Outcome & { logs?: ProxyLogsWire };
+    try {
+      result = await this.readLogs(request);
+    } catch (error) {
+      result = { ok: false, detail: `log read failed: ${redactDetail(error instanceof Error ? error.message : "unknown error")}` };
+    }
+    this.opts.send({ type: "proxy_logs_result", requestId, ...result });
+  }
+
+  private async readLogs(request: { after?: number; limit?: number }): Promise<Outcome & { logs?: ProxyLogsWire }> {
+    if (!this.opts.managementKey) return { ok: false, detail: NO_KEY_DETAIL };
+    const limit = Math.max(1, Math.min(MAX_LOG_LINES, Math.floor(request.limit ?? DEFAULT_LOG_LINES)));
+    const after = typeof request.after === "number" && Number.isFinite(request.after) && request.after > 0 ? Math.floor(request.after) : undefined;
+    const auth = { authorization: `Bearer ${this.opts.managementKey}` };
+    const [lines, errors] = await Promise.all([
+      this.requestJson(managementUrl(this.base, MANAGEMENT_PATHS.logs, { limit, after }), { method: "GET", headers: auth }, "read its logs"),
+      this.requestJson(managementUrl(this.base, MANAGEMENT_PATHS.errorLogs), { method: "GET", headers: auth }),
+    ]);
+    if (!lines.ok) return { ok: false, detail: lines.detail };
+    const raw = Array.isArray(lines.body?.lines) ? (lines.body.lines as unknown[]) : [];
+    const latest = Number(lines.body?.["latest-timestamp"]);
+    const files = errors.ok && Array.isArray(errors.body?.files) ? errors.body.files.length : undefined;
+    return {
+      ok: true,
+      logs: {
+        lines: raw
+          .filter((line): line is string => typeof line === "string")
+          .slice(-limit)
+          .map(redactLogLine),
+        ...(Number.isFinite(latest) && latest > 0 ? { latest } : {}),
+        ...(files !== undefined ? { errorLogCount: files } : {}),
+      },
+    };
   }
 
   private headers(): Record<string, string> {
@@ -355,6 +400,15 @@ export class ProxyControl {
     if (!reason && response.status === 404 && feature) return { ok: false, detail: describeManagementStatus(404, feature) };
     return { ok: false, detail: reason ? `proxy answered HTTP ${response.status}: ${reason}` : describeManagementStatus(response.status) };
   }
+}
+
+const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+// Four or more groups, so a clock time (12:34:56) is not mistaken for an address.
+const IPV6 = /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi;
+
+/** One proxy log line, safe to show: secrets and identities redacted, addresses masked. */
+export function redactLogLine(line: string): string {
+  return redactDetail(line.replace(IPV4, "[ip]").replace(IPV6, "[ip]"));
 }
 
 function errorText(body: Record<string, unknown> | undefined): string | undefined {

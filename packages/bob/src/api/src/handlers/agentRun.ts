@@ -5,7 +5,7 @@
  * Phase 7B-4D-beta Task 2.
  */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray } from "@bob/db";
+import { and, desc, eq, inArray, readRunProxyUsage } from "@bob/db";
 import type { Db } from "@bob/db/client";
 import { agentRuns, workItems, workspaceMembers } from "@bob/db/schema";
 
@@ -70,6 +70,48 @@ export async function agentRunGet(
 
   await assertWorkspaceAccess(ctx.db, ctx.userId, run.workspaceId);
   return run;
+}
+
+/**
+ * Which inference-proxy accounts served a run, with the tokens each spent.
+ * Built from the proxy's own usage records, linked to the run's session by the
+ * runner; an empty list means the run did not go through the proxy, or its
+ * usage has not been collected yet. Labels are the masked account names the
+ * runner reports — never an address.
+ */
+export async function agentRunProxyUsage(
+  ctx: HandlerContext,
+  input: { runId: string },
+) {
+  const run = await ctx.db.query.agentRuns.findFirst({
+    where: eq(agentRuns.id, input.runId),
+    columns: { id: true, workspaceId: true, sessionId: true },
+  });
+  if (!run?.workspaceId) {
+    throw new TRPCError({ code: "NOT_FOUND" });
+  }
+  await assertWorkspaceAccess(ctx.db, ctx.userId, run.workspaceId);
+  if (!run.sessionId) return { runId: run.id, served: [] };
+
+  const rows = await readRunProxyUsage(ctx.db, { workspaceId: run.workspaceId, bobSessionId: run.sessionId });
+  return {
+    runId: run.id,
+    served: rows.map((row) => ({
+      provider: row.provider,
+      model: row.model,
+      account: row.accountLabel ?? `account ${row.authIndex.slice(0, 8)}`,
+      requests: row.requests,
+      failed: row.failed,
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      reasoningTokens: row.reasoningTokens,
+      cacheReadTokens: row.cacheReadTokens,
+      cacheCreationTokens: row.cacheCreationTokens,
+      totalTokens: row.totalTokens,
+      firstAt: row.firstAt.toISOString(),
+      lastAt: row.lastAt.toISOString(),
+    })),
+  };
 }
 
 export async function agentRunList(
