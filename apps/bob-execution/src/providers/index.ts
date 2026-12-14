@@ -14,8 +14,10 @@ export type { ProbeOptions, ProxyProbeRoute } from "./cli-provider.js";
 export {
   probeOptionsFor,
   proxySupportsProvider,
+  resolveHttpInferenceRoute,
   resolveProviderAuthPreference,
   resolveProxyRoute,
+  type HttpInferenceProvider,
   type ProviderAuthPreference,
   type ProxyRoute,
 } from "./proxy-route.js";

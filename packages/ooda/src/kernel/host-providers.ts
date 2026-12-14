@@ -1,3 +1,11 @@
+import {
+  proxyAnthropicMessagesUrl,
+  proxyOpenAiBase,
+  resolveHttpInferenceRoute,
+  type EnvSource,
+  type ProxyRoute,
+} from "@gmacko/core/inference-proxy";
+
 import type {
   HostProviderClient,
   HostProviderCompletion,
@@ -11,6 +19,29 @@ export interface HostProviderConfig {
   grokModel?: string;
   claudeModel?: string;
   openaiModel?: string;
+  /**
+   * Inference-proxy routes per provider. A provider with a route goes through
+   * the proxy's subscription accounts instead of its metered vendor key, and
+   * needs no vendor key at all.
+   */
+  proxy?: { grok?: ProxyRoute; claude?: ProxyRoute; openai?: ProxyRoute };
+}
+
+/** Host-provider config from the environment: vendor keys plus proxy routes. */
+export function hostProviderConfigFromEnv(env: EnvSource): HostProviderConfig {
+  const text = (value: string | undefined) => value?.trim() || undefined;
+  const grok = resolveHttpInferenceRoute("grok", env);
+  const claude = resolveHttpInferenceRoute("claude", env);
+  const openai = resolveHttpInferenceRoute("openai", env);
+  return {
+    xaiApiKey: text(env.XAI_API_KEY),
+    anthropicApiKey: text(env.ANTHROPIC_API_KEY),
+    openaiApiKey: text(env.OPENAI_API_KEY),
+    grokModel: text(env.OODA_HOST_GROK_MODEL),
+    claudeModel: text(env.OODA_HOST_CLAUDE_MODEL),
+    openaiModel: text(env.OODA_HOST_OPENAI_MODEL),
+    proxy: { ...(grok ? { grok } : {}), ...(claude ? { claude } : {}), ...(openai ? { openai } : {}) },
+  };
 }
 
 const NULLABLE_HOST_TEXT = {
@@ -166,6 +197,7 @@ function openAiCompatibleProvider(input: {
 }
 
 function anthropicProvider(input: {
+  endpoint: string;
   apiKey: string;
   model: string;
   fetchImpl: typeof fetch;
@@ -174,7 +206,7 @@ function anthropicProvider(input: {
     id: "claude",
     async complete(request): Promise<HostProviderCompletion> {
       const response = await input.fetchImpl(
-        "https://api.anthropic.com/v1/messages",
+        input.endpoint,
         {
           method: "POST",
           headers: {
@@ -209,32 +241,40 @@ export function createHostProviderClients(
   fetchImpl: typeof fetch = fetch,
 ): HostProviderClient[] {
   const providers: HostProviderClient[] = [];
-  if (config.xaiApiKey) {
+  // A proxy route wins over the vendor key: same model, subscription billing.
+  const grok = config.proxy?.grok;
+  const grokKey = grok?.apiKey ?? config.xaiApiKey;
+  if (grokKey) {
     providers.push(
       openAiCompatibleProvider({
         id: "grok",
-        endpoint: "https://api.x.ai/v1/responses",
-        apiKey: config.xaiApiKey,
+        endpoint: grok ? `${proxyOpenAiBase(grok)}/responses` : "https://api.x.ai/v1/responses",
+        apiKey: grokKey,
         model: config.grokModel ?? "grok-4.5",
         fetchImpl,
       }),
     );
   }
-  if (config.anthropicApiKey) {
+  const claude = config.proxy?.claude;
+  const claudeKey = claude?.apiKey ?? config.anthropicApiKey;
+  if (claudeKey) {
     providers.push(
       anthropicProvider({
-        apiKey: config.anthropicApiKey,
+        endpoint: claude ? proxyAnthropicMessagesUrl(claude) : "https://api.anthropic.com/v1/messages",
+        apiKey: claudeKey,
         model: config.claudeModel ?? "claude-opus-4-6",
         fetchImpl,
       }),
     );
   }
-  if (config.openaiApiKey) {
+  const openai = config.proxy?.openai;
+  const openaiKey = openai?.apiKey ?? config.openaiApiKey;
+  if (openaiKey) {
     providers.push(
       openAiCompatibleProvider({
         id: "openai",
-        endpoint: "https://api.openai.com/v1/responses",
-        apiKey: config.openaiApiKey,
+        endpoint: openai ? `${proxyOpenAiBase(openai)}/responses` : "https://api.openai.com/v1/responses",
+        apiKey: openaiKey,
         model: config.openaiModel ?? "gpt-5",
         fetchImpl,
       }),

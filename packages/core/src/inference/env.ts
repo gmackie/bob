@@ -1,4 +1,12 @@
+import { resolveHttpInferenceRoute, type ProxyRoute } from "../inference-proxy/index";
+
 export type InferenceKeys = {
+  /**
+   * Inference-proxy routes for providers whose subscriptions the proxy holds
+   * (see @gmacko/core/inference-proxy). A route is used instead of the vendor
+   * key, so a host on the proxy needs no metered key for that provider.
+   */
+  proxy?: { claude?: ProxyRoute; grok?: ProxyRoute; openai?: ProxyRoute };
   openai: string;
   anthropic: string;
   gemini: string;
@@ -14,7 +22,11 @@ export type InferenceKeys = {
 export function readInferenceKeys(
   env: Record<string, string | undefined> = process.env,
 ): InferenceKeys {
+  const claude = resolveHttpInferenceRoute("claude", env);
+  const grok = resolveHttpInferenceRoute("grok", env);
+  const openai = resolveHttpInferenceRoute("openai", env);
   return {
+    proxy: { ...(claude ? { claude } : {}), ...(grok ? { grok } : {}), ...(openai ? { openai } : {}) },
     openai: env.OPENAI_API_KEY?.trim() ?? "",
     anthropic: env.ANTHROPIC_API_KEY?.trim() ?? "",
     gemini: env.GEMINI_API_KEY?.trim() ?? "",
@@ -39,13 +51,13 @@ export function hasRunnerConfigured(
 export function hasKeyFor(keys: InferenceKeys, api: string): boolean {
   switch (api) {
     case "openai":
-      return Boolean(keys.openai || keys.openrouter);
+      return Boolean(keys.proxy?.openai || keys.openai || keys.openrouter);
     case "anthropic":
-      return Boolean(keys.anthropic || keys.openrouter);
+      return Boolean(keys.proxy?.claude || keys.anthropic || keys.openrouter);
     case "google":
       return Boolean(keys.gemini || keys.openrouter);
     case "xai":
-      return Boolean(keys.xai || keys.openrouter);
+      return Boolean(keys.proxy?.grok || keys.xai || keys.openrouter);
     case "deepseek":
       return Boolean(keys.deepseek || keys.openrouter);
     case "groq":

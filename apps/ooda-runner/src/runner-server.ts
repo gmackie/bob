@@ -27,6 +27,8 @@ import type { ResearchTRPCSurface } from "@gmacko/ooda/buddy-tools";
 import { BobGatewayConnector } from "./bob-gateway";
 import { BobRunReporter } from "./bob-run-reporter";
 import { emitSkillfleetWorkflowEvent } from "@gmacko/core/skillfleet-bridge";
+import { proxyAnthropicMessagesUrl, resolveHttpInferenceRoute } from "@gmacko/core/inference-proxy";
+import { grokEndpoint } from "./grok-runner";
 import { AgentJobWorker } from "./agent-jobs/agent-job-worker";
 import { IntegrationDeliveryWorker } from "./integrations/integration-delivery-worker";
 import { ExternalStatusWorker } from "./integrations/external-status-worker";
@@ -184,13 +186,15 @@ async function distillConversation(
   transcript: string,
   title: string,
 ): Promise<{ content: string; distilled: boolean }> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  // The proxy's Claude subscription when this host is routed through it.
+  const route = resolveHttpInferenceRoute("claude", process.env);
+  const apiKey = route?.apiKey ?? process.env.ANTHROPIC_API_KEY;
   const raw = { content: transcript, distilled: false };
   if (!apiKey || transcript.trim().length < 200) return raw;
 
   const model = process.env.OODA_DISTILL_MODEL ?? "claude-sonnet-5";
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    const res = await fetch(route ? proxyAnthropicMessagesUrl(route) : "https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "x-api-key": apiKey,
@@ -343,7 +347,7 @@ export class RunnerServer {
   }
 
   listAdapterIds(): string[] {
-    return [...new Set([...this.adapters.keys(), ...(process.env.XAI_API_KEY?.trim() ? ["grok"] : [])])];
+    return [...new Set([...this.adapters.keys(), ...(grokEndpoint() ? ["grok"] : [])])];
   }
 
   createExecutor(adapterId: string): SessionExecutor {
