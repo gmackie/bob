@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { UsageLedger, type UsageQueueRecord } from "./usage-ledger";
 
-// Field names follow a /v0/management/usage-queue record recorded from the
+// Field names follow a /v8/management/observability/usage/queue record recorded from the
 // production proxy on 2026-11-14 (fork 3bd9e323). Values here are synthetic.
 const BOB_KEY = "sk-bob-runner-key-000000000000000000000000000000000000";
 const MY_KEY = "sk-interactive-key-0000000000000000000000000000000000000";

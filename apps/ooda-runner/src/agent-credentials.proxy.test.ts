@@ -116,7 +116,7 @@ describe("AgentCredentials host snapshot via the inference proxy", () => {
       run: () => Promise.resolve({ code: 0, stdout: "ok", stderr: "" }),
       fetch: async (target) => {
         const url = typeof target === "string" ? target : target instanceof URL ? target.toString() : target.url;
-        if (url.includes("/v0/management/auth-files")) {
+        if (url.includes("/v8/management/credentials")) {
           return new Response(
             JSON.stringify({
               files: [

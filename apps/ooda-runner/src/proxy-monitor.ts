@@ -8,7 +8,7 @@
  *   answers "is the proxy up and does it accept this host's key". This is all
  *   a host can know without management access, and it is enough for the
  *   agent lights.
- * - `GET /v0/management/auth-files` with the management key answers "which
+ * - `GET /v8/management/credentials` with the management key answers "which
  *   accounts, in what state". Optional: a host without the management key
  *   still reports reachability and says why accounts are absent.
  *
@@ -18,6 +18,8 @@
 
 import type { ProxyRoute } from "@bob/execution/providers";
 import { foldProxyAccounts, summarizeProxyUsage, type ManagementAuthFile, type ProxySnapshotWire } from "@bob/ws";
+
+import { describeManagementStatus, managementFetch, MANAGEMENT_PATHS } from "./proxy-management";
 
 export interface ProxyMonitorOptions {
   route: ProxyRoute;
@@ -78,12 +80,15 @@ export async function collectProxySnapshot(
     return snapshot;
   }
   try {
-    const response = await doFetch(`${base}/v0/management/auth-files`, {
-      headers: { authorization: `Bearer ${options.managementKey}` },
-      signal: AbortSignal.timeout(timeoutMs),
+    const response = await managementFetch({
+      baseUrl: base,
+      managementKey: options.managementKey,
+      path: MANAGEMENT_PATHS.credentials,
+      fetch: doFetch,
+      timeoutMs,
     });
     if (!response.ok) {
-      snapshot.managementError = `management API answered HTTP ${response.status}`;
+      snapshot.managementError = describeManagementStatus(response.status);
       return snapshot;
     }
     const body = (await response.json()) as { files?: ManagementAuthFile[] } | ManagementAuthFile[];

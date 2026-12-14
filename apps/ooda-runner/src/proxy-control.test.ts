@@ -58,7 +58,7 @@ describe("ProxyControl", () => {
     expect(h.calls).toEqual([
       {
         method: "PATCH",
-        url: "http://proxy.internal:8317/v0/management/auth-files/status",
+        url: "http://proxy.internal:8317/v8/management/credentials/status",
         auth: "Bearer mgmt",
         body: { name: "claude-1.json", disabled: true },
       },
@@ -78,7 +78,7 @@ describe("ProxyControl", () => {
     await h.control.apply("req-3", "refresh", "c");
     expect(h.calls[0]).toMatchObject({
       method: "POST",
-      url: "http://proxy.internal:8317/v0/management/auth-files/refresh",
+      url: "http://proxy.internal:8317/v8/management/credentials/refresh",
       body: { name: "c.json" },
     });
   });

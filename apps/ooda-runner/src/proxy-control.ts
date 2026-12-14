@@ -15,6 +15,8 @@
 import { redactDetail, type ProxyRoute } from "@bob/execution/providers";
 import type { ProxyAccountWire, ProxyControlAction } from "@bob/ws";
 
+import { managementUrl, MANAGEMENT_PATHS } from "./proxy-management";
+
 const CONTROL_TIMEOUT_MS = 15_000;
 
 const ACTIONS: readonly ProxyControlAction[] = ["refresh", "enable", "disable", "test"];
@@ -86,13 +88,13 @@ export class ProxyControl {
     const headers = { authorization: `Bearer ${this.opts.managementKey}`, "content-type": "application/json" };
 
     if (action === "refresh") {
-      return this.request(doFetch, `${base}/v0/management/auth-files/refresh`, {
+      return this.request(doFetch, managementUrl(base, MANAGEMENT_PATHS.credentialsRefresh), {
         method: "POST",
         headers,
         body: JSON.stringify(handle),
       });
     }
-    return this.request(doFetch, `${base}/v0/management/auth-files/status`, {
+    return this.request(doFetch, managementUrl(base, MANAGEMENT_PATHS.credentialsStatus), {
       method: "PATCH",
       headers,
       body: JSON.stringify({ ...handle, disabled: action === "disable" }),
