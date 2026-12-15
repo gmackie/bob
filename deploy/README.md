@@ -103,8 +103,18 @@ app-root file only.
 
 Deploy separately (not via wrangler):
 
-- WS gateway: `apps/bob-ws-gateway/deploy.sh` → `hetzner-master`
+- WS gateway: `apps/bob-ws-gateway/deploy.sh` → `hetzner-master`. It also
+  applies pending migrations through the production guard
+  (`scripts/migrate-hetzner.sh`), so run it after a merge that adds one.
 - Execution daemon: `apps/bob-execution/deploy-hetzner-bob.sh` → `hetzner-bob`
-- OODA runner: `apps/ooda-runner/deploy-labnuc.sh` → `labnuc`
+- OODA runner on `hetzner-bob` (Bob's agent runner):
+  `apps/ooda-runner/deploy-release.sh --sha=<sha> --name=<KEY> --confirm=DEPLOY-OODA-RUNNER:<sha>`.
+  The service runs from a release directory under `/opt/bob/releases/`, chosen
+  by a systemd drop-in, so `deploy-hetzner-bob.sh` (which fast-forwards the
+  home checkout) refuses. The release script prints how to roll back.
+- OODA runner on `labnuc`: `apps/ooda-runner/deploy-labnuc.sh`
+- Budget collector on `labnuc`: `apps/ooda-runner/deploy-budget-collector.sh labnuc`
+- Inference proxy (CLIProxyAPI) on `labnuc`: from the fork repository, per its
+  `FORK.md` (build, stage on port 18317, `scripts/deploy-labnuc.sh`, verify)
 
 See `.forgegraph.yaml` for ForgeGraph stage topology and operator notes.

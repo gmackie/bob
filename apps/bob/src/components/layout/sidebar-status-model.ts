@@ -52,9 +52,11 @@ export function buildSidebarStatus(snapshot: HostSnapshotWire | null, now = new 
 
   const rows: SidebarStatusRow[] = [];
   if (proxy) {
+    // The in-flight count is only meaningful while the snapshot is fresh.
+    const inFlight = !stale && proxy.reachable && proxy.inFlightLabel ? `, ${proxy.inFlightLabel}` : "";
     rows.push({
       label: "Proxy",
-      value: proxy.statusLabel,
+      value: `${proxy.statusLabel}${inFlight}`,
       tone: proxy.tone,
     });
   }
