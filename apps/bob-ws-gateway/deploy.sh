@@ -49,7 +49,9 @@ echo "==> Producing deployable tree via pnpm deploy..."
 # resolved and node_modules installed. Overwrites on each run.
 DEPLOY_STAGE="${REPO_ROOT}/.deploy/ws-gateway"
 rm -rf "${DEPLOY_STAGE}"
-pnpm --filter @bob/ws-gateway deploy --legacy --prod "${DEPLOY_STAGE}"
+# The workspace patches mobile packages the gateway does not depend on; pnpm 12
+# refuses a deploy whose subset leaves a patch unused unless told otherwise.
+pnpm --filter @bob/ws-gateway --config.allow-unused-patches=true deploy --legacy --prod "${DEPLOY_STAGE}"
 
 echo "==> Deploying to ${SSH_TARGET}:${REMOTE_DIR}..."
 # pnpm deploy's stage does NOT reliably contain dist/ (it stages package

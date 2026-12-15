@@ -100,4 +100,19 @@ describe("buildSidebarStatus", () => {
     const status = buildSidebarStatus(snapshot({}), now);
     expect(status.rows.map((r) => r.label)).toEqual(["Agents", "Queue"]);
   });
+
+  it("shows how many requests the proxy is serving, and only while the snapshot is fresh", () => {
+    const proxy = {
+      origin: "http://p",
+      reachable: true,
+      checkedAt: now.toISOString(),
+      inFlight: { total: 3, byProvider: { claude: 3 } },
+      accounts: [{ id: "a", provider: "claude", label: "g…@x", status: "ready" as const, requests24h: { success: 1, failed: 0 } }],
+    };
+    expect(buildSidebarStatus(snapshot({ proxy }), now).rows[0]).toEqual({ label: "Proxy", value: "Reachable, 3 in flight", tone: "green" });
+
+    const stale = new Date(now.getTime() + 5 * 60_000);
+    expect(buildSidebarStatus(snapshot({ proxy }), stale).rows[0]?.value).not.toContain("in flight");
+    expect(buildSidebarStatus(snapshot({ proxy: { ...proxy, inFlight: undefined } }), now).rows[0]?.value).toBe("Reachable");
+  });
 });
