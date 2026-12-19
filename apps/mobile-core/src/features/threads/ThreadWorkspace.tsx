@@ -83,7 +83,7 @@ export function ThreadWorkspace({
                 threadId={threadId}
                 role={role}
                 initialThread={threads.data?.find(
-                  (item) => item.id === threadId,
+                  (item: Thread) => item.id === threadId,
                 )}
                 updatedAt={threads.dataUpdatedAt}
               />

@@ -53,6 +53,7 @@ module.exports = ({ config }) => ({
   plugins: [
     ["expo-dev-client", { launchMode: "most-recent" }],
     "expo-router",
+    "expo-notifications",
     "expo-secure-store",
     "expo-web-browser",
     ["expo-splash-screen", {
