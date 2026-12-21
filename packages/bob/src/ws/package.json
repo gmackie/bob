@@ -10,6 +10,14 @@
     ".": {
       "types": "./dist/ws/src/index.d.ts",
       "default": "./src/index.ts"
+    },
+    "./accounts": {
+      "types": "./dist/ws/src/accounts/index.d.ts",
+      "default": "./src/accounts/index.ts"
+    },
+    "./accounts/testing": {
+      "types": "./dist/ws/src/accounts/testing.d.ts",
+      "default": "./src/accounts/testing.ts"
     }
   },
   "scripts": {

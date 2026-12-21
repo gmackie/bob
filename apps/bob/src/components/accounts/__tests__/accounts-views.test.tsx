@@ -4,13 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "@bob/ws";
 
 import { AccountGrid } from "../account-card";
-import { buildCooldowns, buildGovernorView, buildIdentity, buildModels, buildQuotaWindows, buildRuns, buildTokenLifecycle, buildUsage } from "../account-page-model";
+import { buildAccountCards, buildCooldowns, buildGovernorView, buildIdentity, buildModels, buildProvidersIndex, buildQuotaWindows, buildResetTimeline, buildRuns, buildTokenLifecycle, buildUsage, buildWeeklyComparison, describeEvent } from "@bob/ws/accounts";
 import { CooldownsAndToken, EventTimeline, GovernorSummary, IdentityHeader, ModelsServed, QuotaWindows, RunsServed, UsageSections } from "../account-sections";
-import { describeEvent } from "../events-model";
 import { ResetTimelineView, WeeklyComparisonView } from "../provider-charts";
-import { buildAccountCards, buildProvidersIndex, buildResetTimeline, buildWeeklyComparison } from "../provider-model";
 import { ProvidersTable } from "../providers-table";
-import { accountB, codex, detail, FAKE_JWT, FAKE_TOKEN, FP_BOB, IDX_A, IDX_B, iso, liveAccount, NOW, snapshot, summary } from "./fixtures";
+import { accountB, codex, detail, FAKE_JWT, FAKE_TOKEN, FP_BOB, IDX_A, IDX_B, iso, liveAccount, NOW, snapshot, summary } from "@bob/ws/accounts/testing";
 
 /** Everything the provider pages render from one set of fixtures, as one string. */
 function renderAll(accounts: ReturnType<typeof summary>[], options: { leaky?: boolean } = {}) {

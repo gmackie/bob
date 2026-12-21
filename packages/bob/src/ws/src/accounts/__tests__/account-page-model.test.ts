@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy, type AccountVerdict } from "@bob/ws";
+import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy, type AccountVerdict } from "../../index.js";
 
 import {
   buildCooldowns,
@@ -13,8 +13,8 @@ import {
   buildUsage,
   quotaPath,
   weekOverWeek,
-} from "../account-page-model";
-import { accountB, D, detail, FAKE_TOKEN, H, iso, liveAccount, NOW } from "./fixtures";
+} from "../account-page-model.js";
+import { accountB, D, detail, FAKE_TOKEN, H, iso, liveAccount, NOW } from "./fixtures.js";
 
 describe("identity", () => {
   it("shows the masked label, plan and dates, never an address", () => {

@@ -35,6 +35,7 @@ import {
 import { db } from "@bob/db/client";
 import { workspaceMembers } from "@bob/db/schema";
 import { latencyQuantile, readAccountEventState } from "@bob/ws";
+import type { AccountEventWire, AccountMeterWire, AccountSummaryWire, AccountUsageWire } from "@bob/ws/accounts";
 
 export interface AccountsCtx {
   userId: string;
@@ -51,60 +52,7 @@ async function ownedWorkspaceIds(userId: string): Promise<string[]> {
   return ids;
 }
 
-export interface AccountMeterWire {
-  window: string;
-  windowMinutes?: number;
-  usedPercent: number;
-  resetsAt?: string;
-  status?: string;
-  observedAt: string;
-  source: "header" | "poller";
-}
-
-export interface AccountUsageWire {
-  key: string;
-  provider: string;
-  requests: number;
-  failed: number;
-  inputTokens: number;
-  outputTokens: number;
-  reasoningTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
-  totalTokens: number;
-  latency: { p50Ms: number | null; p95Ms: number | null; meanMs: number | null; histogram: number[] };
-}
-
-export interface AccountSummaryWire {
-  accountId: string;
-  authIndex: string | null;
-  provider: string;
-  label: string;
-  status: string;
-  detail?: string;
-  hostId: string;
-  updatedAt: string;
-  /** No heartbeat for this account in the last 24 hours. */
-  stale: boolean;
-  cooldowns: Array<{ scope: string; model?: string; retryAt: string; reason?: string; httpStatus?: number }>;
-  requiresSignIn: boolean;
-  refreshError?: string;
-  meters: AccountMeterWire[];
-  usage24h: { requests: number; failed: number; totalTokens: number; byCaller: Record<string, { requests: number; totalTokens: number }> };
-}
-
-export interface AccountEventWire {
-  id: number;
-  accountId: string | null;
-  authIndex: string | null;
-  provider: string;
-  kind: string;
-  actor: string | null;
-  before: Record<string, unknown> | null;
-  after: Record<string, unknown> | null;
-  detail: string | null;
-  occurredAt: string;
-}
+export type { AccountEventWire, AccountMeterWire, AccountSummaryWire, AccountUsageWire };
 
 const meterWire = (m: LatestMeterRow): AccountMeterWire => ({
   window: m.windowName,

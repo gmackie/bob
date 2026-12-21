@@ -9,10 +9,10 @@
  *   last answer gave. It affects every request, so saving takes a typed
  *   confirmation.
  */
-import type { ProxyCredentialFieldsPatch, ProxyRoutingChange, ProxyRoutingFieldsWire, ProxyRoutingWire } from "@bob/ws";
-import { parseCredentialFieldsPatch, parseRoutingChange, PROXY_ROUTING_STRATEGIES } from "@bob/ws";
+import type { ProxyCredentialFieldsPatch, ProxyRoutingChange, ProxyRoutingFieldsWire, ProxyRoutingWire } from "../index.js";
+import { parseCredentialFieldsPatch, parseRoutingChange, PROXY_ROUTING_STRATEGIES } from "../index.js";
 
-import { safeText } from "./accounts-model";
+import { safeText } from "./accounts-model.js";
 
 // ---------------------------------------------------------------------------
 // Per-account routing fields.

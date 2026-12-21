@@ -4,9 +4,9 @@
  * strings where a test proves they never reach the page. None is a real
  * credential.
  */
-import type { HostSnapshotWire, ProxyAccountWire, ProxyClientPoolsWire } from "@bob/ws";
+import type { HostSnapshotWire, ProxyAccountWire, ProxyClientPoolsWire } from "../../index.js";
 
-import type { AccountDetailWire, AccountSummaryWire, AccountUsageWire } from "../accounts-model";
+import type { AccountDetailWire, AccountSummaryWire, AccountUsageWire } from "../accounts-model.js";
 
 export const NOW = new Date("2026-12-20T12:00:00.000Z");
 export const iso = (offsetMs: number) => new Date(NOW.getTime() + offsetMs).toISOString();

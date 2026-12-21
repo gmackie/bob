@@ -12,8 +12,7 @@ import Link from "next/link";
 
 import { cn } from "@gmacko/core/ui";
 
-import { ACCOUNT_RANGES, type AccountRange, type AccountTone, type MeterTone, type MeterView, type SparkBar } from "./accounts-model";
-import type { AccountCardModel } from "./provider-model";
+import { ACCOUNT_RANGES, type AccountCardModel, type AccountRange, type AccountTone, type MeterTone, type MeterView, type SparkBar } from "@bob/ws/accounts";
 
 export const TONE_DOT: Record<AccountTone, string> = {
   ready: "bg-emerald-500",

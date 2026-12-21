@@ -19,10 +19,10 @@
  * pool say the same thing. The helpers at the bottom find where they disagree
  * and build the change that makes them agree, either way round.
  */
-import type { BudgetPolicy, ProxyClientPool, ProxyClientPoolsWire } from "@bob/ws";
-import { normalizeBudgetPolicy, parseClientPools, providerLabel } from "@bob/ws";
+import type { BudgetPolicy, ProxyClientPool, ProxyClientPoolsWire } from "../index.js";
+import { normalizeBudgetPolicy, parseClientPools, providerLabel } from "../index.js";
 
-import { accountName, dedupeAccounts, weeklyMeter, type AccountSummaryWire, type CallerKey } from "./accounts-model";
+import { accountName, dedupeAccounts, weeklyMeter, type AccountSummaryWire, type CallerKey } from "./accounts-model.js";
 
 export type { CallerKey };
 

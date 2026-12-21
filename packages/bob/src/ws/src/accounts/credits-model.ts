@@ -4,9 +4,9 @@
  * through the runner's fixed endpoint. Redeeming is manual only, behind a
  * confirmation; Bob never spends one on its own. Credit ids are never shown.
  */
-import type { ProxyCreditObservationWire, ProxyResetCreditWire } from "@bob/ws";
+import type { ProxyCreditObservationWire, ProxyResetCreditWire } from "../index.js";
 
-import { formatAgo, formatDate, formatSpan, safeText } from "./accounts-model";
+import { formatAgo, formatDate, formatSpan, safeText } from "./accounts-model.js";
 
 /**
  * Statuses that mean a credit can still be spent, matched as whole words.

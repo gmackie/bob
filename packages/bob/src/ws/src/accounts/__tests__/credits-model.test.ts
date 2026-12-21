@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCreditHistory, buildResetCredits } from "../credits-model";
-import { D, iso, NOW } from "./fixtures";
+import { buildCreditHistory, buildResetCredits } from "../credits-model.js";
+import { D, iso, NOW } from "./fixtures.js";
 
 describe("Codex reset credits", () => {
   it("lists credits by expiry and never shows their ids", () => {

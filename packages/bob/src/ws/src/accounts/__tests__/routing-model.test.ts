@@ -10,8 +10,8 @@ import {
   revertFieldsPatch,
   routingDraftFrom,
   routingPatch,
-} from "../routing-model";
-import { liveAccount } from "./fixtures";
+} from "../routing-model.js";
+import { liveAccount } from "./fixtures.js";
 
 describe("routing card", () => {
   const live = routingDraftFrom(liveAccount().routing);

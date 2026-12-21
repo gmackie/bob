@@ -4,7 +4,7 @@
  * seven days and the weekly-use comparison. Pure; see accounts-model.ts for
  * the sources and the safety rules.
  */
-import type { HostSnapshotWire, ProxyAccountWire } from "@bob/ws";
+import type { HostSnapshotWire, ProxyAccountWire } from "../index.js";
 
 import {
   accountHref,
@@ -39,7 +39,7 @@ import {
   type CallerKey,
   type MeterView,
   type SparkBar,
-} from "./accounts-model";
+} from "./accounts-model.js";
 
 // ---------------------------------------------------------------------------
 // Providers index.

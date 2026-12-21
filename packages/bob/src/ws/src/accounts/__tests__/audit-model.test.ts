@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "@bob/ws";
+import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "../../index.js";
 
-import { buildAuditTrail, policyRevert, type BudgetPolicyChangeWire } from "../audit-model";
-import { event } from "./events";
-import { iso, NOW } from "./fixtures";
+import { buildAuditTrail, policyRevert, type BudgetPolicyChangeWire } from "../audit-model.js";
+import { event } from "./events.js";
+import { iso, NOW } from "./fixtures.js";
 
 describe("audit trail", () => {
   const policyChange: BudgetPolicyChangeWire = {

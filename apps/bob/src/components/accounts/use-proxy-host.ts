@@ -22,8 +22,7 @@ import type { BudgetPolicy, BudgetStateWire, BudgetVerdict, HostSnapshotWire, Pr
 import { useSessionSocket } from "~/hooks/use-session-socket";
 import { useBobQueryClient } from "~/rpc/react";
 
-import { parseRange, pickProxyHost, type AccountRange, type HostMembership, type ProxyHostChoice } from "./accounts-model";
-import type { BudgetPolicyChangeWire } from "./audit-model";
+import { type AccountRange, type BudgetPolicyChangeWire, type HostMembership, parseRange, pickProxyHost, type ProxyHostChoice } from "@bob/ws/accounts";
 
 /** Ticks every 30s so countdowns stay current. */
 export function useClock(intervalMs = 30_000): Date {

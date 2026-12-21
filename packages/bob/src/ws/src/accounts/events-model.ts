@@ -3,7 +3,7 @@
  * budget_account_events row, what the proxy did on its own and every control
  * action taken from Bob, with who took it. Free text passes through safeText.
  */
-import { formatAgo, formatClock, safeText, type AccountEventWire } from "./accounts-model";
+import { formatAgo, formatClock, safeText, type AccountEventWire } from "./accounts-model.js";
 
 // ---------------------------------------------------------------------------
 // One event as a line.

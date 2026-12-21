@@ -1,5 +1,5 @@
-import type { AccountEventWire } from "../accounts-model";
-import { IDX_A, iso } from "./fixtures";
+import type { AccountEventWire } from "../accounts-model.js";
+import { IDX_A, iso } from "./fixtures.js";
 
 export const event = (over: Partial<AccountEventWire>): AccountEventWire => ({
   id: 1,

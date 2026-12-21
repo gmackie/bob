@@ -20,7 +20,7 @@ import type { ProxySignInControls } from "~/components/nodes/use-proxy-sign-in";
 
 import { Section } from "./account-sections";
 import { BUTTON, Notice, PRIMARY } from "./controls-ui";
-import { buildCreditHistory, buildResetCredits } from "./credits-model";
+import { buildCreditHistory, buildResetCredits } from "@bob/ws/accounts";
 import type { ProxyControls } from "./use-proxy-host";
 
 // ---------------------------------------------------------------------------

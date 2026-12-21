@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "@bob/ws";
+import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "../../index.js";
 
 import {
   allowedCallers,
@@ -20,8 +20,8 @@ import {
   switchBobAccess,
   toggleAllowed,
   type PoolAccount,
-} from "../pools-model";
-import { FP_BOB, FP_OTHER, FP_SERVER, IDX_A, IDX_B, IDX_C, poolsDoc } from "./fixtures";
+} from "../pools-model.js";
+import { FP_BOB, FP_OTHER, FP_SERVER, IDX_A, IDX_B, IDX_C, poolsDoc } from "./fixtures.js";
 
 const A: PoolAccount = { authIndex: IDX_A, accountId: "claude-a.json", provider: "claude", name: "Claude A", status: "ready", weeklyUsedPct: 58 };
 const B: PoolAccount = { authIndex: IDX_B, accountId: "claude-b.json", provider: "claude", name: "Claude B", status: "cooldown", weeklyUsedPct: 91 };

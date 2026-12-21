@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { actorLabel, describeEvent } from "../events-model";
-import { event } from "./events";
-import { FAKE_TOKEN, iso, NOW } from "./fixtures";
+import { actorLabel, describeEvent } from "../events-model.js";
+import { event } from "./events.js";
+import { FAKE_TOKEN, iso, NOW } from "./fixtures.js";
 
 describe("timeline", () => {
   it("describes what happened, and who did it", () => {

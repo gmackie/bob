@@ -10,8 +10,7 @@ import Link from "next/link";
 
 import { cn } from "@gmacko/core/ui";
 
-import { meterTone } from "./accounts-model";
-import type { ResetTimeline, WeeklyCompareRow } from "./provider-model";
+import { meterTone, type ResetTimeline, type WeeklyCompareRow } from "@bob/ws/accounts";
 
 const MARKER: Record<string, string> = { ok: "bg-emerald-500", mid: "bg-amber-500", hi: "bg-rose-500" };
 const CALLER_FILL: Record<string, string> = { bob: "bg-primary", server: "bg-[var(--budget-short)]", interactive: "bg-[var(--budget-you)]" };

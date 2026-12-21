@@ -16,19 +16,8 @@ import { Card } from "@gmacko/core/ui/card";
 import { useBobQueryClient } from "~/rpc/react";
 
 import { AccountGrid, RangePicker } from "./account-card";
-import {
-  dedupeAccounts,
-  RANGE_LABELS,
-  rangeBucket,
-  weeklyMeter,
-  accountName,
-  type AccountDetailWire,
-  type AccountsListWire,
-  type AccountUsageListWire,
-} from "./accounts-model";
-import { allowedCallers, buildPoolGrid, type PoolGrid } from "./pools-model";
+import { type AccountDetailWire, accountName, type AccountsListWire, type AccountUsageListWire, allowedCallers, buildAccountCards, buildPoolGrid, buildResetTimeline, buildWeeklyComparison, dedupeAccounts, type PoolGrid, providerHeadline, RANGE_LABELS, rangeBucket, weeklyMeter } from "@bob/ws/accounts";
 import { ResetTimelineView, WeeklyComparisonView } from "./provider-charts";
-import { buildAccountCards, buildResetTimeline, buildWeeklyComparison, providerHeadline } from "./provider-model";
 import { useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "./use-proxy-host";
 
 export function ProviderAccountsSection({ provider }: { provider: string }) {

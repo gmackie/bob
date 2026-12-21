@@ -15,8 +15,8 @@ import {
   sumUsage,
   tokenLabel,
   windowLabel,
-} from "../accounts-model";
-import { accountB, FAKE_JWT, FAKE_TOKEN, FP_BOB, H, iso, liveAccount, NOW, snapshot, summary, usageRow } from "./fixtures";
+} from "../accounts-model.js";
+import { accountB, FAKE_JWT, FAKE_TOKEN, FP_BOB, H, iso, liveAccount, NOW, snapshot, summary, usageRow } from "./fixtures.js";
 
 describe("safety", () => {
   it("masks an address down to its first letter and leaves masked labels alone", () => {

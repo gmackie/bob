@@ -4,12 +4,12 @@
  * budget policy's change log (the governor's levers). Each entry offers a
  * one-click revert to the value before wherever the log recorded it.
  */
-import type { BudgetPolicy, PolicyFieldChange, ProxyCredentialFieldsPatch, ProxyRoutingChange } from "@bob/ws";
-import { parseRoutingChange, policyChangeAccountId, providerLabel, revertPolicyFields } from "@bob/ws";
+import type { BudgetPolicy, PolicyFieldChange, ProxyCredentialFieldsPatch, ProxyRoutingChange } from "../index.js";
+import { parseRoutingChange, policyChangeAccountId, providerLabel, revertPolicyFields } from "../index.js";
 
-import { formatAgo, formatClock, safeText, type AccountEventWire } from "./accounts-model";
-import { actorLabel, describeEvent, isRecord, valueText } from "./events-model";
-import { revertFieldsPatch } from "./routing-model";
+import { formatAgo, formatClock, safeText, type AccountEventWire } from "./accounts-model.js";
+import { actorLabel, describeEvent, isRecord, valueText } from "./events-model.js";
+import { revertFieldsPatch } from "./routing-model.js";
 
 export interface BudgetPolicyChangeWire {
   id: number;

@@ -5,8 +5,8 @@
  * the token lifecycle, the runs it served, the models it serves, and the
  * governor's view of it. Pure; see accounts-model.ts for sources and safety.
  */
-import type { AccountPolicy, AccountVerdict, BudgetPolicy, BudgetStateWire, ProxyAccountWire } from "@bob/ws";
-import { providerLabel } from "@bob/ws";
+import type { AccountPolicy, AccountVerdict, BudgetPolicy, BudgetStateWire, ProxyAccountWire } from "../index.js";
+import { providerLabel } from "../index.js";
 
 import {
   accountName,
@@ -32,7 +32,7 @@ import {
   type AccountUsageWire,
   type MeterView,
   type QuotaPointWire,
-} from "./accounts-model";
+} from "./accounts-model.js";
 
 // ---------------------------------------------------------------------------
 // Identity.

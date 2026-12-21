@@ -14,9 +14,9 @@
  * labels are masked at the source, and every free-text field passes through
  * `safeText` again before it reaches a page.
  */
-import type { AccountEventWire, AccountMeterWire, AccountSummaryWire, AccountUsageWire } from "@bob/api/handlers/accounts";
-import type { HostSnapshotWire, ProxyAccountWire, ProxyPlanWire } from "@bob/ws";
-import { addLatencyHistograms, latencyQuantile, providerLabel } from "@bob/ws";
+import type { AccountEventWire, AccountMeterWire, AccountSummaryWire, AccountUsageWire } from "./wire.js";
+import type { HostSnapshotWire, ProxyAccountWire, ProxyPlanWire } from "../index.js";
+import { addLatencyHistograms, latencyQuantile, providerLabel } from "../index.js";
 
 export type { AccountEventWire, AccountMeterWire, AccountSummaryWire, AccountUsageWire };
 

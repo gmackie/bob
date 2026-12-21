@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "@bob/ws";
+import { DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy } from "../../index.js";
 
-import { applyOverrideDraft, overrideDraftFrom } from "../governor-model";
+import { applyOverrideDraft, overrideDraftFrom } from "../governor-model.js";
 
 describe("per-account governor overrides", () => {
   const policy = normalizeBudgetPolicy({ ...DEFAULT_BUDGET_POLICY, accounts: { "claude-a.json": { reservePct: 20 } } });

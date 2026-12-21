@@ -5,8 +5,8 @@
  * with Bob's pool (pools-model.ts switchBobAccess); the numbers are drafted
  * and saved together.
  */
-import type { AccountPolicy, BudgetPolicy } from "@bob/ws";
-import { normalizeBudgetPolicy } from "@bob/ws";
+import type { AccountPolicy, BudgetPolicy } from "../index.js";
+import { normalizeBudgetPolicy } from "../index.js";
 
 export interface OverrideDraft {
   enabled: boolean;

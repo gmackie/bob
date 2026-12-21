@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { accessChips, buildAccountCards, buildProvidersIndex, buildResetTimeline, buildWeeklyComparison, providerHeadline } from "../provider-model";
-import { accountB, codex, detail, IDX_A, IDX_B, liveAccount, NOW, snapshot, summary, usageRow } from "./fixtures";
+import { accessChips, buildAccountCards, buildProvidersIndex, buildResetTimeline, buildWeeklyComparison, providerHeadline } from "../provider-model.js";
+import { accountB, codex, detail, IDX_A, IDX_B, liveAccount, NOW, snapshot, summary, usageRow } from "./fixtures.js";
 
 describe("providers index", () => {
   it("has no rows without accounts", () => {
