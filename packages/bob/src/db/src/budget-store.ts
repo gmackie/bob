@@ -795,7 +795,19 @@ export async function applyBudgetRetention(
         .for("update");
       if (rows.length === 0) return { hourly: 0, daily: 0 };
       const dayKey = from.toISOString().slice(0, 10);
-      const daily = new Map<string, typeof budgetUsageDaily.$inferInsert & { latencyHistogram: number[] }>();
+      type DailyRollup = typeof budgetUsageDaily.$inferInsert & {
+        requests: number;
+        failed: number;
+        inputTokens: number;
+        outputTokens: number;
+        reasoningTokens: number;
+        cacheReadTokens: number;
+        cacheCreationTokens: number;
+        totalTokens: number;
+        latencyMsSum: number;
+        latencyHistogram: number[];
+      };
+      const daily = new Map<string, DailyRollup>();
       for (const row of rows) {
         const key = [row.workspaceId, row.hostId, row.authIndex, row.model, row.source].join("\u0000");
         const into = daily.get(key) ?? {
@@ -817,15 +829,15 @@ export async function applyBudgetRetention(
           latencyMsSum: 0,
           latencyHistogram: [],
         };
-        into.requests! += row.requests;
-        into.failed! += row.failed;
-        into.inputTokens! += Number(row.inputTokens);
-        into.outputTokens! += Number(row.outputTokens);
-        into.reasoningTokens! += Number(row.reasoningTokens);
-        into.cacheReadTokens! += Number(row.cacheReadTokens);
-        into.cacheCreationTokens! += Number(row.cacheCreationTokens);
-        into.totalTokens! += Number(row.totalTokens);
-        into.latencyMsSum! += Number(row.latencyMsSum);
+        into.requests += row.requests;
+        into.failed += row.failed;
+        into.inputTokens += Number(row.inputTokens);
+        into.outputTokens += Number(row.outputTokens);
+        into.reasoningTokens += Number(row.reasoningTokens);
+        into.cacheReadTokens += Number(row.cacheReadTokens);
+        into.cacheCreationTokens += Number(row.cacheCreationTokens);
+        into.totalTokens += Number(row.totalTokens);
+        into.latencyMsSum += Number(row.latencyMsSum);
         (row.latencyHistogram ?? []).forEach((count, i) => {
           into.latencyHistogram[i] = (into.latencyHistogram[i] ?? 0) + Number(count);
         });

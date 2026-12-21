@@ -123,7 +123,7 @@ describe("provider accounts store", () => {
     await recordAccountEvents(handle.db, [{ workspaceId: OTHER, hostId: HOST, authIndex: IDX, provider: "claude", kind: "control", detail: "other" }]);
     const first = await readAccountEvents(handle.db, { workspaceIds: [WS], authIndex: IDX, limit: 2 });
     expect(first.map((e) => e.detail)).toEqual(["n2", "n1"]);
-    const next = await readAccountEvents(handle.db, { workspaceIds: [WS], authIndex: IDX, beforeId: first.at(-1)!.id });
+    const next = await readAccountEvents(handle.db, { workspaceIds: [WS], authIndex: IDX, beforeId: first.at(-1)?.id });
     expect(next.map((e) => e.detail)).toEqual(["n0"]);
     expect(first[0]).toMatchObject({ actor: "user-1", after: { action: "refresh", ok: true } });
   });
@@ -199,7 +199,7 @@ describe("provider accounts store", () => {
       ["claude-opus-5-5", 6],
       ["claude-sonnet-5", 6],
     ]);
-    expect(byModel[0]!.latencyHistogram).toEqual([3, 1]);
+    expect(byModel[0]?.latencyHistogram).toEqual([3, 1]);
     const byHour = await readAccountUsage(handle.db, { workspaceIds: [WS], since, by: "hour", authIndex: IDX });
     expect(byHour.map((r) => [r.key, r.requests])).toEqual([
       ["2026-12-20T10:00:00Z", 6],
