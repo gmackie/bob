@@ -128,6 +128,51 @@ afterAll(async () => {
 });
 
 describe("remote Bob panels with real workspace data", () => {
+  it("creates only backlog tasks in the workspace selected for a writable grant", async () => {
+    const name = "bob_create_work_item";
+    const input = { title: "Write a draft", description: "For review", projectId };
+    expect(await tools().list(read)).not.toContainEqual(expect.objectContaining({ name }));
+    expect(await tools().list(write)).toContainEqual(
+      expect.objectContaining({
+        name,
+        annotations: expect.objectContaining({
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        }),
+      }),
+    );
+    await expect(call(read, name, input)).rejects.toThrow("Tool access denied");
+    await expect(call(write, name, { ...input, status: "ready" })).rejects.toThrow();
+    await expect(call(write, name, { ...input, workspaceId: otherWorkspace })).rejects.toThrow();
+    await expect(call(write, name, { ...input, title: " " })).rejects.toThrow();
+    await expect(call(write, name, { ...input, title: "x".repeat(257) })).rejects.toThrow();
+    const foreignProject = randomUUID();
+    await handle.db.insert(projects).values({
+      id: foreignProject,
+      workspaceId: otherWorkspace,
+      name: "Private project",
+      key: "PRIV",
+    });
+    await expect(call(write, name, { ...input, projectId: foreignProject })).rejects.toMatchObject({
+      _tag: "BobNotFoundError",
+    });
+    const created = await call(write, name, input);
+    const rows = await handle.db
+      .select()
+      .from(workItems)
+      .where(eq(workItems.title, input.title));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      ...input,
+      workspaceId,
+      ownerUserId: "member",
+      kind: "task",
+      status: "backlog",
+    });
+    expect(created).toEqual({ workItemId: rows[0]?.id, title: input.title, status: "backlog" });
+  });
+
   it("opens a real resource and reads scoped data through the SDK with a read-only OAuth credential", async () => {
     const db = handle.db as unknown as Db;
     const identity = makeWorkspaceIdentity(db, async () => null);

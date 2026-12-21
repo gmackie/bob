@@ -106,7 +106,7 @@ const escapeHtml = (s: string) =>
     (c) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
         c
-      ]!,
+      ] ?? c,
   );
 function page(
   content: string,
@@ -259,7 +259,8 @@ export function makeOAuth(options: {
       const authorization = await validateAuthorization(
         new URL(request.url).searchParams,
       );
-      const client = (await store.client(authorization.clientId))!;
+      const client = await store.client(authorization.clientId);
+      if (!client) throw new OAuthError("invalid_request", "Unknown client");
       const session = await identity.session(request);
       if (!session) {
         const callback = `${origin}/oauth/authorize?${new URL(request.url).searchParams}`;
@@ -278,7 +279,7 @@ export function makeOAuth(options: {
         userId: session.userId,
       });
       return page(
-        `<p><strong>${escapeHtml(client.name)}</strong> requests permission to read projects and work items${authorization.scopes.includes(WRITE_SCOPE) ? ", update work items, and add comments" : ""}. ${authorization.scopes.includes(BIZPULSE_SCOPE) ? "It also requests access to use your linked BizPulse credential tools in the selected workspace." : ""}</p><p>Callback: ${escapeHtml(new URL(authorization.redirectUri).origin)}</p><form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${consent}"><label>Workspace <select name="workspace_id" required>${choices
+        `<p><strong>${escapeHtml(client.name)}</strong> requests permission to read projects and work items${authorization.scopes.includes(WRITE_SCOPE) ? ", create backlog tasks, edit work items, and add comments" : ""}. ${authorization.scopes.includes(BIZPULSE_SCOPE) ? "It also requests access to use your linked BizPulse credential tools in the selected workspace." : ""}</p><p>Callback: ${escapeHtml(new URL(authorization.redirectUri).origin)}</p><form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${consent}"><label>Workspace <select name="workspace_id" required>${choices
           .filter(
             (w) => !authorization.scopes.includes(WRITE_SCOPE) || w.canWrite,
           )

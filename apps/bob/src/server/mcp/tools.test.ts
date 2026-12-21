@@ -60,7 +60,7 @@ describe("MCP tool boundaries", () => {
     expect(await tools.list(grant)).toHaveLength(11);
     expect(
       await tools.list({ ...grant, scopes: ["bob:read", "bob:write"] }),
-    ).toHaveLength(16);
+    ).toHaveLength(17);
   });
   it("publishes all nine former plugin tools and advertises only authorized link actions", async () => {
     const { tools } = fixture();
