@@ -22,9 +22,12 @@ export function usePushNotifications() {
   const responseListener = useRef<EventSubscription | null>(null);
 
   useEffect(() => {
-    const key = process.env.EXPO_PUBLIC_PREFLIGHT_PUSH_REGISTER_KEY;
+    const bundle = Constants.expoConfig?.ios?.bundleIdentifier;
+    const key = bundle === "io.gmac.gmacko"
+      ? process.env.EXPO_PUBLIC_GMACKO_REGISTER_KEY
+      : process.env.EXPO_PUBLIC_PREFLIGHT_PUSH_REGISTER_KEY;
     const enabled = Platform.OS === "ios" && (__DEV__ || Constants.expoConfig?.extra?.standalone === true) &&
-      Constants.expoConfig?.ios?.bundleIdentifier === "io.gmac.gmacko.dev" &&
+      (bundle === "io.gmac.gmacko.dev" || bundle === "io.gmac.gmacko") &&
       key?.startsWith("pfpr_");
     let current: AbortController | undefined;
     let disposed = false;
@@ -45,7 +48,7 @@ export function usePushNotifications() {
         if (token.type !== "ios") return setStatus("Registration unavailable");
         const timer = setTimeout(() => controller.abort(), 15000);
         try {
-          await registerIPhone(key, token.data, controller.signal);
+          await registerIPhone(key, token.data, controller.signal, fetch, bundle);
           if (!disposed && current === controller) setStatus("Registered");
         } finally {
           clearTimeout(timer);

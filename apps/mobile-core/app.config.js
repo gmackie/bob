@@ -1,7 +1,12 @@
 const APP_ENV = process.env.APP_ENV ?? "development";
 const API_URL = process.env.API_URL ?? "http://localhost:3000";
 
-const standalone = process.env.POCKET_STANDALONE === "1" && APP_ENV === "development";
+const standalone = process.env.POCKET_STANDALONE === "1" &&
+  (APP_ENV === "development" || APP_ENV === "production");
+if (APP_ENV === "production" && standalone &&
+    !process.env.EXPO_PUBLIC_GMACKO_REGISTER_KEY?.startsWith("pfpr_")) {
+  throw new Error("Missing Gmacko production registration key");
+}
 
 const getAppName = () => {
   switch (APP_ENV) {
@@ -24,6 +29,7 @@ module.exports = ({ config }) => ({
   ...config,
   name: getAppName(),
   slug: "gmacko",
+  icon: "./assets/icon.png",
   scheme: "gmacko",
   version: "0.1.0",
   orientation: "default",
@@ -45,7 +51,7 @@ module.exports = ({ config }) => ({
     adaptiveIcon: { backgroundColor: "#111113" },
     edgeToEdgeEnabled: true,
   },
-  extra: { APP_ENV, API_URL, standalone },
+  extra: { APP_ENV, ...(standalone ? {} : { API_URL }), standalone },
   experiments: {
     tsconfigPaths: true,
     typedRoutes: true,
