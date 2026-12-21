@@ -7,6 +7,7 @@ import {
   buildPoolGrid,
   describePoolChanges,
   detectDrift,
+  followsEveryone,
   governorFollowsPool,
   governorForGrid,
   isAllowed,
@@ -106,6 +107,24 @@ describe("editing", () => {
     ]);
   });
 
+  it("writes nothing new on load when Bob and server only follow a restricted * pool", () => {
+    const rest = { name: "everyone", clients: ["*"], fallback: "any" as const, providers: { claude: [IDX_B] } };
+    const grid = buildPoolGrid(poolsDoc({ pools: [rest] }), CALLERS);
+    expect(grid.callers.bob.inherited).toBe(true);
+    // Untouched, the draft is the live document: no "bob-runs added" before anyone edits.
+    expect(poolsFromGrid(grid).pools).toEqual([rest]);
+    expect(describePoolChanges([rest], poolsFromGrid(grid).pools)).toEqual([]);
+    // Change the * pool, and Bob's and server's own pools keep the access the grid shows for them.
+    expect(followsEveryone(grid, "bob")).toBe(true);
+    const edited = toggleAllowed(grid, "everyone", A, ACCOUNTS);
+    expect(edited.callers.everyone.providers).toEqual({});
+    expect(followsEveryone(edited, "bob")).toBe(false);
+    expect(poolsFromGrid(edited).pools.map((p) => [p.name, p.providers])).toEqual([
+      ["bob-runs", { claude: [IDX_B] }],
+      ["bob-server", { claude: [IDX_B] }],
+    ]);
+  });
+
   it("keeps the document's order and other pools when saving", () => {
     const other = { name: "ci", clients: [FP_OTHER], fallback: "deny" as const, providers: {} };
     let grid = buildPoolGrid(poolsDoc({ pools: [{ name: "runs", clients: [FP_BOB], fallback: "any", providers: {} }, other] }), CALLERS);
@@ -182,6 +201,16 @@ describe("one switch, one meaning", () => {
     const aligned = poolFollowsGovernor(grid, off, ACCOUNTS)!;
     expect(aligned.callers.bob.providers).toEqual({ claude: [IDX_B] });
     expect(detectDrift(off, aligned, ACCOUNTS)).toEqual([]);
+  });
+
+  it("realigns one account alone when asked from that account's page", () => {
+    const bothOff = normalizeBudgetPolicy({ ...policy, accounts: { "claude-a.json": { enabled: false }, "claude-b.json": { enabled: false } } });
+    const grid = buildPoolGrid(poolsDoc(), CALLERS);
+    expect(detectDrift(bothOff, grid, ACCOUNTS).map((d) => d.authIndex)).toEqual([IDX_A, IDX_B]);
+    const onlyA = poolFollowsGovernor(grid, bothOff, ACCOUNTS, [A]);
+    expect(onlyA?.callers.bob.providers).toEqual({ claude: [IDX_B] });
+    // B still drifts: its page, or the pools editor, fixes it.
+    expect(detectDrift(bothOff, onlyA ?? grid, ACCOUNTS).map((d) => d.authIndex)).toEqual([IDX_B]);
   });
 
   it("one switch changes both, and keeps other overrides", () => {

@@ -67,7 +67,10 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
 
   const detailQuery = useQuery(bobQuery("accounts.detail").queryOptions({ authIndex, range }, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
   const detail = detailQuery.data as unknown as AccountDetailWire | undefined;
-  const historyQuery = useQuery(bobQuery("accounts.quotaHistory").queryOptions({ authIndex, range }, { staleTime: 120_000, retry: false }));
+  // At least a week of readings, so the 24-hour range can still compare each
+  // window with this time last week; the chart trims to the range on show.
+  const historyRange = range === "24h" ? "7d" : range;
+  const historyQuery = useQuery(bobQuery("accounts.quotaHistory").queryOptions({ authIndex, range: historyRange }, { staleTime: 120_000, retry: false }));
   const history = ((historyQuery.data as unknown as { points?: QuotaPointWire[] } | undefined)?.points ?? []) as QuotaPointWire[];
   const eventsQuery = useQuery(bobQuery("accounts.events").queryOptions({ authIndex, limit: 100 }, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
   const events = ((eventsQuery.data as unknown as { events?: AccountEventWire[] } | undefined)?.events ?? []) as AccountEventWire[];
@@ -120,7 +123,7 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   }
 
   const identity = buildIdentity(detail, live, now);
-  const windows = buildQuotaWindows(detail, history, now);
+  const windows = buildQuotaWindows(detail, history, now, now.getTime() - RANGE_MS[range]);
   const usage = buildUsage(detail);
   const cooldowns = buildCooldowns(detail, live, now);
   const lifecycle = buildTokenLifecycle(detail, live, now);

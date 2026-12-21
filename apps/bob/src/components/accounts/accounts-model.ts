@@ -457,7 +457,8 @@ export interface ProxyHostChoice {
 
 /**
  * The workspace to act through: the selected one when its host reports proxy
- * accounts, else the first that does (owned ones first), else the selected.
+ * accounts, else the first that does (owned ones first), else the selected
+ * one if the viewer owns it, else the first they own, else the selected.
  */
 export function pickProxyHost(
   memberships: readonly HostMembership[],
@@ -470,6 +471,10 @@ export function pickProxyHost(
   const pick =
     (preferred && hasProxy(preferred.id) ? preferred : undefined) ??
     [...rows].sort((a, b) => Number(b.owner) - Number(a.owner)).find((r) => hasProxy(r.id)) ??
+    // No snapshot shows a proxy yet: pick a workspace the viewer owns, since
+    // only an owner's page subscribes and so can learn where the proxy is.
+    (preferred?.owner ? preferred : undefined) ??
+    rows.find((r) => r.owner) ??
     preferred ??
     rows[0];
   if (!pick) return { workspaceId: null, snapshot: null, isOwner: false };

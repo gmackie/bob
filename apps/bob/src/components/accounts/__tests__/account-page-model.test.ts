@@ -43,6 +43,14 @@ describe("quota windows", () => {
     expect(windows[3]!.current).toBeNull();
   });
 
+  it("compares with last week at the 24-hour range, while drawing only the last day", () => {
+    const windows = buildQuotaWindows(detail(), history, NOW, NOW.getTime() - D);
+    const weekly = windows.find((w) => w.window === "weekly");
+    expect(weekly?.points.map((p) => p.pct)).toEqual([58]);
+    expect(weekly?.pointsLabel).toMatch(/^1 reading since/);
+    expect(weekly?.weekOverWeek).toEqual({ deltaPts: 18, label: "+18 pts vs this time last week" });
+  });
+
   it("compares only within three hours of a week ago", () => {
     expect(weekOverWeek([{ t: NOW.getTime() - 7 * D - 5 * H, pct: 10 }], { t: NOW.getTime(), pct: 20 })).toBeNull();
     expect(weekOverWeek([{ t: NOW.getTime() - 7 * D, pct: 20 }], { t: NOW.getTime(), pct: 20 })!.label).toBe("same as this time last week");

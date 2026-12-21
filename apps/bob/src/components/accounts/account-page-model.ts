@@ -118,25 +118,33 @@ export function weekOverWeek(points: readonly QuotaPoint[], current: QuotaPoint 
   return { deltaPts: delta, label };
 }
 
-export function buildQuotaWindows(detail: AccountDetailWire, history: readonly QuotaPointWire[], now: Date): QuotaWindowView[] {
+/**
+ * Every quota window, current and historical. `history` may reach back past
+ * the range on show (the page fetches at least a week, so the 24-hour range
+ * can still compare with this time last week); `from` trims the series drawn
+ * and counted to the range, while the week-over-week comparison reads all of it.
+ */
+export function buildQuotaWindows(detail: AccountDetailWire, history: readonly QuotaPointWire[], now: Date, from = Number.NEGATIVE_INFINITY): QuotaWindowView[] {
   const windows = new Set<string>([...detail.account.meters.map((m) => m.window), ...history.map((p) => p.window)]);
   return [...windows]
     .sort((a, b) => windowRank(a) - windowRank(b) || a.localeCompare(b))
     .map((window) => {
       const meter = detail.account.meters.find((m) => m.window === window);
-      const points = history
+      const all = history
         .filter((p) => p.window === window)
         .map((p) => ({ t: Date.parse(p.observedAt), pct: Math.min(100, Math.max(0, p.usedPercent)) }))
         .filter((p) => Number.isFinite(p.t))
         .sort((a, b) => a.t - b.t);
-      const latest = meter ? { t: Date.parse(meter.observedAt), pct: meter.usedPercent } : points.at(-1);
+      const points = all.filter((p) => p.t >= from);
+      const latest = meter ? { t: Date.parse(meter.observedAt), pct: meter.usedPercent } : all.at(-1);
+      const first = points[0];
       return {
         window,
         label: windowLabel(window),
         current: meter ? buildMeter(meter, now) : null,
         points,
-        weekOverWeek: weekOverWeek(points, latest),
-        pointsLabel: points.length ? `${points.length} reading${points.length === 1 ? "" : "s"} since ${formatDate(new Date(points[0]!.t).toISOString())}` : "no history in this range",
+        weekOverWeek: weekOverWeek(all, latest),
+        pointsLabel: first ? `${points.length} reading${points.length === 1 ? "" : "s"} since ${formatDate(new Date(first.t).toISOString())}` : "no history in this range",
       };
     });
 }

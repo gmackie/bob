@@ -94,22 +94,35 @@ export function GovernorCard({
     return true;
   };
 
-  /** One switch: Bob may (or may not) use this account, in the governor and in Bob's pool. */
-  const switchBob = async (allowed: boolean) => {
+  /** Run one save with the card busy, and show a failure instead of dropping it. */
+  const guarded = async (fn: () => Promise<void>) => {
     setBusy(true);
     setNotice(null);
     try {
-      const plan = grid ? switchBobAccess(grid, policy, account, allowed, accounts) : { grid: null, policy: governorEnabled(policy, view.accountId) === allowed ? null : withAccountEnabled(policy, view.accountId, allowed) };
-      if (plan.grid && !(await writePools(plan.grid))) return;
-      if (plan.policy) await savePolicy(plan.policy, `${allowed ? "on" : "off"} for Bob: ${account.name}`);
-      const poolNote = !grid ? " Bob's pool could not be read, so only the governor changed." : grid && isReadOnly(grid, "bob") ? " Bob cannot have its own pool yet, so only the governor changed." : "";
-      setNotice({ ok: true, text: `${allowed ? "Bob may use this account again." : "Bob no longer uses this account."}${poolNote}` });
+      await fn();
     } catch (error) {
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "Could not save" });
+      setNotice({ ok: false, text: error instanceof Error && error.message ? error.message : "Could not save" });
     } finally {
       setBusy(false);
     }
   };
+
+  /** One switch: Bob may (or may not) use this account, in the governor and in Bob's pool. */
+  const switchBob = (allowed: boolean) =>
+    guarded(async () => {
+      const plan = grid ? switchBobAccess(grid, policy, account, allowed, accounts) : { grid: null, policy: governorEnabled(policy, view.accountId) === allowed ? null : withAccountEnabled(policy, view.accountId, allowed) };
+      if (plan.grid && !(await writePools(plan.grid))) return;
+      if (plan.policy) {
+        try {
+          await savePolicy(plan.policy, `${allowed ? "on" : "off"} for Bob: ${account.name}`);
+        } catch (error) {
+          const why = error instanceof Error && error.message ? error.message : "no answer";
+          throw new Error(plan.grid ? `Bob's pool changed, but the governor did not: ${why}. Use \u201cGovernor follows the pool\u201d below.` : `The governor did not change: ${why}`);
+        }
+      }
+      const poolNote = !grid ? " Bob's pool could not be read, so only the governor changed." : grid && isReadOnly(grid, "bob") ? " Bob cannot have its own pool yet, so only the governor changed." : "";
+      setNotice({ ok: true, text: `${allowed ? "Bob may use this account again." : "Bob no longer uses this account."}${poolNote}` });
+    });
 
   return (
     <Section title="The governor's view" testId="governor-card">
@@ -142,10 +155,14 @@ export function GovernorCard({
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={async () => {
-                const next = governorFollowsPool(policy, grid, [account]);
-                if (next) await savePolicy(next, `governor follows Bob's pool: ${account.name}`);
-              }}
+              onClick={() =>
+                void guarded(async () => {
+                  const next = governorFollowsPool(policy, grid, [account]);
+                  if (!next) return;
+                  await savePolicy(next, `governor follows Bob's pool: ${account.name}`);
+                  setNotice({ ok: true, text: "The governor now matches Bob's pool for this account." });
+                })
+              }
             >
               Governor follows the pool
             </button>
@@ -153,13 +170,12 @@ export function GovernorCard({
               type="button"
               className={BUTTON}
               disabled={busy || isReadOnly(grid, "bob")}
-              onClick={async () => {
-                const next = poolFollowsGovernor(grid, policy, accounts);
-                if (!next) return;
-                setBusy(true);
-                if (await writePools(next)) setNotice({ ok: true, text: "Bob's pool now matches the governor." });
-                setBusy(false);
-              }}
+              onClick={() =>
+                void guarded(async () => {
+                  const next = poolFollowsGovernor(grid, policy, accounts, [account]);
+                  if (next && (await writePools(next))) setNotice({ ok: true, text: "Bob's pool now matches the governor for this account." });
+                })
+              }
             >
               Pool follows the governor
             </button>

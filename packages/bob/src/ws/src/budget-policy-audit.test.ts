@@ -45,4 +45,12 @@ describe("revertPolicyFields", () => {
     ]);
     expect(reverted.accounts).toEqual({ b: { reservePct: 10 } });
   });
+
+  it("reverts only the override keys a change touched, keeping a later change to the same account", () => {
+    // #1 set a's reserve; #2 later disabled a for Bob. Reverting #1 must not re-enable a.
+    const first = policyFieldChanges({}, { accounts: { a: { reservePct: 20 } } });
+    const live = normalizeBudgetPolicy({ accounts: { a: { reservePct: 20, enabled: false } } });
+    const reverted = revertPolicyFields(live, first);
+    expect(reverted.accounts).toEqual({ a: { enabled: false } });
+  });
 });

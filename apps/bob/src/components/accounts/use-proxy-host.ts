@@ -13,7 +13,7 @@
  *   heartbeat arriving when the shell is subscribed to another one.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -99,7 +99,10 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
   const bobQuery = useBobQueryClient();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<ProxyControls["pending"]>(null);
-  const [requestId, setRequestId] = useState<string | null>(null);
+  // The control this page is waiting on. A ref, so a result that lands before
+  // the next render still finds it; results for other people's actions (the
+  // gateway sends every owner socket each result) are ignored.
+  const requestIdRef = useRef<string | null>(null);
   const [lastResult, setLastResult] = useState<ProxyControls["lastResult"]>(null);
 
   const { data: gateway } = useQuery(bobQuery("agent.session.getGatewayWebSocketUrl").queryOptions(undefined, { enabled: Boolean(workspaceId) }));
@@ -109,10 +112,10 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
     enabled: Boolean(workspaceId && gateway?.url && gateway?.token),
     onHostSnapshot: (snapshotWorkspaceId, snapshot) => queryClient.setQueryData(["hostSnapshot", snapshotWorkspaceId], snapshot),
     onProxyControlResult: (message) => {
-      if (requestId && message.requestId !== requestId) return;
+      if (!requestIdRef.current || message.requestId !== requestIdRef.current) return;
+      requestIdRef.current = null;
       setLastResult({ ok: message.ok, ...(message.detail ? { detail: message.detail } : {}), action: pending?.action ?? "test" });
       setPending(null);
-      setRequestId(null);
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.list"] });
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.detail"] });
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.events"] });
@@ -128,7 +131,7 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
     (action: ProxyControlAction, accountId?: string) => {
       if (!workspaceId) return;
       const id = crypto.randomUUID();
-      setRequestId(id);
+      requestIdRef.current = id;
       setPending({ action, ...(accountId ? { accountId } : {}) });
       setLastResult(null);
       setMutation.mutate(
@@ -136,7 +139,7 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
         {
           onError: (error) => {
             setPending(null);
-            setRequestId(null);
+            requestIdRef.current = null;
             setLastResult({ ok: false, detail: error.message, action });
           },
         },

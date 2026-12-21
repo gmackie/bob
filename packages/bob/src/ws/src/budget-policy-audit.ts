@@ -50,18 +50,33 @@ export function policyChangeAccountId(path: string): string | undefined {
   return path.startsWith(ACCOUNT_PREFIX) ? path.slice(ACCOUNT_PREFIX.length) : undefined;
 }
 
+/** The override keys one account change touched (`enabled`, `reservePct`, …). */
+function touchedOverrideKeys(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => !same(before[key], after[key]));
+}
+
 /**
  * The live policy with the given changes undone: each touched field goes back
  * to its value before the change, and nothing else moves, so reverting an old
- * change never undoes a later, unrelated one.
+ * change never undoes a later, unrelated one. That holds inside one account's
+ * overrides too: only the override keys the change touched go back, so a
+ * later `enabled: false` on the same account survives reverting an earlier
+ * reserve change.
  */
 export function revertPolicyFields(live: BudgetPolicy, changes: readonly PolicyFieldChange[]): BudgetPolicy {
   const next = { ...live, accounts: { ...live.accounts } } as BudgetPolicy & Record<string, unknown>;
   for (const change of changes) {
     const accountId = policyChangeAccountId(change.path);
     if (accountId !== undefined) {
-      if (change.before === null || change.before === undefined) delete next.accounts[accountId];
-      else next.accounts[accountId] = { ...(change.before as AccountPolicy) };
+      const before = (change.before ?? {}) as Record<string, unknown>;
+      const after = (change.after ?? {}) as Record<string, unknown>;
+      const override = { ...(next.accounts[accountId] ?? {}) } as Record<string, unknown>;
+      for (const key of touchedOverrideKeys(before, after)) {
+        if (key in before && before[key] !== undefined) override[key] = JSON.parse(JSON.stringify(before[key])) as unknown;
+        else delete override[key];
+      }
+      if (Object.keys(override).length === 0) delete next.accounts[accountId];
+      else next.accounts[accountId] = override as AccountPolicy;
       continue;
     }
     if (change.before === null || change.before === undefined) delete next[change.path];

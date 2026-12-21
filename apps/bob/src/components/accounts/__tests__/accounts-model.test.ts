@@ -109,7 +109,10 @@ describe("accounts", () => {
     ];
     expect(pickProxyHost(memberships, { w2: snapshot() }, "w1")).toMatchObject({ workspaceId: "w2", isOwner: true });
     expect(pickProxyHost(memberships, { w1: snapshot(), w2: snapshot() }, "w1")).toMatchObject({ workspaceId: "w1", isOwner: false });
-    expect(pickProxyHost(memberships, {}, null)).toMatchObject({ workspaceId: "w1", snapshot: null });
+    // No snapshot yet: an owned workspace, so the page subscribes and can find the proxy.
+    expect(pickProxyHost(memberships, {}, null)).toMatchObject({ workspaceId: "w2", snapshot: null, isOwner: true });
+    expect(pickProxyHost(memberships, {}, "w1")).toMatchObject({ workspaceId: "w2", isOwner: true });
+    expect(pickProxyHost([{ role: "member", workspace: { id: "w1", name: "Lab" } }], {}, "w1")).toMatchObject({ workspaceId: "w1", isOwner: false });
     expect(pickProxyHost([], {}, null)).toEqual({ workspaceId: null, snapshot: null, isOwner: false });
   });
 });

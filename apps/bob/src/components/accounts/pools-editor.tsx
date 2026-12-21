@@ -23,6 +23,7 @@ import {
   buildPoolGrid,
   describePoolChanges,
   detectDrift,
+  followsEveryone,
   governorFollowsPool,
   governorForGrid,
   isAllowed,
@@ -41,6 +42,7 @@ import type { ProxyControls } from "./use-proxy-host";
 
 const BUTTON = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
 const PRIMARY = "rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50";
+const errorText = (error: unknown) => (error instanceof Error && error.message ? error.message : "no answer");
 const LINE_TONE = { ok: "text-muted-foreground", warn: "text-amber-700 dark:text-amber-300", bad: "text-rose-700 dark:text-rose-300" } as const;
 
 export interface PoolsEditorProps {
@@ -96,7 +98,13 @@ export function PoolsEditor({ doc, etag, snapshot, accounts, controls, policy, s
     setSaving(true);
     setNotice(null);
     try {
-      const answer = await controls.manage("client_pools_set", { params: { pools, etag: baseEtag } });
+      let answer: Awaited<ReturnType<ProxyControls["manage"]>>;
+      try {
+        answer = await controls.manage("client_pools_set", { params: { pools, etag: baseEtag } });
+      } catch (error) {
+        setNotice({ tone: "bad", lines: [`Nothing was saved: ${errorText(error)}`] });
+        return false;
+      }
       const current = answer.data?.kind === "client_pools" ? answer.data : undefined;
       if (answer.conflict) {
         const moved = current ? describePoolChanges(doc.pools, current.pools, { accountName, poolLabel: labelPool }) : [];
@@ -115,10 +123,24 @@ export function PoolsEditor({ doc, etag, snapshot, accounts, controls, policy, s
         return false;
       }
       onDocument(current, answer.etag ?? null);
-      if (nextPolicy && savePolicy) await savePolicy(nextPolicy, note);
+      // The pools are saved from here on, so Undo is offered whatever the governor does.
       setUndo(doc.pools);
-      setNotice({ tone: "ok", lines: ["Saved. The proxy applies the pools to the next request."] });
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.events"] });
+      if (nextPolicy && savePolicy) {
+        try {
+          await savePolicy(nextPolicy, note);
+        } catch (error) {
+          setNotice({
+            tone: "bad",
+            lines: [
+              `The pools were saved, but the governor did not take the matching change: ${errorText(error)}`,
+              "The governor and Bob's pool now disagree. Use \u201cGovernor follows the pool\u201d below, or Undo.",
+            ],
+          });
+          return true;
+        }
+      }
+      setNotice({ tone: "ok", lines: ["Saved. The proxy applies the pools to the next request."] });
       return true;
     } finally {
       setSaving(false);
@@ -174,7 +196,7 @@ export function PoolsEditor({ doc, etag, snapshot, accounts, controls, policy, s
                           <option value="deny">fail the request</option>
                         </select>
                       </label>
-                      {pool.inherited ? <div className="text-[10.5px] font-normal">follows Everyone else today</div> : null}
+                      {pool.inherited ? <div className="text-[10.5px] font-normal">{followsEveryone(grid, caller.key) ? "follows Everyone else today" : "keeps today\u2019s access: saving gives it its own pool"}</div> : null}
                       {pool.sharesWith ? <div className="text-[10.5px] font-normal">shares Bob runs' key</div> : null}
                     </th>
                   );
@@ -270,9 +292,18 @@ export function PoolsEditor({ doc, etag, snapshot, accounts, controls, policy, s
               type="button"
               className={BUTTON}
               disabled={!policy || !savePolicy || saving}
-              onClick={() => {
+              onClick={async () => {
                 const next = policy ? governorFollowsPool(policy, live, accounts) : null;
-                if (next && savePolicy) void savePolicy(next, "Governor follows Bob's pool");
+                if (!next || !savePolicy) return;
+                setSaving(true);
+                try {
+                  await savePolicy(next, "Governor follows Bob's pool");
+                  setNotice({ tone: "ok", lines: ["The governor now matches Bob's pool."] });
+                } catch (error) {
+                  setNotice({ tone: "bad", lines: [`The governor did not change: ${errorText(error)}`] });
+                } finally {
+                  setSaving(false);
+                }
               }}
             >
               Governor follows the pool

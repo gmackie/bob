@@ -8,8 +8,13 @@ import type { ProxyCreditObservationWire, ProxyResetCreditWire } from "@bob/ws";
 
 import { formatAgo, formatDate, formatSpan, safeText } from "./accounts-model";
 
-/** Statuses that mean a credit cannot be spent any more. */
-const SPENT = /consum|redeem|used|expir|revok/i;
+/**
+ * Statuses that mean a credit can still be spent, matched as whole words.
+ * The proxy's poller counts only "available"; Codex's own list may say any
+ * of these. Everything else ("consumed", "redeemed", "not-returned", …) is
+ * not usable, so a status like "unused" can never read as spent.
+ */
+const USABLE_STATUS = /^(available|active|unused|granted)$/i;
 
 export interface ResetCreditView {
   status: string;
@@ -28,7 +33,7 @@ export function buildResetCredits(credits: readonly ProxyResetCreditWire[], now:
         status,
         expiresLabel: expires > now.getTime() ? `expires ${formatDate(credit.expiresAt)} (in ${formatSpan(expires - now.getTime())})` : `expired ${formatDate(credit.expiresAt)}`,
         ...(credit.grantedAt ? { grantedLabel: `granted ${formatDate(credit.grantedAt)}` } : {}),
-        redeemable: expires > now.getTime() && /^(available|active|unused|granted)$/i.test(credit.status),
+        redeemable: expires > now.getTime() && USABLE_STATUS.test(credit.status),
       };
     });
 }
@@ -49,7 +54,7 @@ export function buildCreditHistory(credits: readonly ProxyCreditObservationWire[
         status: safeText(credit.status, 40) ?? "unknown",
         expiresLabel: Number.isFinite(expires) ? (expires > now.getTime() ? `expires ${formatDate(credit.expiresAt)} (in ${formatSpan(expires - now.getTime())})` : `expired ${formatDate(credit.expiresAt)}`) : "no expiry known",
         observedLabel: `seen ${formatAgo(credit.observedAt, now)}`,
-        usable: credit.supported && credit.applicable !== false && !SPENT.test(credit.status) && (!Number.isFinite(expires) || expires > now.getTime()),
+        usable: credit.supported && credit.applicable !== false && USABLE_STATUS.test(credit.status) && (!Number.isFinite(expires) || expires > now.getTime()),
       };
     });
 }

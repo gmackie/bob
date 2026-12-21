@@ -9,6 +9,7 @@
  */
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@gmacko/core/ui";
 import type { ProxyAccountWire, ProxyCreditObservationWire } from "@bob/ws";
@@ -101,8 +102,12 @@ export function ResetCredits({ live, history, controls, now }: { live: ProxyAcco
   const [typed, setTyped] = useState("");
   const [redeeming, setRedeeming] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // After a redeem, every list on the page is stale (the poller's until its
+  // next poll), so a second spend waits for a fresh check with Codex.
+  const [spent, setSpent] = useState(false);
+  const queryClient = useQueryClient();
   const recorded = buildCreditHistory(history, now);
-  const usable = (listing?.available ?? 0) > 0 || recorded.some((c) => c.usable) || Boolean(listing?.credits.some((c) => c.redeemable));
+  const usable = !spent && ((listing?.available ?? 0) > 0 || recorded.some((c) => c.usable) || Boolean(listing?.credits.some((c) => c.redeemable)));
 
   return (
     <Section title="Codex reset credits" testId="reset-credits" aside={<span className="text-xs text-muted-foreground">Redeemed by hand only; Bob never spends one on its own.</span>}>
@@ -142,8 +147,10 @@ export function ResetCredits({ live, history, controls, now }: { live: ProxyAcco
             setChecking(true);
             const answer = await controls.manage("reset_credits_list", { accountId: live.id });
             setChecking(false);
-            if (answer.ok && answer.data?.kind === "reset_credits") setListing({ available: answer.data.availableCount, credits: buildResetCredits(answer.data.credits, now) });
-            else setNotice({ ok: false, text: `Could not list credits: ${answer.detail ?? "no answer"}` });
+            if (answer.ok && answer.data?.kind === "reset_credits") {
+              setListing({ available: answer.data.availableCount, credits: buildResetCredits(answer.data.credits, now) });
+              setSpent(false);
+            } else setNotice({ ok: false, text: `Could not list credits: ${answer.detail ?? "no answer"}` });
           }}
         >
           {checking ? "Asking Codex…" : "Check with Codex now"}
@@ -162,13 +169,22 @@ export function ResetCredits({ live, history, controls, now }: { live: ProxyAcco
             const answer = await controls.manage("reset_credit_redeem", { accountId: live.id });
             setRedeeming(false);
             setTyped("");
+            if (answer.ok) {
+              setSpent(true);
+              setListing(null);
+              void queryClient.invalidateQueries({ queryKey: ["proxyManage", "credit_history"] });
+            }
             setNotice(answer.ok ? { ok: true, text: "Redeemed: Codex resets this account's rate limits. The meters move on the next poll." } : { ok: false, text: `Codex refused: ${answer.detail ?? "no answer"}` });
           }}
         >
           {redeeming ? "Redeeming…" : "Redeem one credit"}
         </button>
       </div>
-      {!usable ? <p className="mt-1 text-[11px] text-muted-foreground">No usable credit is known; check with Codex first.</p> : null}
+      {spent ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">One credit was just spent; check with Codex before spending another.</p>
+      ) : !usable ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">No usable credit is known; check with Codex first.</p>
+      ) : null}
       <Notice notice={notice} />
     </Section>
   );

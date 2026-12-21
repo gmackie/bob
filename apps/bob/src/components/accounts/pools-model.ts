@@ -234,9 +234,25 @@ const sortedProviders = (providers: Record<string, string[]>) =>
   Object.fromEntries(Object.keys(providers).sort().map((p) => [p, [...new Set(providers[p]!)].sort()]));
 
 /**
+ * A caller with no pool of its own whose column is still the "*" pool's,
+ * unedited and unchanged: the proxy already sends it through that pool, so it
+ * needs none of its own. False once the owner edits the column, or the "*"
+ * pool changes in the draft (the column then keeps the access shown for it).
+ */
+export function followsEveryone(grid: PoolGrid, caller: CallerKey): boolean {
+  const pool = grid.callers[caller];
+  const everyone = grid.callers.everyone;
+  if (caller === "everyone" || !pool.inherited || pool.exists) return false;
+  return pool.fallback === everyone.fallback && JSON.stringify(sortedProviders(pool.providers)) === JSON.stringify(sortedProviders(everyone.providers));
+}
+
+/**
  * The pools document a save writes. Pools for other keys are untouched; a
  * caller's pool is written when it lists a provider, already existed, or
- * must exist to keep that caller out of a restricted "*" pool.
+ * must exist to keep that caller out of a restricted "*" pool. A caller still
+ * showing the "*" pool's lists unedited (`inherited`) follows that pool
+ * already, so it gets no pool of its own unless the "*" pool itself changed
+ * in the draft: then its own pool keeps the access the grid shows for it.
  */
 export function poolsFromGrid(grid: PoolGrid): { pools: ProxyClientPool[]; error?: string } {
   const everyoneActive = Object.keys(grid.callers.everyone.providers).length > 0;
@@ -244,6 +260,7 @@ export function poolsFromGrid(grid: PoolGrid): { pools: ProxyClientPool[]; error
   for (const { key } of POOL_CALLERS) {
     const pool = grid.callers[key];
     if (pool.blocked || pool.sharesWith || pool.clients.length === 0) continue;
+    if (followsEveryone(grid, key)) continue;
     const listed = Object.keys(pool.providers).length > 0;
     const keep = key === "everyone" ? listed : listed || pool.exists || everyoneActive;
     if (!keep) continue;
@@ -394,13 +411,18 @@ export function governorFollowsPool(policy: BudgetPolicy, grid: PoolGrid, accoun
   return next === policy ? null : next;
 }
 
-/** The grid that agrees with the governor. Null when it already does or Bob cannot have its own pool. */
-export function poolFollowsGovernor(grid: PoolGrid, policy: BudgetPolicy, accounts: readonly PoolAccount[]): PoolGrid | null {
+/**
+ * The grid that agrees with the governor. Null when it already does or Bob
+ * cannot have its own pool. `only` limits the fix to those accounts (one
+ * account's page realigns that account alone); `accounts` is still every pool
+ * account, because a provider's list is written whole.
+ */
+export function poolFollowsGovernor(grid: PoolGrid, policy: BudgetPolicy, accounts: readonly PoolAccount[], only: readonly PoolAccount[] = accounts): PoolGrid | null {
   if (isReadOnly(grid, "bob")) return null;
   let next = grid;
-  for (const item of detectDrift(policy, grid, accounts)) {
-    const account = accounts.find((a) => a.authIndex === item.authIndex)!;
-    next = setAllowed(next, "bob", account, item.governorOn, accounts);
+  for (const item of detectDrift(policy, grid, only)) {
+    const account = accounts.find((a) => a.authIndex === item.authIndex);
+    if (account) next = setAllowed(next, "bob", account, item.governorOn, accounts);
   }
   return next === grid ? null : next;
 }

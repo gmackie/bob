@@ -39,4 +39,18 @@ describe("the poller's credit record", () => {
     ]);
     expect(JSON.stringify(rows)).not.toContain("cr_secretish");
   });
+
+  it("reads statuses as whole words, so \"unused\" is usable and \"not-returned\" is not", () => {
+    const at = (credit: string, status: string) => ({ authIndex: "00112233aabbccdd", provider: "codex", credit, status, supported: true, applicable: true, expiresAt: iso(3 * D), observedAt: iso(-D) });
+    const rows = buildCreditHistory([at("a", "unused"), at("b", "not-returned"), at("c", "redeemable-later"), at("d", "used")], NOW);
+    expect(rows.map((r) => [r.status, r.usable])).toEqual([
+      ["unused", true],
+      ["not-returned", false],
+      ["redeemable-later", false],
+      ["used", false],
+    ]);
+    // Both sources agree on what counts as spendable.
+    const listed = buildResetCredits([{ id: "x", status: "unused", expiresAt: iso(3 * D) }], NOW);
+    expect(listed[0]?.redeemable).toBe(true);
+  });
 });

@@ -177,7 +177,9 @@ describe("budget telemetry store", () => {
       ["user-1", { reservePct: 15 }, { reservePct: 20 }, "more headroom"],
       ["user-1", {}, { reservePct: 15 }, null],
     ]);
-    expect((await readBudgetPolicyChanges(handle.db, { beforeId: log[0]!.id })).map((c) => c.note)).toEqual([null]);
+    const newest = log[0];
+    expect(newest).toBeDefined();
+    expect((await readBudgetPolicyChanges(handle.db, { beforeId: newest?.id ?? 0 })).map((c) => c.note)).toEqual([null]);
   });
 
   it("records decisions and reads back the governor state window", async () => {
