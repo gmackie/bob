@@ -2,28 +2,43 @@
 
 /**
  * /providers: every provider the inference proxy holds accounts for
- * (2026-12-20 plan, Phase 3). One row per provider: account states, capacity
- * left, the next reset, what is in flight and who is using it.
+ * (2026-12-20 plan, Phases 3 and 4). One row per provider, then for owners
+ * the pools editor: which accounts each caller may use.
  */
 
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import type { ProxyClientPoolsWire } from "@bob/ws";
 
 import { dedupeAccounts, type AccountsListWire } from "~/components/accounts/accounts-model";
+import { PoolsEditor } from "~/components/accounts/pools-editor";
+import { poolAccountsFrom } from "~/components/accounts/pools-model";
 import { buildProvidersIndex } from "~/components/accounts/provider-model";
 import { ProvidersTable } from "~/components/accounts/providers-table";
-import { useClock, useProxyHost } from "~/components/accounts/use-proxy-host";
+import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
 import { useBobQueryClient } from "~/rpc/react";
 
 export default function ProvidersPage() {
   const bobQuery = useBobQueryClient();
+  const queryClient = useQueryClient();
   const now = useClock();
   const host = useProxyHost();
+  const controls = useProxyControls(host.isOwner ? host.workspaceId : null);
+  const budget = useBudgetPolicy();
 
   const listQuery = useQuery(bobQuery("accounts.list").queryOptions({}, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
   const accounts = useMemo(() => dedupeAccounts((listQuery.data as unknown as AccountsListWire | undefined)?.accounts ?? []), [listQuery.data]);
+
+  const canManage = host.isOwner && Boolean(host.snapshot?.proxy?.accounts);
+  const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
+
   const rows = buildProvidersIndex(accounts, host.snapshot, now);
+  const poolAccounts = useMemo(() => poolAccountsFrom(accounts), [accounts]);
+
+  const setPoolsDoc = (doc: ProxyClientPoolsWire, etag: string | null) =>
+    queryClient.setQueryData(["proxyManage", "client_pools_get", host.workspaceId], { data: { kind: "client_pools", ...doc }, etag });
 
   return (
     <main className="mx-auto flex max-w-[1200px] flex-col gap-6 px-4 py-8 sm:px-6">
@@ -45,6 +60,32 @@ export default function ProvidersPage() {
       ) : (
         <ProvidersTable rows={rows} loading={listQuery.isLoading} />
       )}
+
+      {host.isOwner ? (
+        canManage ? (
+          <>
+            {poolsQuery.data ? (
+              <PoolsEditor
+                doc={poolsQuery.data.data}
+                etag={poolsQuery.data.etag}
+                snapshot={host.snapshot}
+                accounts={poolAccounts}
+                controls={controls}
+                {...(budget.policy ? { policy: budget.policy, savePolicy: budget.savePolicy } : {})}
+                onDocument={setPoolsDoc}
+              />
+            ) : (
+              <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
+                {poolsQuery.isError ? `Client pools are not available: ${(poolsQuery.error as Error).message}. The proxy needs the client-pools patch.` : "Reading the proxy's client pools…"}
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
+            {host.snapshot ? "This host reports no proxy accounts, so pools cannot be changed from here." : "Waiting for the runner's heartbeat before pools can be changed."}
+          </p>
+        )
+      ) : null}
     </main>
   );
 }

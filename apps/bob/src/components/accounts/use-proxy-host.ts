@@ -1,21 +1,25 @@
 "use client";
 
 /**
- * The proxy host the provider pages read from.
+ * The proxy host the provider pages act through, and the hooks that act.
  *
  * - useProxyHost: the workspace whose runner reports the proxy's accounts, its
  *   latest heartbeat (from the cache the dashboard socket keeps warm), and
- *   whether the viewer owns it.
- * - useClock, useRangeParam: the page clock and the ?range= parameter.
- * - useBudgetPolicy: the governor's read model, for its view of an account.
+ *   whether the viewer owns it. Controls render only for owners; the RPCs
+ *   refuse everyone else anyway.
+ * - useProxyControls: the per-account buttons (proxyControl.set, answered on
+ *   the workspace socket) and proxy management (proxyControl.manage, answered
+ *   in the response). Opening its own socket also keeps that workspace's
+ *   heartbeat arriving when the shell is subscribed to another one.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { BudgetPolicy, BudgetStateWire, BudgetVerdict, HostSnapshotWire } from "@bob/ws";
+import type { BudgetPolicy, BudgetStateWire, BudgetVerdict, HostSnapshotWire, ProxyControlAction, ProxyManageAction, ProxyManageData, ProxyManageParams } from "@bob/ws";
 
+import { useSessionSocket } from "~/hooks/use-session-socket";
 import { useBobQueryClient } from "~/rpc/react";
 
 import { parseRange, pickProxyHost, type AccountRange, type HostMembership, type ProxyHostChoice } from "./accounts-model";
@@ -69,6 +73,124 @@ export function useProxyHost(): ProxyHostChoice & { loading: boolean } {
   });
   const choice = pickProxyHost(memberships, byId, searchParams?.get("workspace") ?? null);
   return { ...choice, loading: isLoading };
+}
+
+export interface ManageAnswer {
+  ok: boolean;
+  detail?: string;
+  conflict?: boolean;
+  etag?: string;
+  data?: ProxyManageData;
+}
+
+export interface ProxyControls {
+  /** The viewer's user id once the socket says it; "you" in the audit trail. */
+  viewerId: string | null;
+  /** One of the account buttons; its answer arrives as `lastResult`. */
+  act: (action: ProxyControlAction, accountId?: string) => void;
+  pending: { action: ProxyControlAction; accountId?: string } | null;
+  lastResult: { ok: boolean; detail?: string; action: ProxyControlAction } | null;
+  /** A management call, answered in place. Never throws: failures come back as ok false. */
+  manage: (action: ProxyManageAction, options?: { accountId?: string; params?: ProxyManageParams }) => Promise<ManageAnswer>;
+}
+
+export function useProxyControls(workspaceId: string | null): ProxyControls {
+  const bobQuery = useBobQueryClient();
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState<ProxyControls["pending"]>(null);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<ProxyControls["lastResult"]>(null);
+
+  const { data: gateway } = useQuery(bobQuery("agent.session.getGatewayWebSocketUrl").queryOptions(undefined, { enabled: Boolean(workspaceId) }));
+  const { connectionState, subscribeWorkspace, userId } = useSessionSocket({
+    gatewayUrl: gateway?.url ?? "",
+    token: gateway?.token ?? "",
+    enabled: Boolean(workspaceId && gateway?.url && gateway?.token),
+    onHostSnapshot: (snapshotWorkspaceId, snapshot) => queryClient.setQueryData(["hostSnapshot", snapshotWorkspaceId], snapshot),
+    onProxyControlResult: (message) => {
+      if (requestId && message.requestId !== requestId) return;
+      setLastResult({ ok: message.ok, ...(message.detail ? { detail: message.detail } : {}), action: pending?.action ?? "test" });
+      setPending(null);
+      setRequestId(null);
+      void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.list"] });
+      void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.detail"] });
+      void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.events"] });
+    },
+  });
+  useEffect(() => {
+    if (connectionState.status !== "connected" || !workspaceId) return;
+    subscribeWorkspace(undefined, workspaceId);
+  }, [connectionState.status, workspaceId, subscribeWorkspace]);
+
+  const setMutation = useMutation(bobQuery("proxyControl.set").mutationOptions({}));
+  const act = useCallback(
+    (action: ProxyControlAction, accountId?: string) => {
+      if (!workspaceId) return;
+      const id = crypto.randomUUID();
+      setRequestId(id);
+      setPending({ action, ...(accountId ? { accountId } : {}) });
+      setLastResult(null);
+      setMutation.mutate(
+        { workspaceId, requestId: id, action, ...(accountId ? { accountId } : {}) },
+        {
+          onError: (error) => {
+            setPending(null);
+            setRequestId(null);
+            setLastResult({ ok: false, detail: error.message, action });
+          },
+        },
+      );
+    },
+    [workspaceId, setMutation],
+  );
+
+  const manage = useCallback(
+    async (action: ProxyManageAction, options: { accountId?: string; params?: ProxyManageParams } = {}): Promise<ManageAnswer> => {
+      if (!workspaceId) return { ok: false, detail: "No host reports the proxy yet." };
+      try {
+        const answer = await bobQuery("proxyControl.manage").call({
+          workspaceId,
+          requestId: crypto.randomUUID(),
+          action,
+          ...(options.accountId ? { accountId: options.accountId } : {}),
+          ...(options.params ? { params: options.params as Record<string, unknown> } : {}),
+        });
+        return {
+          ok: answer.ok,
+          ...(answer.detail ? { detail: answer.detail } : {}),
+          ...(answer.conflict ? { conflict: true } : {}),
+          ...(answer.etag ? { etag: answer.etag } : {}),
+          ...(answer.data ? { data: answer.data as unknown as ProxyManageData } : {}),
+        };
+      } catch (error) {
+        return { ok: false, detail: error instanceof Error ? error.message : "request failed" };
+      }
+    },
+    [bobQuery, workspaceId],
+  );
+
+  return { viewerId: userId, act, pending, lastResult, manage };
+}
+
+/** A read through proxyControl.manage as a query: cached, refetched on demand, owner-only. */
+export function useManageQuery<T extends ProxyManageData["kind"]>(
+  controls: ProxyControls,
+  key: readonly unknown[],
+  action: ProxyManageAction,
+  kind: T,
+  options: { enabled: boolean; accountId?: string; params?: ProxyManageParams; staleTime?: number },
+) {
+  return useQuery({
+    queryKey: ["proxyManage", action, ...key],
+    enabled: options.enabled,
+    staleTime: options.staleTime ?? 60_000,
+    retry: false,
+    queryFn: async () => {
+      const answer = await controls.manage(action, { ...(options.accountId ? { accountId: options.accountId } : {}), ...(options.params ? { params: options.params } : {}) });
+      if (!answer.ok || answer.data?.kind !== kind) throw new Error(answer.detail ?? "the proxy did not answer");
+      return { data: answer.data as Extract<ProxyManageData, { kind: T }>, etag: answer.etag ?? null };
+    },
+  });
 }
 
 export interface BudgetStateResponse {

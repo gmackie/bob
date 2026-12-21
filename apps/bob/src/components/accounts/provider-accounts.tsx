@@ -8,6 +8,7 @@
  */
 
 import { useMemo } from "react";
+import Link from "next/link";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { Card } from "@gmacko/core/ui/card";
@@ -25,15 +26,17 @@ import {
   type AccountsListWire,
   type AccountUsageListWire,
 } from "./accounts-model";
+import { allowedCallers, buildPoolGrid, type PoolGrid } from "./pools-model";
 import { ResetTimelineView, WeeklyComparisonView } from "./provider-charts";
 import { buildAccountCards, buildResetTimeline, buildWeeklyComparison, providerHeadline } from "./provider-model";
-import { useClock, useProxyHost, useRangeParam } from "./use-proxy-host";
+import { useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "./use-proxy-host";
 
 export function ProviderAccountsSection({ provider }: { provider: string }) {
   const bobQuery = useBobQueryClient();
   const now = useClock();
   const [range, setRange] = useRangeParam();
   const host = useProxyHost();
+  const controls = useProxyControls(host.isOwner ? host.workspaceId : null);
 
   const listQuery = useQuery(bobQuery("accounts.list").queryOptions({}, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
   const list = listQuery.data as unknown as AccountsListWire | undefined;
@@ -49,9 +52,17 @@ export function ProviderAccountsSection({ provider }: { provider: string }) {
   const usage = Object.fromEntries(indexes.map((idx, i) => [idx, (usageQueries[i]?.data as unknown as AccountUsageListWire | undefined)?.rows]));
   const details = Object.fromEntries(indexes.map((idx, i) => [idx, detailQueries[i]?.data as unknown as AccountDetailWire | undefined]));
 
+  const canManage = host.isOwner && Boolean(host.snapshot?.proxy?.accounts);
+  const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
+  const grid: PoolGrid | undefined = useMemo(
+    () => (poolsQuery.data ? buildPoolGrid(poolsQuery.data.data, host.snapshot?.proxy?.callers) : undefined),
+    [poolsQuery.data, host.snapshot],
+  );
+
   const cards = buildAccountCards(accounts, provider, {
     snapshot: host.snapshot,
     usage,
+    allowed: (authIndex) => (grid && authIndex ? allowedCallers(grid, { authIndex, provider }) : undefined),
     range,
     now,
   });
@@ -78,6 +89,11 @@ export function ProviderAccountsSection({ provider }: { provider: string }) {
         </div>
         <div className="flex items-center gap-3">
           <RangePicker value={range} onChange={setRange} />
+          {host.isOwner ? (
+            <Link href="/providers#pools" className="text-xs text-primary hover:underline">
+              Edit pools →
+            </Link>
+          ) : null}
         </div>
       </div>
 

@@ -5,12 +5,14 @@
  * plan, Phases 3 and 4). Everything Bob knows about it over a range: quota
  * windows with history, usage by model and caller, tokens, failures and
  * latency, cooldowns and the token, what happened to it, the runs it served
- * and the models it serves, plus the governor's view.
+ * and the models it serves, plus the governor's view. Owners also get every
+ * control for it.
  */
 
 import { use, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { ProxyClientPoolsWire } from "@bob/ws";
 import { governState, providerLabel } from "@bob/ws";
 
 import { RangePicker } from "~/components/accounts/account-card";
@@ -27,15 +29,19 @@ import {
 } from "~/components/accounts/account-page-model";
 import { CooldownsAndToken, EventTimeline, GovernorSummary, IdentityHeader, ModelsServed, QuotaWindows, RunsServed, Section, UsageSections } from "~/components/accounts/account-sections";
 import {
+  dedupeAccounts,
   liveAccount,
   RANGE_LABELS,
   type AccountDetailWire,
   type AccountEventWire,
   type AccountRunWire,
+  type AccountsListWire,
   type QuotaPointWire,
 } from "~/components/accounts/accounts-model";
 import { describeEvent } from "~/components/accounts/events-model";
-import { useBudgetPolicy, useClock, useProxyHost, useRangeParam } from "~/components/accounts/use-proxy-host";
+import { GovernorCard } from "~/components/accounts/governor-card";
+import { poolAccountsFrom } from "~/components/accounts/pools-model";
+import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
 import { useBobQueryClient } from "~/rpc/react";
 
@@ -45,9 +51,11 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const { provider, authIndex: rawIndex } = use(params);
   const authIndex = decodeURIComponent(rawIndex);
   const bobQuery = useBobQueryClient();
+  const queryClient = useQueryClient();
   const now = useClock();
   const [range, setRange] = useRangeParam();
   const host = useProxyHost();
+  const controls = useProxyControls(host.isOwner ? host.workspaceId : null);
   const budget = useBudgetPolicy();
 
   const detailQuery = useQuery(bobQuery("accounts.detail").queryOptions({ authIndex, range }, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
@@ -58,8 +66,12 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const events = ((eventsQuery.data as unknown as { events?: AccountEventWire[] } | undefined)?.events ?? []) as AccountEventWire[];
   const runsQuery = useQuery(bobQuery("accounts.topRuns").queryOptions({ authIndex, range, limit: 20 }, { staleTime: 120_000, retry: false }));
   const runs = ((runsQuery.data as unknown as { runs?: AccountRunWire[] } | undefined)?.runs ?? []) as AccountRunWire[];
+  const listQuery = useQuery(bobQuery("accounts.list").queryOptions({}, { staleTime: 60_000, retry: false }));
+  const allAccounts = useMemo(() => dedupeAccounts((listQuery.data as unknown as AccountsListWire | undefined)?.accounts ?? []), [listQuery.data]);
 
   const live = liveAccount(host.snapshot, authIndex);
+  const canManage = host.isOwner && Boolean(live);
+  const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
 
   const providerModels = host.snapshot?.proxy?.models?.[provider] ?? [];
   const modelIds = providerModels;
@@ -72,6 +84,11 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
     const verdict = governState(budget.data.state, now).verdict.accounts.find((a) => a.accountId === accountId);
     return buildGovernorView(budget.data.state.policy, verdict, accountId);
   }, [budget.data, authIndex, live?.id, detail?.account.accountId, now]);
+
+  const poolAccounts = useMemo(() => poolAccountsFrom(allAccounts), [allAccounts]);
+  const thisPoolAccount = poolAccounts.find((a) => a.authIndex === authIndex);
+  const setPoolsDoc = (doc: ProxyClientPoolsWire, etag: string | null) =>
+    queryClient.setQueryData(["proxyManage", "client_pools_get", host.workspaceId], { data: { kind: "client_pools", ...doc }, etag });
 
   const label = providerLabel(provider);
   if (detailQuery.isError) {
@@ -98,7 +115,7 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const usage = buildUsage(detail);
   const cooldowns = buildCooldowns(detail, live, now);
   const lifecycle = buildTokenLifecycle(detail, live, now);
-  const timeline = events.map((event) => describeEvent(event, now));
+  const timeline = events.map((event) => describeEvent(event, now, controls.viewerId));
 
   return (
     <main className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-8 sm:px-6">
@@ -117,10 +134,22 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
         <QuotaWindows windows={windows} from={now.getTime() - RANGE_MS[range]} to={now.getTime()} />
       </Section>
 
-      {governor ? (
-        <Section title="The governor's view" testId="governor-card">
-          <GovernorSummary view={governor} />
-        </Section>
+      {governor && budget.policy ? (
+        host.isOwner && thisPoolAccount ? (
+          <GovernorCard
+            view={governor}
+            policy={budget.policy}
+            savePolicy={budget.savePolicy}
+            account={thisPoolAccount}
+            accounts={poolAccounts}
+            controls={controls}
+            pools={poolsQuery.data ? { doc: poolsQuery.data.data, etag: poolsQuery.data.etag, callers: host.snapshot?.proxy?.callers, onDocument: setPoolsDoc } : null}
+          />
+        ) : (
+          <Section title="The governor's view" testId="governor-card">
+            <GovernorSummary view={governor} />
+          </Section>
+        )
       ) : null}
 
       <UsageSections usage={usage} />
