@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ingestAccountStates, ingestBudgetUsage, ingestMeterSamples, type BudgetStore } from "./budget-ingest";
+import { ingestAccountStates, ingestBudgetUsage, ingestMeterSamples, ingestQuotaSamples, type BudgetStore } from "./budget-ingest";
 
 const WS = "4b0f8e5e-3a5c-4a52-9a7a-5d1d6c0b9f01";
 const tokens = { input: 1, output: 2, reasoning: 0, cacheRead: 3, cacheCreation: 4, total: 10 };
@@ -8,7 +8,7 @@ const bucket = { hour: "2026-11-14T20:00:00.000Z", authIndex: "a1", provider: "c
 const session = { sessionId: "s", authIndex: "a1", provider: "claude", model: "m", requests: 1, failed: 0, tokens, firstAt: bucket.hour, lastAt: bucket.hour };
 
 function store(): BudgetStore & { calls: Record<string, unknown[]> } {
-  const calls: Record<string, unknown[]> = { buckets: [], sessions: [], meters: [], accounts: [], links: [] };
+  const calls: Record<string, unknown[]> = { buckets: [], sessions: [], meters: [], accounts: [], links: [], poller: [] };
   return {
     calls,
     upsertUsageBuckets: vi.fn(async (_db, input) => (calls.buckets!.push(input), input.buckets.length)),
@@ -16,6 +16,12 @@ function store(): BudgetStore & { calls: Record<string, unknown[]> } {
     recordMeterSamples: vi.fn(async (_db, input) => (calls.meters!.push(input), input.accounts.length)),
     upsertBudgetAccounts: vi.fn(async (_db, input) => (calls.accounts!.push(input), input.accounts.length)),
     upsertSessionLinks: vi.fn(async (_db, input) => (calls.links!.push(input), input.links.length)),
+    recordPollerMeterSamples: vi.fn(async (_db, input) => (calls.poller!.push(input), input.samples.length)),
+    recordAccountStates: vi.fn(async (_db, input) => {
+      const { diff: _diff, ...rest } = input;
+      calls.accounts!.push(rest);
+      return { accounts: input.accounts.length, events: 0 };
+    }),
   };
 }
 
@@ -80,11 +86,57 @@ describe("ingestAccountStates", () => {
         workspaceId: WS,
         hostId: "h",
         accounts: [
-          { id: "auth-1", provider: "claude", label: "m…@x.com", status: "error", detail: "invalid grant", ref: { authIndex: "a2" } },
-          { id: "kimi", provider: "kimi", label: "k…@x.com", status: "ready" },
+          {
+            id: "auth-1",
+            provider: "claude",
+            label: "m…@x.com",
+            status: "error",
+            detail: "invalid grant",
+            ref: { authIndex: "a2" },
+            state: { status: "error", disabled: false, cooldowns: {}, requiresSignIn: false },
+          },
+          { id: "kimi", provider: "kimi", label: "k…@x.com", status: "ready", state: { status: "ready", disabled: false, cooldowns: {}, requiresSignIn: false } },
         ],
       },
     ]);
+  });
+
+  it("stores only checked transition fields in the state and diffs states into events", async () => {
+    const s = store();
+    await ingestAccountStates({} as never, s, { workspaceId: WS, hostId: "h" }, {
+      proxy: {
+        accounts: [
+          {
+            id: "c",
+            provider: "codex",
+            label: "c…@x",
+            status: "cooldown",
+            cooldowns: [{ scope: "credential", retryAt: "2026-12-20T12:10:00.000Z", httpStatus: 429, backoffLevel: 1, secret: "x" }, { scope: "model" }],
+            token: { requiresSignIn: true, refreshError: { code: "invalid_grant", message: "for someone@example.com" } },
+            lastRefreshAt: "2026-12-20T09:00:00.000Z",
+          },
+        ],
+      },
+    } as never);
+    const recorded = (s.calls.accounts as Array<{ accounts: Array<{ state: Record<string, unknown> }> }>)[0]!.accounts[0]!.state;
+    expect(recorded).toEqual({
+      status: "cooldown",
+      disabled: false,
+      cooldowns: { "credential|": { retryAt: "2026-12-20T12:10:00.000Z", httpStatus: 429, backoffLevel: 1 } },
+      lastRefreshAt: "2026-12-20T09:00:00.000Z",
+      refreshError: "invalid_grant",
+      requiresSignIn: true,
+    });
+    expect(JSON.stringify(recorded)).not.toContain("example.com");
+    const diff = (s.recordAccountStates as unknown as { mock: { calls: Array<[unknown, { diff: (a: unknown, b: unknown) => unknown[] }]> } }).mock.calls[0]![1].diff;
+    expect(diff(recorded, recorded)).toEqual([]);
+    expect(diff({ status: "ready", disabled: false, cooldowns: {}, requiresSignIn: false, lastRefreshAt: "2026-12-20T08:00:00.000Z" }, recorded).map((e) => (e as { kind: string }).kind)).toEqual([
+      "cooldown_started",
+      "refreshed",
+      "refresh_failed",
+      "sign_in_required",
+    ]);
+    expect(diff("garbage" as never, recorded)).toEqual([]);
   });
 });
 
@@ -97,5 +149,38 @@ describe("ingestBudgetUsage links", () => {
       links: [{ nativeSessionId: "n-1", bobSessionId: "b-1", linkedAt: "2026-11-14T20:00:00Z", extra: "x" }, { nativeSessionId: "n-2" }],
     });
     expect(s.calls.links).toEqual([{ workspaceId: WS, links: [{ nativeSessionId: "n-1", bobSessionId: "b-1", linkedAt: "2026-11-14T20:00:00Z" }] }]);
+  });
+});
+
+describe("server caller and latency", () => {
+  it("keeps the server caller and a bucket's latency, and drops a malformed histogram", async () => {
+    const s = store();
+    const latency = { sumMs: 4_200, histogram: [0, 1, 2, 0, 0, 0, 0, 0, 0, 0] };
+    await ingestBudgetUsage({} as never, s, { workspaceId: WS, hostId: "h" }, {
+      buckets: [{ ...bucket, source: "server", latency }, { ...bucket, model: "m2", latency: { sumMs: 1, histogram: ["x"] } }],
+    });
+    expect(s.calls.buckets).toEqual([
+      { workspaceId: WS, hostId: "h", buckets: [{ ...bucket, source: "server", latency }, { ...bucket, model: "m2" }] },
+    ]);
+  });
+});
+
+describe("ingestQuotaSamples", () => {
+  const sample = { accountId: "codex-a.json", authIndex: "fedcba9876543210", provider: "codex", window: "weekly", windowMinutes: 10_080, usedPercent: 41, resetsAt: "2026-12-24T00:00:00.000Z", observedAt: "2026-12-20T10:00:00.000Z" };
+
+  it("passes well-formed poller readings to the store and drops the rest", async () => {
+    const s = store();
+    const stored = await ingestQuotaSamples({} as never, s, { workspaceId: WS, hostId: "h" }, {
+      samples: [sample, { ...sample, authIndex: undefined }, { ...sample, usedPercent: "41" }, { ...sample, observedAt: "later" }, { ...sample, apiKey: "sk-should-not-pass" }],
+    });
+    expect(stored).toBe(2);
+    expect(s.calls.poller).toEqual([{ workspaceId: WS, hostId: "h", samples: [sample, sample] }]);
+  });
+
+  it("refuses oversized batches and stores nothing for an empty one", async () => {
+    const s = store();
+    await expect(ingestQuotaSamples({} as never, s, { workspaceId: WS, hostId: "h" }, { samples: new Array(5_001).fill(sample) })).rejects.toThrow("too many rows");
+    expect(await ingestQuotaSamples({} as never, s, { workspaceId: WS, hostId: "h" }, { samples: "nope" })).toBe(0);
+    expect(s.calls.poller).toEqual([]);
   });
 });
