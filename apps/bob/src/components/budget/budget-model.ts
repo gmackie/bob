@@ -13,6 +13,8 @@ export interface GaugeModel {
   accountId: string;
   provider: string;
   label: string;
+  /** The account page, when the account has an index to address it by. */
+  href?: string;
   /** All 0–100, cumulative along the ring: used → +interactive → +Bob, reserve shown separately. */
   usedPct: number;
   interactivePct: number;
@@ -85,10 +87,12 @@ export function buildGauges(state: BudgetStateWire, assembled: AssembledAccount[
       headline = (v?.spendablePct ?? 0) > 0 ? `Landing ${Math.round(clampPct(used + interactive + bob))}%` : "Nothing to spend";
     }
     const observedMs = a.weekly ? now.getTime() - Date.parse(a.weekly.observedAt) : undefined;
+    const authIndex = state.accounts.find((x) => x.accountId === a.input.accountId)?.authIndex;
     return {
       accountId: a.input.accountId,
       provider: a.input.provider,
       label: a.label,
+      ...(authIndex ? { href: `/providers/${encodeURIComponent(a.input.provider)}/accounts/${encodeURIComponent(authIndex)}` } : {}),
       usedPct: used,
       interactivePct: Math.min(interactive, 100 - used),
       bobPct: Math.min(bob, Math.max(0, 100 - used - interactive)),

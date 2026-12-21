@@ -20,6 +20,7 @@
  */
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 
 import { Badge } from "@gmacko/core/ui/badge";
 import { cn } from "@gmacko/core/ui";
@@ -81,7 +82,7 @@ const IN_FLIGHT_LABELS: Partial<Record<ProxyControlAction, string>> = {
 };
 
 /** Removing deletes the credential from the proxy, so the operator types the provider name. */
-function promptRemove(account: { providerLabel: string; label: string; provider: string }): boolean {
+export function promptRemove(account: { providerLabel: string; label: string; provider: string }): boolean {
   if (typeof window === "undefined") return false;
   const typed = window.prompt(
     `Remove ${account.providerLabel} account ${account.label} from the proxy? Its credential is deleted and runs stop using it. Type "${account.provider}" to confirm.`,
@@ -89,7 +90,7 @@ function promptRemove(account: { providerLabel: string; label: string; provider:
   return typed?.trim().toLowerCase() === account.provider.toLowerCase();
 }
 
-function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
+export function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
   const [redirect, setRedirect] = useState("");
   const { phase } = signIn;
   if (phase.kind === "idle") return null;
@@ -342,7 +343,18 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
                   <tr key={account.id} data-testid={`inference-proxy-account-${account.id}`}>
                     <td className="px-3 py-2">
                       <span className="font-medium">{account.providerLabel}</span>
-                      <span className="ml-2 font-mono text-xs text-muted-foreground">{account.label}</span>
+                      {account.authIndex ? (
+                        <Link
+                          href={`/providers/${encodeURIComponent(account.provider)}/accounts/${encodeURIComponent(account.authIndex)}`}
+                          className="ml-2 font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+                          data-testid={`proxy-account-link-${account.authIndex}`}
+                          title="Open the account page: quota history, usage, routing and every control"
+                        >
+                          {account.label}
+                        </Link>
+                      ) : (
+                        <span className="ml-2 font-mono text-xs text-muted-foreground">{account.label}</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <Badge className={cn("text-xs", TONE_BADGE[account.tone])}>{account.statusLabel}</Badge>

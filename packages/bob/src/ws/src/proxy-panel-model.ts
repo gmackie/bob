@@ -72,6 +72,8 @@ export interface ProxyPanelAccount {
   provider: string;
   providerLabel: string;
   label: string;
+  /** The proxy's stable account index; the account page is addressed by it. Not a secret. */
+  authIndex?: string;
   status: ProxyAccountWire["status"];
   statusLabel: string;
   tone: ProxyTone;
@@ -247,6 +249,7 @@ export function buildProxyPanel(snapshot: HostSnapshotWire | null, now = new Dat
       provider: account.provider,
       providerLabel: providerLabel(account.provider),
       label: account.label,
+      ...(account.ref?.authIndex ? { authIndex: account.ref.authIndex } : {}),
       status: account.status,
       statusLabel: ACCOUNT_STATUS_LABELS[account.status],
       tone: stale ? "grey" : ACCOUNT_TONES[account.status],

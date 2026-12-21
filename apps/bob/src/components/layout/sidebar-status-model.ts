@@ -5,7 +5,10 @@
  * defaulting to green before the host has reported or after it goes quiet.
  *
  * Derived from the same @bob/ws models the Nodes page renders, so the strip
- * never disagrees with the page it links to.
+ * never disagrees with the page it links to. It opens the providers index
+ * when the proxy's accounts are the story (all well, or a provider with no
+ * ready account) and Nodes when the host, the agents or the proxy's
+ * connection is.
  */
 
 import type { HostSnapshotWire } from "@bob/ws";
@@ -23,7 +26,7 @@ export interface SidebarStatus {
   tone: SidebarStatusTone;
   headline: string;
   detail?: string;
-  href: "/nodes";
+  href: "/nodes" | "/providers";
   rows: SidebarStatusRow[];
 }
 
@@ -94,8 +97,10 @@ export function buildSidebarStatus(snapshot: HostSnapshotWire | null, now = new 
       rows,
     };
   }
+  // Past here the host and agents are fine; the proxy's accounts are what to look at.
+  const accountsHref = proxy?.accountsState === "listed" ? "/providers" : "/nodes";
   if (proxy && proxy.alerts.length > 0) {
-    return { tone: "amber", headline: proxy.alerts[0]!, href: "/nodes", rows };
+    return { tone: "amber", headline: proxy.alerts[0]!, href: accountsHref, rows };
   }
-  return { tone: "green", headline: "All systems go", href: "/nodes", rows };
+  return { tone: "green", headline: "All systems go", href: accountsHref, rows };
 }

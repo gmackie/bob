@@ -481,6 +481,27 @@ export async function writeBudgetPolicy(
   });
 }
 
+export interface BudgetPolicyChangeRow {
+  id: number;
+  changedBy: string | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  note: string | null;
+  changedAt: Date;
+}
+
+/** The policy's change log, newest first: who changed it, from what, to what, and why. */
+export async function readBudgetPolicyChanges(db: Db, input: { limit?: number; beforeId?: number } = {}): Promise<BudgetPolicyChangeRow[]> {
+  const limit = Math.min(200, Math.max(1, input.limit ?? 30));
+  const rows = await db
+    .select()
+    .from(budgetPolicyChanges)
+    .where(input.beforeId ? lt(budgetPolicyChanges.id, input.beforeId) : undefined)
+    .orderBy(sql`${budgetPolicyChanges.id} desc`)
+    .limit(limit);
+  return rows.map((row) => ({ id: row.id, changedBy: row.changedBy, before: row.before, after: row.after, note: row.note, changedAt: row.changedAt }));
+}
+
 export async function recordBudgetDecision(
   db: Db,
   input: { enforce: boolean; mode: string; totalSlots: number; legacyBudget?: number; dispatched?: number; verdict: Record<string, unknown>; inputs: Record<string, unknown> },

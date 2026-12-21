@@ -161,6 +161,8 @@ export const OperationsRpc = RpcGroup.make(
           provider: Schema.String,
           model: Schema.String,
           account: Schema.String,
+          // The serving account's auth_index, for a link to its account page. Not a secret.
+          authIndex: Schema.optional(Schema.String),
           requests: Schema.Number,
           failed: Schema.Number,
           inputTokens: Schema.Number,

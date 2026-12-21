@@ -10,6 +10,7 @@
  * than showing zeros.
  */
 
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
 import { Card } from "@gmacko/core/ui/card";
@@ -21,6 +22,8 @@ export interface RunProxyUsageRow {
   provider: string;
   model: string;
   account: string;
+  /** The serving account's index; its account page is addressed by it. */
+  authIndex?: string;
   requests: number;
   failed: number;
   inputTokens: number;
@@ -43,6 +46,7 @@ export function describeProxyUsage(rows: readonly RunProxyUsageRow[]) {
     key: `${row.account}|${row.model}`,
     provider: providerLabel(row.provider),
     account: row.account,
+    ...(row.authIndex ? { href: `/providers/${encodeURIComponent(row.provider)}/accounts/${encodeURIComponent(row.authIndex)}` } : {}),
     model: row.model,
     tokens: `${formatTokens(row.inputTokens)} in · ${formatTokens(row.outputTokens)} out${
       row.cacheReadTokens > 0 ? ` · ${formatTokens(row.cacheReadTokens)} cached` : ""
@@ -69,7 +73,13 @@ export function RunProxyUsageView({ rows }: { rows: readonly RunProxyUsageRow[] 
               <tr key={line.key}>
                 <td className="py-1.5 pr-3">
                   <span className="font-medium">{line.provider}</span>
-                  <span className="ml-2 font-mono text-xs text-muted-foreground">{line.account}</span>
+                  {line.href ? (
+                    <Link href={line.href} className="ml-2 font-mono text-xs text-muted-foreground hover:text-primary hover:underline">
+                      {line.account}
+                    </Link>
+                  ) : (
+                    <span className="ml-2 font-mono text-xs text-muted-foreground">{line.account}</span>
+                  )}
                 </td>
                 <td className="py-1.5 pr-3 font-mono text-xs">{line.model}</td>
                 <td className="py-1.5 pr-3 text-xs text-muted-foreground">{line.tokens}</td>

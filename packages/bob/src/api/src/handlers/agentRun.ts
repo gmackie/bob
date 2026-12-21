@@ -100,6 +100,7 @@ export async function agentRunProxyUsage(
       provider: row.provider,
       model: row.model,
       account: row.accountLabel ?? `account ${row.authIndex.slice(0, 8)}`,
+      authIndex: row.authIndex,
       requests: row.requests,
       failed: row.failed,
       inputTokens: row.inputTokens,

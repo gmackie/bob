@@ -114,6 +114,25 @@ describe("ProxyPanel", () => {
     expect(html).toContain("CLIPROXY_MANAGEMENT_KEY");
   });
 
+  it("links an account with an index to its account page, read-only or not", () => {
+    const html = renderToStaticMarkup(
+      <ProxyPanel
+        now={now}
+        snapshot={snapshot({
+          origin: "http://p",
+          reachable: true,
+          checkedAt: now.toISOString(),
+          accounts: [
+            { id: "on", provider: "claude", label: "a…@x", status: "ready", requests24h: { success: 0, failed: 0 }, ref: { authIndex: "0123456789abcdef" } },
+            { id: "bare", provider: "codex", label: "b…@x", status: "ready", requests24h: { success: 0, failed: 0 } },
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('href="/providers/claude/accounts/0123456789abcdef"');
+    expect(html.match(/href="\/providers\//g)).toHaveLength(1);
+  });
+
   it("leads with the outage when the proxy is unreachable", () => {
     const html = renderToStaticMarkup(
       <ProxyPanel now={now} snapshot={snapshot({ origin: "http://p", reachable: false, checkedAt: now.toISOString() })} />,

@@ -58,10 +58,11 @@ describe("buildSidebarStatus", () => {
       }),
       now,
     );
+    // The proxy lists accounts, so the strip opens the providers index.
     expect(status).toMatchObject({
       tone: "green",
       headline: "All systems go",
-      href: "/nodes",
+      href: "/providers",
     });
     expect(status.rows).toEqual([
       { label: "Proxy", value: "Reachable", tone: "green" },
@@ -89,6 +90,18 @@ describe("buildSidebarStatus", () => {
     );
     expect(status).toMatchObject({ tone: "amber", headline: "1 agent needs attention" });
     expect(status.rows.find((r) => r.label === "Agents")).toEqual({ label: "Agents", value: "1 of 2 ready", tone: "amber" });
+  });
+
+  it("opens the providers index for a provider with no ready account, and Nodes for host trouble", () => {
+    const proxy = {
+      origin: "http://p",
+      reachable: true,
+      checkedAt: now.toISOString(),
+      accounts: [{ id: "a", provider: "claude", label: "g…@x", status: "cooldown" as const, requests24h: { success: 1, failed: 0 } }],
+    };
+    expect(buildSidebarStatus(snapshot({ proxy }), now)).toMatchObject({ tone: "amber", headline: "Claude has no ready account on the proxy", href: "/providers" });
+    expect(buildSidebarStatus(snapshot({ proxy: { ...proxy, reachable: false } }), now).href).toBe("/nodes");
+    expect(buildSidebarStatus(snapshot({}), now).href).toBe("/nodes");
   });
 
   it("goes grey when the host has gone quiet, whatever it last said", () => {
