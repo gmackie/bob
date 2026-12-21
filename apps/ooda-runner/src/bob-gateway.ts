@@ -31,7 +31,7 @@ import {
   extractPlanningDrafts,
   PLANNING_DRAFT_INSTRUCTION,
 } from "@bob/execution/planning/extractPlanDrafts";
-import type { ProxyControlAction, ServerProxyLogs, ServerProxySignIn } from "@bob/ws";
+import type { ProxyControlAction, ServerProxyLogs, ServerProxyManage, ServerProxySignIn } from "@bob/ws";
 import { ProxyControl } from "./proxy-control";
 import { UsagePoller } from "./budget/usage-poller";
 import { NativeSessionTracker } from "./budget/native-session";
@@ -985,6 +985,26 @@ export class BobGatewayConnector {
           })
           .catch((error: unknown) => {
             console.error("[bob-gw] proxy sign-in failed:", error instanceof Error ? error.message : error);
+          });
+        break;
+      }
+      // Owner-only proxy management: an action name and checked parameters,
+      // answered to the one request that asked, never broadcast.
+      case "proxy_manage": {
+        const m = msg as ServerProxyManage;
+        if (!this.proxyControl) {
+          this.send({
+            type: "proxy_manage_result",
+            requestId: m.requestId,
+            ok: false,
+            detail: "this host is not routed through an inference proxy",
+          } as never);
+          break;
+        }
+        void this.proxyControl
+          .manage(m.requestId, { action: m.action, accountId: m.accountId, params: m.params })
+          .catch((error: unknown) => {
+            console.error("[bob-gw] proxy manage failed:", error instanceof Error ? error.message : error);
           });
         break;
       }
