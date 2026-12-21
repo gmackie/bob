@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provider accounts: dashboards and controls in Bob — Implementation Plan</title>
+<style>
+  :root {
+    --bg: #0d1116; --surface: #151b23; --surface-2: #1b232d; --ink: #ebe6dc; --muted: #9aa4b1;
+    --line: #26303c; --accent: #f0a83a; --accent-ink: #1a1206; --accent-soft: #3a2a12;
+    --ok: #7fd3a8; --ok-soft: #17342a; --warn: #f0c46a; --warn-soft: #3a3120;
+    --bad: #f19a90; --bad-soft: #3b2321; --info: #86c3ee; --info-soft: #1b2f40;
+    --display: Futura, "Avenir Next", "Trebuchet MS", sans-serif;
+    --body: Charter, "Iowan Old Style", Georgia, serif;
+    --mono: "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); font: 17px/1.65 var(--body);
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(240,168,58,.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(240,168,58,.035) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  main { max-width: 900px; margin: 0 auto; padding: 0 1.25rem 5rem; }
+
+  header.hero {
+    position: relative; overflow: hidden; border-bottom: 1px solid var(--line);
+    padding: 3.5rem 1.25rem 2.25rem; margin-bottom: 2rem;
+    background:
+      repeating-linear-gradient(-45deg, rgba(240,168,58,.10) 0 2px, transparent 2px 14px),
+      radial-gradient(circle at 85% 20%, rgba(134,195,238,.22), transparent 45%),
+      linear-gradient(160deg, #1d1508 0%, #0d1116 60%, #0f1c28 100%);
+  }
+  .hero-inner { max-width: 900px; margin: 0 auto; }
+  .kicker { font: 700 .78rem var(--display); text-transform: uppercase; letter-spacing: .22em; color: var(--accent); margin-bottom: .75rem; }
+  h1 { font: 800 2.5rem/1.12 var(--display); letter-spacing: -.01em; margin: 0 0 .6rem; }
+  .lede { max-width: 66ch; color: #d9d2c5; margin: .25rem 0 1rem; }
+  .meta { color: var(--muted); font: .88rem var(--display); }
+  .meta span + span::before { content: "·"; margin: 0 .5rem; }
+
+  h2 { font: 700 1.35rem var(--display); margin: 2.75rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+  h3 { font: 650 1.05rem var(--display); margin: 1.5rem 0 .5rem; }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--info); }
+
+  .badge { display: inline-block; padding: .12rem .6rem; border-radius: 999px; font: 700 .7rem var(--display); letter-spacing: .04em; vertical-align: middle; white-space: nowrap; }
+  .badge.draft    { background: var(--info-soft); color: var(--info); }
+  .badge.approved, .badge.done { background: var(--ok-soft); color: var(--ok); }
+  .badge.risk     { background: var(--warn-soft); color: var(--warn); }
+  .badge.blocked, .badge.high { background: var(--bad-soft); color: var(--bad); }
+  .badge.todo     { background: var(--line); color: var(--muted); }
+  .badge.fork     { background: var(--accent-soft); color: var(--accent); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: .75rem; margin: 1.5rem 0; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; }
+  .stat b { display: block; font: 800 1.9rem/1.1 var(--display); color: var(--accent); }
+  .stat span { color: var(--muted); font: .76rem var(--display); text-transform: uppercase; letter-spacing: .08em; }
+
+  .progress { display: flex; gap: 4px; height: 10px; margin: .5rem 0 2rem; }
+  .progress i { flex: 1; border-radius: 5px; background: var(--line); }
+  .progress i.done { background: var(--ok); }
+  .progress i.active { background: var(--accent); }
+
+  .timeline { list-style: none; margin: 1rem 0; padding: 0 0 0 1.4rem; border-left: 2px solid var(--line); }
+  .timeline li { position: relative; padding: 0 0 1.05rem; }
+  .timeline li::before { content: ""; position: absolute; left: -1.78rem; top: .38rem; width: .7rem; height: .7rem; border-radius: 50%; background: var(--bg); border: 2px solid var(--muted); }
+  .timeline li.done::before { background: var(--ok); border-color: var(--ok); }
+  .timeline li.active::before { border-color: var(--accent); background: var(--accent-soft); }
+  .timeline b { font-family: var(--display); }
+
+  table { width: 100%; border-collapse: collapse; margin: .75rem 0 1.25rem; font-size: .9rem; }
+  th { text-align: left; color: var(--muted); font: 700 .72rem var(--display); text-transform: uppercase; letter-spacing: .07em; }
+  th, td { padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: .05rem .32rem; font: .82em var(--mono); word-break: break-word; }
+  pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; overflow-x: auto; font: .82rem/1.5 var(--mono); }
+  pre code { border: none; background: none; padding: 0; }
+  ul { padding-left: 1.3rem; }
+  li { margin: .2rem 0; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.2rem; margin: 1rem 0; }
+  .goals { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 680px) { .goals { grid-template-columns: 1fr; } h1 { font-size: 2rem; } }
+  .goals h3 { margin-top: 0; }
+
+  details { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin: .6rem 0; background: var(--surface); }
+  summary { cursor: pointer; font: 600 .98em var(--display); }
+  .callout { border-left: 3px solid var(--warn); background: var(--warn-soft); border-radius: 0 10px 10px 0; padding: .75rem 1rem; margin: 1rem 0; }
+  .callout.info { border-color: var(--info); background: var(--info-soft); }
+  .callout.ok { border-color: var(--ok); background: var(--ok-soft); }
+
+  figure.diagram { margin: 1.25rem 0 .25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem; overflow-x: auto; text-align: center; }
+  figure.diagram svg { max-width: 100%; height: auto; }
+  figure.diagram figcaption { color: var(--muted); font: .84rem var(--display); margin-top: .75rem; }
+
+  /* ── Mock: provider page ─────────────────────────── */
+  .mock { background: #0a0e13; border: 1px solid var(--line); border-radius: 14px; padding: 1rem; margin: 1rem 0; font-family: var(--display); }
+  .mock-bar { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; color: var(--muted); font-size: .78rem; margin-bottom: .8rem; }
+  .mock-bar b { color: var(--ink); font-size: 1rem; }
+  .chips { display: flex; gap: .35rem; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: .08rem .55rem; font-size: .7rem; color: var(--muted); }
+  .chip.on { border-color: var(--accent); color: var(--accent); }
+  .accts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: .7rem; }
+  .acct { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: .8rem .9rem; font-size: .8rem; }
+  .acct h4 { margin: 0 0 .15rem; font: 700 .95rem var(--display); display: flex; align-items: center; gap: .45rem; }
+  .dot { width: .6rem; height: .6rem; border-radius: 50%; display: inline-block; background: var(--ok); }
+  .dot.cool { background: var(--warn); }
+  .sub { color: var(--muted); font-size: .72rem; margin-bottom: .55rem; }
+  .meter { margin: .35rem 0; }
+  .meter .lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: .7rem; }
+  .meter .track { height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: .15rem; }
+  .meter .fill { height: 100%; background: var(--ok); }
+  .meter .fill.mid { background: var(--warn); }
+  .meter .fill.hi { background: var(--bad); }
+  .kv { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .3rem; margin-top: .55rem; text-align: center; }
+  .kv div { background: var(--surface-2); border-radius: 8px; padding: .3rem .2rem; }
+  .kv b { display: block; font-size: .92rem; color: var(--ink); }
+  .kv span { color: var(--muted); font-size: .64rem; text-transform: uppercase; letter-spacing: .06em; }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 34px; margin-top: .55rem; }
+  .spark i { flex: 1; background: rgba(240,168,58,.45); border-radius: 2px 2px 0 0; }
+  .spark i.b { background: var(--accent); }
+  .matrix td, .matrix th { text-align: center; }
+  .matrix td:first-child, .matrix th:first-child { text-align: left; }
+  .yes { color: var(--ok); font-weight: 700; }
+  .no { color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="kicker">Implementation plan · the account switchboard</div>
+    <h1>Provider accounts: dashboards and controls in Bob <span class="badge approved">Approved</span></h1>
+    <p class="lede">Bob becomes the one place to watch and steer every provider account the proxy holds. You see each account's quota, usage, health and history, and you choose which accounts serve Bob's runs and which serve your own use.</p>
+    <p class="meta">
+      <span>2026-12-20</span>
+      <span>repo: <code>bob</code> @ <code>master</code> + CLIProxyAPI fork</span>
+      <span>author: Claude</span>
+    </p>
+  </div>
+</header>
+<main>
+
+  <div class="stats">
+    <div class="stat"><b>7</b><span>Phases</span></div>
+    <div class="stat"><b>35</b><span>Tasks to do</span></div>
+    <div class="stat"><b>4</b><span>Fork patches</span></div>
+    <div class="stat"><b>7 wk</b><span>Quota history to import</span></div>
+    <div class="stat"><b>~11d</b><span>Est. effort</span></div>
+  </div>
+
+  <div class="progress" aria-label="Phase progress">
+    <i class="done"></i><i></i><i></i><i></i><i></i><i></i><i></i>
+  </div>
+
+  <h2>Overview</h2>
+  <p>The 2026-12-13 plan finished the plumbing. Bob sends Claude, Codex and Grok through the proxy, signs accounts in and repairs them, and shows which account served each run. What Bob still lacks is a real view of each account, and any say in which account serves what.</p>
+  <ul>
+    <li><b>Views are thin.</b> Each account gets one status row on Nodes and one ring on <code>/budget</code>. There's no page for a single account, no time-range choice, and no status history. Bob drops much of the data the proxy sends: 10-minute request buckets, all but one cooldown, token expiry, plan and refresh errors.</li>
+    <li><b>Quota goes stale.</b> Meters only move when an account serves a request, so an idle account's numbers are hours old. Grok and Kimi have no meters at all. Meanwhile, a poller on the proxy host has recorded 7 weeks of quota history every 5 minutes, and Bob reads none of it.</li>
+    <li><b>Bob can't steer.</b> The proxy alone picks the account, round-robin across all of a provider's accounts. Bob runs and your own use can land on the same account. The governor's per-account "off" switch only zeroes its own slot count; the proxy can still send Bob traffic to that account.</li>
+  </ul>
+  <p>Decisions made on 2026-12-20:</p>
+  <ul>
+    <li>Bob takes over every per-account feature of the proxy's own UI: dashboards, quota timelines, routing fields, cooldowns and Codex reset credits.</li>
+    <li>Global proxy config, client API keys and plugins stay in the proxy's own UI.</li>
+    <li>Bob gets account pools per caller. You choose which accounts Bob runs may use and which your own use may use. This takes a small fork change; the agent CLIs stay unchanged.</li>
+  </ul>
+
+  <h2>Architecture</h2>
+  <p>Every proxy call still goes through the runner's v8 management client and the <code>proxy_control</code> relay, so the management key never leaves the runner host. The new pieces, shown dashed:</p>
+  <ul>
+    <li>client pools that account selection reads;</li>
+    <li>a route that serves the existing quota history by account index.</li>
+  </ul>
+  <figure class="diagram">
+<svg id="acct-arch" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 1953.13px; background-color: transparent;" viewBox="4 4 1953.1317138671875 448.9407958984375" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#acct-arch{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#ccc;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#acct-arch .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#acct-arch .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#acct-arch .error-icon{fill:#a44141;}#acct-arch .error-text{fill:#ddd;stroke:#ddd;}#acct-arch .edge-thickness-normal{stroke-width:1px;}#acct-arch .edge-thickness-thick{stroke-width:3.5px;}#acct-arch .edge-pattern-solid{stroke-dasharray:0;}#acct-arch .edge-thickness-invisible{stroke-width:0;fill:none;}#acct-arch .edge-pattern-dashed{stroke-dasharray:3;}#acct-arch .edge-pattern-dotted{stroke-dasharray:2;}#acct-arch .marker{fill:lightgrey;stroke:lightgrey;}#acct-arch .marker.cross{stroke:lightgrey;}#acct-arch svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#acct-arch p{margin:0;}#acct-arch .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#ccc;}#acct-arch .cluster-label text{fill:#F9FFFE;}#acct-arch .cluster-label span{color:#F9FFFE;}#acct-arch .cluster-label span p{background-color:transparent;}#acct-arch .label text,#acct-arch span{fill:#ccc;color:#ccc;}#acct-arch .node rect,#acct-arch .node circle,#acct-arch .node ellipse,#acct-arch .node polygon,#acct-arch .node path{fill:#1f2020;stroke:#ccc;stroke-width:1px;}#acct-arch .rough-node .label text,#acct-arch .node .label text,#acct-arch .image-shape .label,#acct-arch .icon-shape .label{text-anchor:middle;}#acct-arch .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#acct-arch .rough-node .label,#acct-arch .node .label,#acct-arch .image-shape .label,#acct-arch .icon-shape .label{text-align:center;}#acct-arch .node.clickable{cursor:pointer;}#acct-arch .root .anchor path{fill:lightgrey!important;stroke-width:0;stroke:lightgrey;}#acct-arch .arrowheadPath{fill:lightgrey;}#acct-arch .edgePaths .path{stroke:lightgrey;stroke-width:1px;}#acct-arch .flowchart-link{stroke:lightgrey;fill:none;}#acct-arch .edgeLabel{background-color:hsl(0, 0%, 34.4117647059%);text-align:center;}#acct-arch .edgeLabel p{background-color:hsl(0, 0%, 34.4117647059%);}#acct-arch .edgeLabel rect{opacity:0.5;background-color:hsl(0, 0%, 34.4117647059%);fill:hsl(0, 0%, 34.4117647059%);}#acct-arch .labelBkg{background-color:rgba(87.75, 87.75, 87.75, 0.5);}#acct-arch .cluster rect{fill:hsl(180, 1.5873015873%, 28.3529411765%);stroke:rgba(255, 255, 255, 0.25);stroke-width:1px;}#acct-arch .cluster text{fill:#F9FFFE;}#acct-arch .cluster span{color:#F9FFFE;}#acct-arch .node .collapsed-indicator{fill:rgba(255, 255, 255, 0.25);stroke:none;opacity:0.6;}#acct-arch .node .collapsed-separator{stroke:rgba(255, 255, 255, 0.25);stroke-width:0.75px;}#acct-arch div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(20, 1.5873015873%, 12.3529411765%);border:1px solid rgba(255, 255, 255, 0.25);border-radius:2px;pointer-events:none;z-index:100;}#acct-arch .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#ccc;}#acct-arch rect.text{fill:none;stroke-width:0;}#acct-arch .icon-shape,#acct-arch .image-shape{background-color:hsl(0, 0%, 34.4117647059%);text-align:center;}#acct-arch .icon-shape p,#acct-arch .image-shape p{background-color:hsl(0, 0%, 34.4117647059%);padding:2px;}#acct-arch .icon-shape .label rect,#acct-arch .image-shape .label rect{opacity:0.5;background-color:hsl(0, 0%, 34.4117647059%);fill:hsl(0, 0%, 34.4117647059%);}#acct-arch .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#acct-arch .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#acct-arch .node .neo-node{stroke:#ccc;}#acct-arch [data-look="neo"].node rect,#acct-arch [data-look="neo"].cluster rect,#acct-arch [data-look="neo"].node polygon{stroke:url(#acct-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#acct-arch [data-look="neo"].swimlane.cluster rect{filter:none;}#acct-arch [data-look="neo"].node path{stroke:url(#acct-arch-gradient);stroke-width:1px;}#acct-arch [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#acct-arch [data-look="neo"].node .neo-line path{stroke:#ccc;filter:none;}#acct-arch [data-look="neo"].node circle{stroke:url(#acct-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#acct-arch [data-look="neo"].node circle .state-start{fill:#000000;}#acct-arch [data-look="neo"].icon-shape .icon{fill:url(#acct-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#acct-arch [data-look="neo"].icon-shape .icon-neo path{stroke:url(#acct-arch-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#acct-arch :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="acct-arch_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"/></marker><marker id="acct-arch_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"/></marker><marker id="acct-arch_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"/></marker><g class="root"><g class="clusters"><g class="cluster" id="acct-arch-PX" data-look="neo"><rect style="" x="1084" y="60.153623708089185" width="865.1316986083984" height="384.7871742248535"/><g class="cluster-label" transform="translate(1415.5736618041992, 60.153623708089185)"><foreignObject width="201.984375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Proxy host: CLIProxyAPI fork</p></span></div></foreignObject></g></g><g class="cluster" id="acct-arch-RUN" data-look="neo"><rect style="" x="764" y="104.07434844970703" width="200" height="245"/><g class="cluster-label" transform="translate(821.5, 104.07434844970703)"><foreignObject width="85" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Runner host</p></span></div></foreignObject></g></g><g class="cluster" id="acct-arch-SRV" data-look="neo"><rect style="" x="292" y="12" width="412" height="333.14869689941406"/><g class="cluster-label" transform="translate(412.5, 12)"><foreignObject width="171" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Bob server and gateway</p></span></div></foreignObject></g></g><g class="cluster" id="acct-arch-UI" data-look="neo"><rect style="" x="12" y="66.55576133728027" width="200" height="343"/><g class="cluster-label" transform="translate(38.890625, 66.55576133728027)"><foreignObject width="146.21875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Bob: web and phone</p></span></div></foreignObject></g></g></g><g class="edges edgePaths"><path d="M188,141.55576133728027L222,141.55576133728027L234.92893218813452,141.55576133728027Q242,141.55576133728027 242,148.62682914914575L242,189.04045486269507Q242,196.11152267456055 249.07106781186548,196.11152267456055L282,196.11152267456055L312,196.11152267456055" id="acct-arch-L_AP_RPC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 169.22747802734375 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_AP_RPC_0" data-points="W3sieCI6MTg4LCJ5IjoxNDEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjIyLCJ5IjoxNDEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjQyLCJ5IjoxNDEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjQyLCJ5IjoxOTYuMTExNTIyNjc0NTYwNTV9LHsieCI6MjgyLCJ5IjoxOTYuMTExNTIyNjc0NTYwNTV9LHsieCI6MzE2LCJ5IjoxOTYuMTExNTIyNjc0NTYwNTV9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M188,361.5557613372803L222,361.5557613372803L254.92893218813452,361.5557613372803Q262,361.5557613372803 262,354.4846935254148L262,227.18259048642602Q262,220.11152267456055 269.0710678118655,220.11152267456055L282,220.11152267456055L312,220.11152267456055" id="acct-arch-L_AD_RPC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 256.115966796875 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_AD_RPC_0" data-points="W3sieCI6MTg4LCJ5IjozNjEuNTU1NzYxMzM3MjgwM30seyJ4IjoyMjIsInkiOjM2MS41NTU3NjEzMzcyODAzfSx7IngiOjI2MiwieSI6MzYxLjU1NTc2MTMzNzI4MDN9LHsieCI6MjYyLCJ5IjoyMjAuMTExNTIyNjc0NTYwNTV9LHsieCI6MjgyLCJ5IjoyMjAuMTExNTIyNjc0NTYwNTV9LHsieCI6MzE2LCJ5IjoyMjAuMTExNTIyNjc0NTYwNTV9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M188,251.55576133728027L222,251.55576133728027L234.92893218813452,251.55576133728027Q242,251.55576133728027 242,244.4846935254148L242,215.18259048642602Q242,208.11152267456055 249.07106781186548,208.11152267456055L282,208.11152267456055L312,208.11152267456055" id="acct-arch-L_PE_RPC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 158.11593627929688 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_PE_RPC_0" data-points="W3sieCI6MTg4LCJ5IjoyNTEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjIyLCJ5IjoyNTEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjQyLCJ5IjoyNTEuNTU1NzYxMzM3MjgwMjd9LHsieCI6MjQyLCJ5IjoyMDguMTExNTIyNjc0NTYwNTV9LHsieCI6MjgyLCJ5IjoyMDguMTExNTIyNjc0NTYwNTV9LHsieCI6MzE2LCJ5IjoyMDguMTExNTIyNjc0NTYwNTV9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M468,202.11152267456055L490.9289321881345,202.11152267456055Q498,202.11152267456055 498,195.04045486269507L498,138.1454162615725Q498,131.07434844970703 505.0710678118655,131.07434844970703L529.3333333333334,131.07434844970703" id="acct-arch-L_RPC_DB_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 123.04220581054688 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RPC_DB_0" data-points="W3sieCI6NDY4LCJ5IjoyMDIuMTExNTIyNjc0NTYwNTV9LHsieCI6NDk4LCJ5IjoyMDIuMTExNTIyNjc0NTYwNTV9LHsieCI6NDk4LCJ5IjoxMzEuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NTMzLjMzMzMzMzMzMzMzMzQsInkiOjEzMS4wNzQzNDg0NDk3MDcwM31d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M468,214.11152267456055L490.9289321881345,214.11152267456055Q498,214.11152267456055 498,221.18259048642602L498,278.0776290875486Q498,285.14869689941406 505.0710678118655,285.14869689941406L524,285.14869689941406" id="acct-arch-L_RPC_REL_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 117.70892333984375 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RPC_REL_0" data-points="W3sieCI6NDY4LCJ5IjoyMTQuMTExNTIyNjc0NTYwNTV9LHsieCI6NDk4LCJ5IjoyMTQuMTExNTIyNjc0NTYwNTV9LHsieCI6NDk4LCJ5IjoyODUuMTQ4Njk2ODk5NDE0MDZ9LHsieCI6NTI4LCJ5IjoyODUuMTQ4Njk2ODk5NDE0MDZ9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M680,285.14869689941406L714,285.14869689941406L732.0371742248535,285.14869689941406Q734,285.14869689941406 734,287.11152267456055L734,287.11152267456055Q734,289.07434844970703 735.9628257751465,289.07434844970703L754,289.07434844970703L784,289.07434844970703" id="acct-arch-L_REL_MC_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 102.4466323852539 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_REL_MC_0" data-points="W3sieCI6NjgwLCJ5IjoyODUuMTQ4Njk2ODk5NDE0MDZ9LHsieCI6NzE0LCJ5IjoyODUuMTQ4Njk2ODk5NDE0MDZ9LHsieCI6NzM0LCJ5IjoyODUuMTQ4Njk2ODk5NDE0MDZ9LHsieCI6NzM0LCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NzU0LCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6Nzg4LCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M940,289.07434844970703L974,289.07434844970703L986.9289321881345,289.07434844970703Q994,289.07434844970703 994,282.00328063784156L994,244.6246915199547Q994,237.55362370808922 1001.0710678118655,237.55362370808922L1014,237.55362370808922L1104,237.55362370808922" id="acct-arch-L_MC_MG_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 206.19244384765625 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MC_MG_0" data-points="W3sieCI6OTQwLCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTc0LCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTk0LCJ5IjoyODkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTk0LCJ5IjoyMzcuNTUzNjIzNzA4MDg5MjJ9LHsieCI6MTAxNCwieSI6MjM3LjU1MzYyMzcwODA4OTIyfSx7IngiOjExMDgsInkiOjIzNy41NTM2MjM3MDgwODkyMn1d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M940,179.07434844970703L974,179.07434844970703L986.9289321881345,179.07434844970703Q994,179.07434844970703 994,186.1454162615725L994,221.68255589622373Q994,228.7536237080892 1001.0710678118655,228.7536237080892L1014,228.7536237080892L1104,228.7536237080892" id="acct-arch-L_QS_MG_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 204.35101318359375 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_QS_MG_0" data-points="W3sieCI6OTQwLCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTc0LCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTk0LCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6OTk0LCJ5IjoyMjguNzUzNjIzNzA4MDg5Mn0seyJ4IjoxMDE0LCJ5IjoyMjguNzUzNjIzNzA4MDg5Mn0seyJ4IjoxMTA4LCJ5IjoyMjguNzUzNjIzNzA4MDg5Mn1d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M788,179.07434844970703L754,179.07434844970703L741.0710678118655,179.07434844970703Q734,179.07434844970703 734,172.00328063784156L734,157.2368657448082Q734,150.16579793294272 726.9289321881345,150.16579793294272L714,150.16579793294272L681.3333333333334,150.16579793294272" id="acct-arch-L_QS_DB_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 126.24697875976562 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_QS_DB_0" data-points="W3sieCI6Nzg4LCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NzU0LCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NzM0LCJ5IjoxNzkuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NzM0LCJ5IjoxNTAuMTY1Nzk3OTMyOTQyNzJ9LHsieCI6NzE0LCJ5IjoxNTAuMTY1Nzk3OTMyOTQyNzJ9LHsieCI6Njc3LjMzMzMzMzMzMzMzMzQsInkiOjE1MC4xNjU3OTc5MzI5NDI3Mn1d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M1265.703125,228.75362370808918L1288.6320571881345,228.75362370808918Q1295.703125,228.75362370808918 1295.703125,221.6825558962237L1295.703125,186.93751729510117Q1295.703125,179.8664494832357 1302.7741928118655,179.8664494832357L1325.703125,179.8664494832357" id="acct-arch-L_MG_POOLS_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 99.55887603759766 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MG_POOLS_0" data-points="W3sieCI6MTI2NS43MDMxMjUsInkiOjIyOC43NTM2MjM3MDgwODkxOH0seyJ4IjoxMjk1LjcwMzEyNSwieSI6MjI4Ljc1MzYyMzcwODA4OTE4fSx7IngiOjEyOTUuNzAzMTI1LCJ5IjoxNzkuODY2NDQ5NDgzMjM1N30seyJ4IjoxMzI5LjcwMzEyNSwieSI6MTc5Ljg2NjQ0OTQ4MzIzNTd9XQ==" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M1473.703125,179.8664494832357L1701.703125,179.8664494832357" id="acct-arch-L_POOLS_SEL_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_POOLS_SEL_0" data-points="W3sieCI6MTQ3My43MDMxMjUsInkiOjE3OS44NjY0NDk0ODMyMzU3fSx7IngiOjE3MDUuNzAzMTI1LCJ5IjoxNzkuODY2NDQ5NDgzMjM1N31d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M1477.703125,384.9407979329427L1500.6320571881345,384.9407979329427Q1507.703125,384.9407979329427 1507.703125,377.8697301210772L1507.703125,353.85331522804387Q1507.703125,346.7822474161784 1514.7741928118655,346.7822474161784L1533.703125,346.7822474161784" id="acct-arch-L_UI2_QH_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 84.83027648925781 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_UI2_QH_0" data-points="W3sieCI6MTQ3Ny43MDMxMjUsInkiOjM4NC45NDA3OTc5MzI5NDI3fSx7IngiOjE1MDcuNzAzMTI1LCJ5IjozODQuOTQwNzk3OTMyOTQyN30seyJ4IjoxNTA3LjcwMzEyNSwieSI6MzQ2Ljc4MjI0NzQxNjE3ODR9LHsieCI6MTUzNy43MDMxMjUsInkiOjM0Ni43ODIyNDc0MTYxNzg0fV0=" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M1265.703125,237.5536237080892L1288.6320571881345,237.5536237080892Q1295.703125,237.5536237080892 1295.703125,244.62469151995467L1295.703125,279.3697301210772Q1295.703125,286.4407979329427 1302.7741928118655,286.4407979329427L1500.6320571881345,286.4407979329427Q1507.703125,286.4407979329427 1507.703125,293.5118657448082L1507.703125,317.52828063784153Q1507.703125,324.599348449707 1514.7741928118655,324.599348449707L1533.703125,324.599348449707" id="acct-arch-L_MG_QH_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MG_QH_0" data-points="W3sieCI6MTI2NS43MDMxMjUsInkiOjIzNy41NTM2MjM3MDgwODkyfSx7IngiOjEyOTUuNzAzMTI1LCJ5IjoyMzcuNTUzNjIzNzA4MDg5Mn0seyJ4IjoxMjk1LjcwMzEyNSwieSI6Mjg2LjQ0MDc5NzkzMjk0Mjd9LHsieCI6MTUwNy43MDMxMjUsInkiOjI4Ni40NDA3OTc5MzI5NDI3fSx7IngiOjE1MDcuNzAzMTI1LCJ5IjozMjQuNTk5MzQ4NDQ5NzA3fSx7IngiOjE1MzcuNzAzMTI1LCJ5IjozMjQuNTk5MzQ4NDQ5NzA3fV0=" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/><path d="M1108,135.1536237080892L1014,135.1536237080892L1001.0710678118655,135.15362370808919Q994,135.15362370808919 994,128.0825558962237L994,90.1454162615725Q994,83.07434844970703 986.9289321881345,83.07434844970703L864,83.07434844970703L741.0710678118655,83.07434844970703Q734,83.07434844970703 734,90.1454162615725L734,104.91183115460586Q734,111.98289896647134 726.9289321881345,111.98289896647134L714,111.98289896647134L681.3333333333334,111.98289896647135" id="acct-arch-L_COL_DB_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 492.9979553222656 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_COL_DB_0" data-points="W3sieCI6MTEwOCwieSI6MTM1LjE1MzYyMzcwODA4OTJ9LHsieCI6MTAxNCwieSI6MTM1LjE1MzYyMzcwODA4OTJ9LHsieCI6OTk0LCJ5IjoxMzUuMTUzNjIzNzA4MDg5MTl9LHsieCI6OTk0LCJ5Ijo4My4wNzQzNDg0NDk3MDcwM30seyJ4Ijo4NjQsInkiOjgzLjA3NDM0ODQ0OTcwNzAzfSx7IngiOjczNCwieSI6ODMuMDc0MzQ4NDQ5NzA3MDN9LHsieCI6NzM0LCJ5IjoxMTEuOTgyODk4OTY2NDcxMzR9LHsieCI6NzE0LCJ5IjoxMTEuOTgyODk4OTY2NDcxMzR9LHsieCI6Njc3LjMzMzMzMzMzMzMzMzQsInkiOjExMS45ODI4OTg5NjY0NzEzNX1d" data-look="neo" marker-end="url(#acct-arch_flowchart-v2-pointEnd-margin)"/></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(1609.703125, 179.3664494832357)"><g class="label" data-id="L_POOLS_SEL_0" transform="translate(-14.6875, -12)"><foreignObject width="29.375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>new</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(1401.703125, 285.9407979329427)"><g class="label" data-id="L_MG_QH_0" transform="translate(-62.5546875, -12)"><foreignObject width="125.109375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>new quotas route</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="acct-arch-flowchart-AP-0" data-look="neo" transform="translate(112, 141.55576133728027)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Accounts page</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-AD-1" data-look="neo" transform="translate(112, 361.5557613372803)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Account detail</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-PE-2" data-look="neo" transform="translate(112, 251.55576133728027)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>Pools and routing editor</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-RPC-3" data-look="neo" transform="translate(392, 208.11152267456055)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>accounts RPCs</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-DB-4" data-look="neo" transform="translate(605.3333333333334, 131.07434844970703)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,109.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-109.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -68.07434944237919)"/><g class="label" style="" transform="translate(-60, -26)"><rect/><foreignObject width="120" height="72"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>ledger, meters, account events, daily rollups</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-REL-5" data-look="neo" transform="translate(604, 285.14869689941406)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>proxy_control relay</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-MC-6" data-look="neo" transform="translate(864, 289.07434844970703)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>v8 management client</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-QS-7" data-look="neo" transform="translate(864, 179.07434844970703)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>quota sync</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-MG-8" data-look="neo" transform="translate(1186.8515625, 233.15362370808919)"><rect class="basic label-container" style="" x="-78.8515625" y="-24" width="157.703125" height="48"/><g class="label" style="" transform="translate(-62.8515625, -12)"><rect/><foreignObject width="125.703125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>/v8/management</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-SEL-9" data-look="neo" transform="translate(1815.4174118041992, 179.8664494832357)"><polygon points="33.714285714285715,0 185.71428571428572,0 219.42857142857144,-59 185.71428571428572,-118 33.714285714285715,-118 0,-59" class="label-container" transform="translate(-109.71428571428572,59)"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>account selection</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-POOLS-10" data-look="neo" transform="translate(1401.703125, 179.8664494832357)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,61.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-61.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -44.07434944237918)"/><g class="label" style="" transform="translate(-60, -2)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>client pools</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-UI2-11" data-look="neo" transform="translate(1401.703125, 384.9407979329427)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"/><g class="label" style="" transform="translate(-60, -24)"><rect/><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>usage-insights poller</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-QH-12" data-look="neo" transform="translate(1609.703125, 335.6907979329427)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,61.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-61.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -44.07434944237918)"/><g class="label" style="" transform="translate(-60, -2)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>quota history</p></span></div></foreignObject></g></g><g class="node default" id="acct-arch-flowchart-COL-13" data-look="neo" transform="translate(1184, 135.15362370808919)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"/><g class="label" style="" transform="translate(-60, -12)"><rect/><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>budget collector</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="acct-arch-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#FFFFFF"/></filter></defs><defs><filter id="acct-arch-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#FFFFFF"/></filter></defs><linearGradient id="acct-arch-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#cccccc" stop-opacity="1"/><stop offset="100%" stop-color="hsl(180, 0%, 18.3529411765%)" stop-opacity="1"/></linearGradient></svg>
+    <figcaption>Bob reads from its own tables and changes the proxy only through the relay. Quota history comes from the poller that already runs on the proxy host.</figcaption>
+  </figure>
+  <details class="mermaid-source">
+    <summary>Diagram source (mermaid)</summary>
+    <pre><code>flowchart LR
+  subgraph UI["Bob: web and phone"]
+    AP[Accounts page]
+    AD[Account detail]
+    PE[Pools and routing editor]
+  end
+  subgraph SRV["Bob server and gateway"]
+    RPC[accounts RPCs]
+    DB[(ledger, meters, account events, daily rollups)]
+    REL[proxy_control relay]
+  end
+  subgraph RUN["Runner host"]
+    MC[v8 management client]
+    QS[quota sync]
+  end
+  subgraph PX["Proxy host: CLIProxyAPI fork"]
+    MG["/v8/management"]
+    SEL{{account selection}}
+    POOLS[(client pools)]
+    UI2[usage-insights poller]
+    QH[(quota history)]
+    COL[budget collector]
+  end
+  AP --> RPC
+  AD --> RPC
+  PE --> RPC
+  RPC --> DB
+  RPC --> REL
+  REL --> MC
+  MC --> MG
+  QS --> MG
+  QS --> DB
+  MG --> POOLS
+  POOLS -. new .-> SEL
+  UI2 --> QH
+  MG -. new quotas route .-> QH
+  COL --> DB</code></pre>
+  </details>
+
+  <h2>What you'll see</h2>
+  <p>This builds on Bob's existing <code>/providers/[provider]</code> page instead of adding a second one. The provider page gains an account grid like the mock below, and each card opens a full page for that account.</p>
+  <div class="mock" aria-label="Mock of the Claude provider page">
+    <div class="mock-bar">
+      <b>Claude · 2 accounts</b>
+      <div class="chips"><span class="chip on">24h</span><span class="chip">7d</span><span class="chip">30d</span><span class="chip">90d</span></div>
+      <span>Routing: round-robin · affinity on · 1 in flight</span>
+    </div>
+    <div class="accts">
+      <div class="acct">
+        <h4><span class="dot"></span> Claude A <span class="chip on">Bob</span></h4>
+        <div class="sub">Max 20x · token renews in 6h · checked 2 min ago</div>
+        <div class="meter"><div class="lbl"><span>Week</span><span>58% · resets Tue 09:00</span></div><div class="track"><div class="fill mid" style="width:58%"></div></div></div>
+        <div class="meter"><div class="lbl"><span>Fable week</span><span>31%</span></div><div class="track"><div class="fill" style="width:31%"></div></div></div>
+        <div class="meter"><div class="lbl"><span>5 hours</span><span>12% · from headers</span></div><div class="track"><div class="fill" style="width:12%"></div></div></div>
+        <div class="kv"><div><b>214</b><span>Requests</span></div><div><b>0.9%</b><span>Failed</span></div><div><b>7.8s</b><span>p95</span></div></div>
+        <div class="spark"><i style="height:20%"></i><i style="height:35%"></i><i class="b" style="height:60%"></i><i class="b" style="height:80%"></i><i style="height:40%"></i><i class="b" style="height:95%"></i><i style="height:30%"></i><i style="height:15%"></i><i class="b" style="height:50%"></i><i style="height:25%"></i><i class="b" style="height:70%"></i><i style="height:45%"></i></div>
+      </div>
+      <div class="acct">
+        <h4><span class="dot cool"></span> Claude B <span class="chip on">You</span></h4>
+        <div class="sub">Max 5x · cooling 12 min (429) · checked 2 min ago</div>
+        <div class="meter"><div class="lbl"><span>Week</span><span>91% · resets Fri 17:00</span></div><div class="track"><div class="fill hi" style="width:91%"></div></div></div>
+        <div class="meter"><div class="lbl"><span>Fable week</span><span>64%</span></div><div class="track"><div class="fill mid" style="width:64%"></div></div></div>
+        <div class="meter"><div class="lbl"><span>5 hours</span><span>100% · lifts 14:20</span></div><div class="track"><div class="fill hi" style="width:100%"></div></div></div>
+        <div class="kv"><div><b>486</b><span>Requests</span></div><div><b>4.1%</b><span>Failed</span></div><div><b>9.2s</b><span>p95</span></div></div>
+        <div class="spark"><i style="height:50%"></i><i style="height:65%"></i><i style="height:80%"></i><i style="height:90%"></i><i style="height:70%"></i><i style="height:85%"></i><i style="height:95%"></i><i style="height:60%"></i><i style="height:40%"></i><i style="height:75%"></i><i style="height:88%"></i><i style="height:55%"></i></div>
+      </div>
+    </div>
+  </div>
+  <p>The pools editor is a grid of accounts and callers. It warns before you save a grid that leaves a caller with no account for a provider.</p>
+  <table class="matrix">
+    <thead><tr><th>Account</th><th>Bob runs</th><th>Bob server-side</th><th>Everyone else</th></tr></thead>
+    <tbody>
+      <tr><td>Claude A</td><td class="yes">✓</td><td class="yes">✓</td><td class="no">–</td></tr>
+      <tr><td>Claude B</td><td class="no">–</td><td class="no">–</td><td class="yes">✓</td></tr>
+      <tr><td>Codex A</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>Codex B</td><td class="yes">✓</td><td class="no">–</td><td class="yes">✓</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Goals &amp; Non-goals</h2>
+  <div class="goals">
+    <div class="card">
+      <h3>Goals</h3>
+      <ul>
+        <li>A page for every account: identity and plan, every quota window with its history, usage by model and caller over 24h, 7d, 30d or 90d, failures, latency, cooldowns, token lifecycle, and a timeline of everything that happened to it.</li>
+        <li>Quota that is at most 5 minutes old for every account, idle or not, from the poller that already runs, plus the 7 weeks it has recorded.</li>
+        <li>Account pools per caller, enforced by the proxy, editable in Bob, and respected by the governor.</li>
+        <li>Every per-account control in Bob: priority, weight, excluded models, cooling, routing strategy, session affinity, cooldowns, Codex reset credits, and the existing sign-in and repair actions.</li>
+        <li>The phone on par with the web for viewing and for the controls you'd use away from a desk.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Non-goals</h3>
+      <ul>
+        <li>Editing global proxy config, client API keys or plugins from Bob. Those stay in the proxy's own UI.</li>
+        <li>New quota probes from Bob. Bob reads the existing poller instead of adding load on the vendors' usage endpoints.</li>
+        <li>Downloading credential files. Bob never calls <code>/credentials/download</code>, which returns tokens.</li>
+        <li>Calling arbitrary URLs through <code>/requests/api-call</code>. Bob uses only fixed endpoints written into the runner.</li>
+        <li>Moving the management key off the runner host.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Milestones</h2>
+  <ul class="timeline">
+    <li class="done"><b>Phase 0: Baseline</b><br>Surveyed 2026-12-20: what Bob shows, what the proxy offers, what production runs.</li>
+    <li class="done"><b>Phase 1: Fork — pools, routing fields, quota history by account</b><br>Four small patches in the fork, staged and then deployed.</li>
+    <li class="done"><b>Phase 2: Bob data layer</b><br>Keep everything the proxy sends, import quota history, record account events, add latency and retention.</li>
+    <li class="done"><b>Phase 3: Web dashboards</b><br>Provider pages and account pages.</li>
+    <li class="done"><b>Phase 4: Web controls</b><br>Pools, routing, cooldowns, credits and an audit trail.</li>
+    <li class="done"><b>Phase 5: Phone and alerts</b><br>Phone parity, plus pushes for quota, expiry and empty pools.</li>
+    <li><b>Phase 6: Certify</b><br>Live pool split, receipts, and the phone steps carried over from the last plan.</li>
+  </ul>
+
+  <h2>Phase 0: Baseline <span class="badge done">Done</span></h2>
+  <p>Read from Bob, the fork, and production on 2026-12-20. Later phases cite these facts instead of re-checking them.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>List what Bob shows today. Nodes panel: status and actions. <code>/budget</code>: one ring per account and the week river. Run detail: served-by on the web only. The phone has no chart, models, logs or served-by.</td><td><code>proxy-panel.tsx</code>, <code>budget/page.tsx</code>, <code>run-proxy-usage.tsx</code>, <code>ProxyCard.tsx</code>, <code>RunRecordView.tsx:70</code></td><td>Code read.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>List what Bob drops: the 10-minute <code>recent_requests</code> series, lifetime success and failure counts, every cooldown but one, token expiry, refresh errors, plan fields, per-model meter samples, and session meters first and last.</td><td><code>packages/bob/src/ws/src/proxy-health.ts:100-129</code>, <code>budget-store.ts:337</code></td><td>Code read.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>List what the proxy can change at runtime:
+        <ul>
+          <li><code>PATCH /credentials/fields</code> sets priority, weight, note, excluded models, cooling, prefix, proxy and retries.</li>
+          <li><code>/config/*</code> sets the routing strategy and session affinity, with ETag protection.</li>
+          <li><code>DELETE /routing/session-affinity</code> releases bindings.</li>
+          <li>Codex reset credits can be listed and redeemed through <code>/requests/api-call</code>.</li>
+        </ul></td><td>fork <code>server_management_v8.go</code>, <code>sdk/auth/credential_patch.go:35-117</code>, <code>config_v8.go</code></td><td>Code read.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Confirm the proxy knows the caller when it picks an account:
+        <ul>
+          <li>the auth middleware resolves the client key for every request;</li>
+          <li>usage records already carry that key;</li>
+          <li>account selection does not look at the key yet.</li>
+        </ul></td><td>fork <code>internal/api/server_middleware.go:523</code>, <code>helps/usage_helpers.go:840</code>, <code>sdk/cliproxy/auth/selector.go:898-1194</code></td><td>Code read.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Read production:
+        <ul>
+          <li>6 accounts: Claude ×2, Codex ×2, Kimi, xAI.</li>
+          <li>No priority or weight is set, and the strategy is the round-robin default.</li>
+          <li>3 accounts carry a prefix, but <code>force-model-prefix</code> is off, so the prefixes reserve nothing.</li>
+          <li>6 client keys.</li>
+        </ul></td><td>proxy config and credential files, read for field names and flags only</td><td>Read 2026-12-20; no secret values printed.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Read the quota poller. It runs every 5 minutes and has stored 83,673 observations since 2026-10-28:
+        <ul>
+          <li>Claude: weekly, Fable weekly and extra usage;</li>
+          <li>Codex: weekly;</li>
+          <li>xAI: credits;</li>
+          <li>Kimi: nothing.</li>
+        </ul>
+        Claude's 5-hour window stopped appearing on 2026-10-30, so it comes only from response headers. Accounts are stored as hashes, not account indexes.</td><td>fork <code>tools/usage_insights/{collect,store,normalize}.py</code></td><td>Every probe reports ok, and the latest observation was 2 minutes old.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 1: Fork — pools, routing fields, quota history by account <span class="badge fork">Fork</span> <span class="badge done">Done</span></h2>
+  <p>Four small patches in the CLIProxyAPI fork. They're staged on a spare port first and then deployed, and the staging copy is torn down afterwards as <code>FORK.md</code> requires. Nothing in Bob depends on them until Phase 2, and each patch is additive.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><b>Client pools.</b> A new config block <code>routing.client-pools</code> names each caller by the SHA-256 fingerprint of its client key, never the key itself, and lists the account indexes it may use per provider, plus a fallback of <code>any</code> or <code>deny</code>. Callers it doesn't list keep using every account. Selection filters the candidates before priority tiers and session affinity. A session bound to an account that leaves the pool rebinds.</td><td><code>internal/config/config_types.go</code>, <code>server_middleware.go</code> (key fingerprint into the request metadata), <code>sdk/cliproxy/auth/selector.go</code></td><td>Unit tests for round-robin, weighted, fill-first and affinity, each with and without pools; an empty pool with each fallback; and an unknown caller.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Pools API.</b> <code>GET</code> and <code>PUT /v8/management/routing/client-pools</code>, with ETag and If-Match. A PUT is validated: unknown account indexes and unknown fingerprints are refused.</td><td><code>server_management_v8.go</code>, new <code>handlers/management/client_pools.go</code></td><td>Handler tests; a stale ETag gets 412.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Routing fields without tokens.</b> <code>GET /credentials</code> also emits <code>prefix</code>, <code>excluded_models</code>, <code>disable_cooling</code>, whether a proxy URL is set (not the URL), header names (not values) and per-credential in-flight counts. Today these come only from the download route, which returns tokens.</td><td><code>handlers/management/auth_files.go</code>, the in-flight tracker</td><td>Contract test: the new fields are present, and no token field ever appears.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Quota history by account index.</b>
+        <ul>
+          <li>The poller records which account index each hash belongs to, in the same pass that reads the credential list.</li>
+          <li>New route <code>GET /v8/management/usage-insights/quotas?since=&amp;auth_index=</code> returns observations keyed by account index; <code>/usage-insights/credits</code> does the same for credits.</li>
+          <li>Add the Kimi usage probe, whose endpoint the fork UI already knows.</li>
+        </ul></td><td><code>tools/usage_insights/{collect,store,server}.py</code>, <code>internal/api/server_usage_insights.go</code></td><td>Python tests for the mapping; a route test with paging; Kimi observations appear within one poll.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Extend the producer-side contract test with every field Bob will read: pools, the new credential fields, quotas, credits, and in-flight by account.</td><td>fork test package</td><td>Fails when a field is renamed or dropped.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Stage, deploy and tear down. Keep the previous image for rollback, then verify inference, the budget collector, and that pools stay inactive until configured.</td><td>fork installer, <code>FORK.md</code></td><td>Receipt in this plan. The staging container and its credential copies are gone afterwards.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout ok">
+    <p><b>Receipt, 2026-12-21.</b> The fork change merged (main <code>a0859725</code>). The image was staged first on a copy of production, with the 15-minute Kimi credentials left out; every staging check passed, and the staging container and its credential copies were removed. It went live at 03:12Z, healthy after 1 second, and the production verify passed 21 of 21 checks. The previous image and a rollback script sit beside the backup.</p>
+    <p>Live readings: no pools configured (so routing is unchanged) and the pools document carries an ETag; 6 client keys are known by fingerprint; every credential carries the new routing fields and none carries a token field; 117 quota observations in the last hour with none unmapped, and paging reaches back to 2026-10-28; 12 reset credits listed.</p>
+    <p>Open: the Kimi probe answers <code>ok</code> but yields no quota windows.</p>
+  </div>
+  <details>
+    <summary>Why pools in the proxy and not prefixes</summary>
+    <p>The proxy can already reserve accounts with <code>prefix</code> and <code>force-model-prefix</code>, but only if callers ask for models like <code>bob/claude-…</code>. Claude Code and Codex use model names to switch features on, so a prefix risks breaking them. Pools key off the client key the caller already sends, so the CLIs don't change at all.</p>
+    <p>Pools are stored by key fingerprint, so the raw keys never land in a second place. Bob already knows its own keys from <code>BOB_BUDGET_BOB_API_KEYS</code> and the runner env, and computes the same fingerprints.</p>
+  </details>
+
+  <h2>Phase 2: Bob data layer <span class="badge done">Done</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Add the new management calls to the runner client:
+        <ul>
+          <li>credential fields;</li>
+          <li>credential models;</li>
+          <li>client pools, read and write;</li>
+          <li>routing strategy and session affinity, read and write through an allowlist of <code>/config</code> paths;</li>
+          <li>session-affinity release;</li>
+          <li>quota and credit history;</li>
+          <li>Codex reset credits, list and redeem, through two fixed <code>api-call</code> endpoints.</li>
+        </ul>
+        Then add the matching <code>ProxyControlAction</code> values.</td><td><code>apps/ooda-runner/src/proxy-management.ts</code>, <code>proxy-control.ts</code>, <code>packages/bob/src/ws/src/protocol.ts</code>, <code>packages/bob/src/api/src/handlers/proxyControl.ts</code></td><td>Runner tests on recorded responses. Unknown actions, config paths outside the allowlist and api-call URLs outside the fixed set are refused.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Stop dropping data in the snapshot. Keep:
+        <ul>
+          <li>the 10-minute request buckets;</li>
+          <li>lifetime success and failure counts;</li>
+          <li>every cooldown, with scope, model, backoff and HTTP status;</li>
+          <li>token expiry, next refresh, refresh errors and renewal state;</li>
+          <li>plan, tier and subscription dates;</li>
+          <li>routing fields and pool membership;</li>
+          <li>in-flight requests per account.</li>
+        </ul></td><td><code>packages/bob/src/ws/src/proxy-health.ts</code>, <code>protocol.ts</code></td><td>Model tests from a recorded credential list.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Migration 0048:
+        <ul>
+          <li><code>budget_account_events</code>: status changes, cooldowns, refreshes, refresh failures, sign-ins and every control action, with who made it.</li>
+          <li>A <code>source</code> column on <code>budget_meter_samples</code>: header or poller.</li>
+          <li>A latency sum and fixed-bucket histogram on <code>budget_usage_ledger</code>.</li>
+          <li>A <code>server</code> source value next to <code>bob</code> and <code>interactive</code>.</li>
+          <li><code>budget_usage_daily</code> for rollups.</li>
+        </ul></td><td><code>packages/bob/src/db/drizzle/0048_*.sql</code>, <code>budget-schema.ts</code></td><td>Applied through the production guard; additive only.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Quota sync. The runner pulls new observations every 5 minutes and imports the history since 2026-10-28 once. They become meter samples with source = poller. The governor uses whichever sample is newer, from headers or the poller.</td><td>new <code>apps/ooda-runner/src/budget/quota-sync.ts</code>, <code>budget-governor.ts</code></td><td>Sync test with paging and restart. Idle accounts' meters stay under 10 minutes old.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Record account events. The gateway compares each snapshot with the last one and writes transitions. Control actions write their audit row there too.</td><td><code>apps/bob-ws-gateway/src/relay.ts</code>, <code>budget-store.ts</code></td><td>One event per change, none on a repeat heartbeat.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Latency and caller. The collector adds latency from the usage queue, which already carries <code>latency_ms</code>, and marks the server-side inference key as <code>server</code>.</td><td><code>apps/ooda-runner/src/budget/collector.ts</code>, <code>usage-ledger.ts</code></td><td>Ledger test with three keys and known latencies.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Retention. Roll hourly rows into daily rows after 90 days, then delete the hourly rows. Raw meter samples are kept for 90 days. Daily rows are kept for good.</td><td>new scheduled job in the Worker</td><td>Rollup totals equal the hourly totals.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Account RPCs, all owner-only:
+        <ul>
+          <li><code>accounts.list</code> and <code>accounts.detail(authIndex, range)</code>;</li>
+          <li><code>accounts.usage(range, by: model | caller | hour | day)</code>;</li>
+          <li><code>accounts.events</code> and <code>accounts.quotaHistory</code>;</li>
+          <li><code>accounts.topRuns</code>: the runs this account served.</li>
+        </ul></td><td><code>packages/bob/src/api/src/handlers/accounts.ts</code>, <code>operations.ts</code></td><td>Handler tests; a non-owner is refused.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout info">
+    <p><b>Receipt, 2026-12-21.</b> Merged as <code>a01eaeac</code> (PR #385). Migration 0048 is applied through the production guard. The first attempt rolled back cleanly: eight budget tables were owned by the database superuser instead of the app role. Ownership was moved, under a lock timeout because the nightly backup holds locks, and the migration then applied.</p>
+    <ul>
+      <li>Worker: <code>a01eaeac</code> is active and health returns 200.</li>
+      <li>Gateway: released at <code>a01eaeac</code>; health is ok and the writer is healthy. It has recorded 75 account events.</li>
+      <li>Budget collector: released at <code>a01eaeac</code>; ledger rows written since the restart carry latency.</li>
+      <li>Runner (management actions, caller fingerprints, quota sync): released at <code>a01eaeac</code> once no agent run was in progress; 400 tests passed on the host. The first quota sync imported the history: 81,208 readings since 2026-10-29, matching the poller's own store day by day.</li>
+    </ul>
+    <p>Incident: the forge's auto-merge merged #385 on green CI while it was closed and on hold for the migration, so the new Worker ran on the old schema for about 9 minutes. Schema changes now ship before their PR is opened.</p>
+  </div>
+
+  <h2>Phase 3: Web dashboards <span class="badge done">Done</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><b>Providers index</b> at <code>/providers</code>. One row per provider:
+        <ul>
+          <li>ready, cooling and error counts;</li>
+          <li>capacity left across accounts;</li>
+          <li>the next reset;</li>
+          <li>in flight;</li>
+          <li>who is using it: Bob, server-side or you.</li>
+        </ul></td><td>new <code>apps/bob/src/app/(dashboard)/providers/page.tsx</code></td><td>View-model tests from fixtures.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Provider page</b> at <code>/providers/[provider]</code>, extending the page that's already there. It adds:
+        <ul>
+          <li>the account grid from the mock;</li>
+          <li>a range picker for 24h, 7d, 30d and 90d;</li>
+          <li>a reset timeline for the next 7 days;</li>
+          <li>a chart comparing accounts' weekly use.</li>
+        </ul>
+        The runs list it already has stays.</td><td><code>providers/[provider]/page.tsx</code>, new <code>components/accounts/*</code></td><td>View-model tests; renders with no data, one account and many.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Account page</b> at <code>/providers/[provider]/accounts/[authIndex]</code>:
+        <ul>
+          <li>identity, with masked email, plan, tier and subscription dates;</li>
+          <li>every quota window with history, plus a week-over-week comparison;</li>
+          <li>usage by model and by caller;</li>
+          <li>a token breakdown: input, output, cache read and write, reasoning;</li>
+          <li>failures and p50 and p95 latency;</li>
+          <li>cooldowns and the token lifecycle;</li>
+          <li>an event timeline;</li>
+          <li>the runs it served;</li>
+          <li>the models it can serve.</li>
+        </ul></td><td>new <code>providers/[provider]/accounts/[authIndex]/page.tsx</code></td><td>View-model tests; no email or token in rendered output (test).</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Link the existing views into the new pages:
+        <ul>
+          <li>Nodes account rows and <code>/budget</code> rings open the account page;</li>
+          <li>run-detail "Served by" links to the account;</li>
+          <li>the sidebar strip opens the providers index.</li>
+        </ul></td><td><code>proxy-panel.tsx</code>, <code>budget-gauge.tsx</code>, <code>run-proxy-usage.tsx</code>, <code>sidebar-nav-model.ts</code></td><td>Link tests.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Show the governor's view on each account page: its slots, reserve and landing target, and why it is or isn't spending there.</td><td><code>budget-state.ts</code>, account page</td><td>View-model tests.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Phase 4: Web controls <span class="badge done">Done</span></h2>
+  <p>Every control goes through the relay. Each one is owner-only, writes an account event, and has a one-click revert to the value before.</p>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><b>Pools editor.</b> An accounts × callers grid with three callers: Bob runs, Bob server-side, and everyone else. Before saving it shows the effect, for example "Bob on Claude: 1 account, 42% of the week left", and it warns about an empty pool. The fallback defaults to <code>any</code>.</td><td>new <code>components/accounts/pools-editor.tsx</code></td><td>Model tests for warnings and fallbacks; a stale ETag reloads instead of overwriting.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>One switch, one meaning.</b> Turning an account off for Bob in the governor also takes it out of Bob's pools, and the reverse. Per-account governor overrides get an editor: enabled, reserve, 5-hour ceiling and landing target. They exist in policy today but nothing can edit them.</td><td><code>budget-levers.tsx</code>, <code>budget-governor.ts</code>, <code>handlers/budget</code></td><td>Policy tests: both stay in sync, including after an edit made in the proxy UI.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Routing card</b> on the account page: priority, weight, note, excluded models chosen from the models it can serve, and a cooling switch.</td><td>account page, <code>components/accounts/routing-card.tsx</code></td><td>Model tests; values read back after save.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Proxy-wide routing</b> on the providers index: strategy (round-robin, weighted or fill-first) and session affinity with its time-to-live, each with a plain explanation. Saving needs a typed confirmation because it affects all traffic.</td><td>providers index</td><td>Model tests; config written through If-Match only.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Cooldowns and bindings.</b> Clear one cooldown or all of an account's cooldowns, and release an account's session bindings.</td><td>account page</td><td>Runner tests on recorded responses.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Codex reset credits.</b> List them with expiry and redeem one behind a confirmation.</td><td>account page, runner fixed endpoints</td><td>Recorded-response tests; a live redeem only during certification, with your go-ahead.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Move the existing actions here as well: sign in again, verify, refresh, enable or disable, and remove. Nodes keeps quick links to them.</td><td>account page, <code>proxy-panel.tsx</code></td><td>Existing tests still pass.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td><b>Audit trail.</b> One list of who changed what on which account, from <code>budget_account_events</code> and <code>budget_policy_changes</code>.</td><td>providers index, account page</td><td>Model tests.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout info">
+    <p><b>Receipt, 2026-12-21.</b> Phases 3 and 4 merged as PR #386 and went live with the Worker at 16:26Z; the new pages answer behind sign-in. A correctness review found 9 issues and all are fixed with tests, among them credit statuses read as whole words, per-account reverts that undo only the keys they touched, and half-applied saves reported instead of dropped. Certifying against the live proxy then found one more: with every proxy-wide routing field at its default, Bob had no ETag and could not write the first setting. Fixed in #387.</p>
+    <p>Known gaps: the governor does not read pools yet; cooldowns clear all at once; pool edits have no audit revert; a redeem spends whichever credit Codex picks.</p>
+  </div>
+
+  <h2>Phase 5: Phone and alerts <span class="badge done">Done</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Providers and account screens on the phone. They show the same data as the web, with a 24-hour and a weekly chart.</td><td><code>apps/mobile-bob/src/features/accounts/*</code>, navigation</td><td>Model tests, then a run on a fleet simulator.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Phone controls: pool toggles per account, priority and weight, cooldowns, credits, and the existing sign-in and repair actions. Strategy changes stay web-only.</td><td>same, <code>ProxyCard.tsx</code></td><td>Model tests.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>"Served by" on the phone's run detail, which is missing today.</td><td><code>apps/mobile-bob/.../RunRecordView.tsx</code></td><td>Model test.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>New pushes, each sent once per state change and each with a preference:
+        <ul>
+          <li>an account crosses 80% or 95% of a weekly window;</li>
+          <li>a token expires within 24 hours without a refresh;</li>
+          <li>a refresh fails;</li>
+          <li>a caller's pool is empty or exhausted for a provider.</li>
+        </ul></td><td>notification preferences, enum migration, push gate</td><td>Preference tests; once per state change.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout info">
+    <p><b>Alerts: done, 2026-12-21.</b> PR #387, merged as <code>fbdb78ac</code>. Migration 0049 (four notification enum values, additive) went through the production guard before the PR opened. The gateway (<code>ws-gateway-ALERTS-fbdb78ace2be</code>) and the runner (<code>ALERTS-fbdb78ace2be</code>, adds the pools summary) are released, and the old releases are kept for rollback.</p>
+    <ul>
+      <li>Quota 80% and 95%, a token expiring within a day without a renewal, and a failed refresh push from the account-history events the gateway writes. Each is once per change and survives restarts. The first heartbeat after the deploy recorded baselines and pushed nothing.</li>
+      <li>The live proxy never sends <code>next_refresh_after</code>, so expiry keys on renewal state and on Bob having seen the token a day ahead. Claude, Kimi and Grok tokens, which last hours, never push.</li>
+      <li>A pool without a usable account pushes once per episode, and says whether its requests fall back or fail.</li>
+      <li>A review before pushing found five duplicate-push paths, all fixed with tests.</li>
+    </ul>
+    <p><b>Phone: merged.</b> PR #388, merged as <code>5818062c</code>; its web side went live with the Worker at 18:08Z. It moves the view-models into <code>@bob/ws/accounts</code> and adds the three screens with owner controls and "Served by". Review found 8 issues; 7 are fixed, and one is noted as a gap: each screen opens its own gateway socket. The device check did not run: see Phase 6.</p>
+  </div>
+
+  <h2>Phase 6: Certify <span class="badge draft">In progress</span></h2>
+  <table>
+    <thead><tr><th>Task</th><th>Files</th><th>Verification</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><b>Live pool split.</b> Put Bob runs on one Claude account and everyone else on the other. Run Bob Claude work and use Claude locally. Then set the pools back.</td><td>none</td><td>The ledger shows Bob tokens only on Bob's account and interactive tokens only on the other. Receipt recorded.</td><td><span class="badge done">Done</span></td></tr>
+      <tr><td>Check priority and weight live on Codex. Requests should follow the setting within one round.</td><td>none</td><td>Ledger split matches the setting.</td><td><span class="badge done">Done (on Claude)</span></td></tr>
+      <tr><td>Carry over the open phone steps from the last plan: Codex and Grok runs, and disabling an account on the web while watching the phone. Add a pool toggle on the phone.</td><td>none</td><td>Receipt recorded.</td><td><span class="badge blocked">Blocked</span></td></tr>
+      <tr><td>Confirm the quota import and freshness. 7 weeks of history should appear on each account page, and idle accounts should stay fresh.</td><td>none</td><td>Spot check against the poller's own report.</td><td><span class="badge done">Done</span></td></tr>
+    </tbody>
+  </table>
+  <div class="callout ok">
+    <p><b>Receipts, 2026-12-21.</b></p>
+    <ul>
+      <li><b>Quota import.</b> On 2026-12-01 the poller and Bob hold the same counts: Claude 816/816, Codex 576/576. Grok's rows that day carry no percentage, so none are imported. Overall, 85,869 poller rows minus 4,652 without a percentage gives 81,217, against Bob's 81,208. At 17:35Z every Claude, Codex and Grok account's latest poller reading was 5 minutes old, idle or not. Kimi has none: its probe answers but returns no windows (open).</li>
+      <li><b>Live pool split, 16:49:53 to 16:55:26Z.</b> Bob runs went to Claude account <code>c2aab880…</code> and everyone else to <code>f722b8b1…</code>, both with fallback <code>any</code>. Bob's side was stood in for by 10 tiny requests sent with the runner's own key on the proxy host; all 10 landed on <code>c2aab880…</code>.
+        <ul>
+          <li>Interactive Claude use put 44 requests on <code>f722b8b1…</code> and 2 on <code>c2aab880…</code>. Those 2 fall in the 13 seconds between the first snapshot and the split.</li>
+          <li>The proxy's own counters agree: 40 restricted interactive requests and 0 fallbacks.</li>
+          <li>The pools were then set back to none.</li>
+        </ul>
+      </li>
+      <li><b>Priority.</b> Codex could not show a shift: one of its two accounts is in error, so all Codex traffic was already on the other. On Claude, priority 10 on <code>f722b8b1…</code> took 7 of the next 8 requests within three minutes. The eighth had most likely started before the change, since the ledger records a request when it completes. Both priorities are back at the default.</li>
+      <li><b>Weight</b> applies only under the <code>weighted</code> strategy. The proxy runs round-robin (the default), and the proxy-wide strategy was not changed for this test.</li>
+      <li><b>Found while certifying.</b> With every proxy-wide routing field at its default, the field reads answer 404 without an ETag, so Bob could not write the first setting. Fixed in #387: the runner reads the ETag from the routing section.</li>
+    </ul>
+    <p><b>Blocked: the phone steps.</b> Four Preflight <code>simulator_test</code> runs of the merged phone code failed on the farm, never on the code:</p>
+    <ul>
+      <li>one with <code>runner_job_lease_expired</code>;</li>
+      <li>one with a timeout acquiring a SimLock device;</li>
+      <li>two with <code>simlock lease renew … signal: killed</code>, the last at moderate load.</li>
+    </ul>
+    <p>A fleet iPhone leased directly comes up fine, but Preflight hands back no app to install on it, and building locally is off-limits on the shared farm host. These steps wait for the farm's simulator leasing to be fixed. They then need an owner to sign in on the simulator, which only the owner can do.</p>
+  </div>
+
+  <h2>Risks &amp; Mitigations</h2>
+  <table>
+    <thead><tr><th>Risk</th><th>Severity</th><th>Mitigation</th></tr></thead>
+    <tbody>
+      <tr><td>A pool leaves a caller with no usable account, and Bob runs or your own use start failing.</td><td><span class="badge high">High</span></td><td>The fallback defaults to <code>any</code>, and the editor warns before saving. The governor treats an empty pool as zero slots and says why. A push fires on an empty pool, and every change has a one-click revert.</td></tr>
+      <tr><td>A routing strategy change surprises interactive use.</td><td><span class="badge risk">Medium</span></td><td>It's web-only and needs a typed confirmation. It's audited with a revert, and the explanation shows on the control.</td></tr>
+      <tr><td>Bob and the proxy's own UI edit the same config at once.</td><td><span class="badge risk">Medium</span></td><td>Every write carries If-Match. On 412 Bob reloads and shows what changed. Writes are limited to allowlisted paths.</td></tr>
+      <tr><td>Tokens leak through a management route.</td><td><span class="badge high">High</span></td><td>Bob never calls <code>/credentials/download</code>; a guard test fails if the path shows up in Bob's source, like the v0 guard. The fork emits routing fields without tokens, and a contract test asserts that.</td></tr>
+      <tr><td><code>/requests/api-call</code> can send an account's token anywhere.</td><td><span class="badge high">High</span></td><td>The runner holds the only two URLs it will call, written into its code. The relay accepts an action name, never a URL.</td></tr>
+      <tr><td>The quota import maps a hash to the wrong account.</td><td><span class="badge risk">Medium</span></td><td>The mapping is written in the same pass that reads the credential list. Bob shows "unmapped" rather than guessing. Tests cover duplicate emails.</td></tr>
+      <tr><td>Budget tables grow without bound; nothing deletes rows today.</td><td><span class="badge risk">Medium</span></td><td>Daily rollups and 90-day retention for hourly rows and raw samples.</td></tr>
+      <tr><td>The fork patches drift from upstream.</td><td><span class="badge risk">Medium</span></td><td>Each patch is small and additive. The contract test gates every fork build, with a monthly rebase as before.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Verification</h2>
+  <ul>
+    <li><b>Automated:</b> <code>pnpm typecheck</code> and <code>pnpm test</code> in <code>apps/ooda-runner</code>, <code>apps/bob-ws-gateway</code>, <code>packages/bob/src/ws</code>, <code>packages/bob/src/api</code>, <code>apps/bob</code> and <code>apps/mobile-bob</code>. Then <code>pnpm exec turbo run test --concurrency=1 -- --no-file-parallelism</code>.</li>
+    <li><b>Fork:</b> <code>go test ./...</code>, the Python tests in <code>tools/usage_insights</code>, and the contract test.</li>
+    <li><b>Guards:</b> the v8-only test, a new no-download and no-free-URL test, and the product-boundary test.</li>
+    <li><b>Live:</b> the Phase 1 and Phase 6 receipts are recorded here with timestamps, and with no secret values or host names.</li>
+  </ul>
+
+  <h2>Decisions (2026-12-20)</h2>
+  <div class="callout ok">
+    You accepted the recommended defaults on 2026-12-20:
+    <ul>
+      <li><b>Callers:</b> three pools for now: Bob runs, Bob server-side inference, and everyone else. A new key can get its own pool later without code changes.</li>
+      <li><b>Empty pool:</b> spill onto any account (<code>any</code>) by default, with a push. <code>deny</code> stays available per pool for an account that must stay untouched.</li>
+      <li><b>Retention:</b> hourly rows and raw meter samples are kept for 90 days, and daily rollups forever.</li>
+      <li><b>Codex reset credits:</b> redeemed by hand only, behind a confirmation. Bob never redeems one on its own.</li>
+    </ul>
+  </div>
+  <div class="callout info">
+    <strong>Contract.</strong> The fields both sides build against are fixed in <code>docs/plans/2026-12-20-provider-accounts-contract.txt</code>: pool config and semantics, the pools API, the token-free credential fields, and the quota and credit history routes. A field changes there first.
+  </div>
+</main>
+</body>
+</html>

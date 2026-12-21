@@ -1,0 +1,178 @@
+Provider accounts: CLIProxyAPI fork <-> Bob contract (v1, 2026-12-20)
+=====================================================================
+
+Companion to the plan https://lql24o6xy3ak.postplan.dev
+(docs/plans/2026-12-20-provider-accounts-dashboards.html). Both sides build
+against this file. Any change to a field name or shape is made here first.
+
+Decisions (2026-12-20, owner accepted the recommended defaults)
+  - Three callers: Bob runs, Bob server-side inference, everyone else.
+  - An exhausted/empty pool falls back to `any` by default, with a push.
+    `deny` is available per pool.
+  - Retention: hourly ledger rows and raw meter samples 90 days; daily
+    rollups kept for good.
+  - Codex reset credits: manual only, behind a confirmation. Never automatic.
+
+Identifiers
+  - auth_index: the proxy's stable credential index (16 lowercase hex,
+    sha256(seed)[:8] hex). Bob's `authIndex` is the same value.
+  - client fingerprint: lowercase hex SHA-256 (64 chars) of the exact client
+    API key string the caller sends. Never store or send the key itself.
+
+---------------------------------------------------------------------
+1. Client pools (config, fork)
+---------------------------------------------------------------------
+YAML, under the existing `routing:` block:
+
+  routing:
+    client-pools:
+      - name: bob-runs              # unique, ^[a-z0-9][a-z0-9-]{0,39}$
+        clients:                    # fingerprints; or exactly ["*"]
+          - "<64-hex>"
+        fallback: any               # any (default when omitted) | deny
+        providers:                  # provider -> allowed auth_index list
+          claude: ["<auth_index>"]
+          codex: []                 # empty list = nothing in pool -> fallback
+
+Semantics
+  - The request's client key fingerprint picks the pool whose `clients`
+    contains it; if none does, the single pool with clients ["*"] (if any)
+    applies; otherwise the request is unrestricted (today's behaviour).
+  - A fingerprint may appear in at most one pool. At most one "*" pool.
+  - Providers not listed in the pool's `providers` map are unrestricted.
+  - For a listed provider, only credentials whose auth_index is in the list
+    are candidates. The filter applies before priority tiers, weights,
+    fill-first and session affinity, on every selection path (legacy,
+    scheduler, mixed-provider, retry/cooldown-wait calculations).
+  - A session bound to a credential outside the pool is treated as
+    unavailable and rebinds inside the pool.
+  - If the pool yields no usable credential for the request (empty list,
+    all disabled, cooling, quota-exhausted, or not serving the model):
+      fallback any  -> select from the unrestricted set exactly as today,
+                       and count a `fallback` pick.
+      fallback deny -> fail with HTTP 503, error code
+                       "client_pool_unavailable", message naming the pool
+                       and provider (no key, no fingerprint).
+  - No client-pools block (production today) = zero behaviour change.
+
+---------------------------------------------------------------------
+2. Pools API (fork, management auth, v8)
+---------------------------------------------------------------------
+GET /v8/management/routing/client-pools
+  200, header ETag: "<hex>"  (hash of the canonical client-pools JSON)
+  {
+    "client_pools": [
+      {"name":"bob-runs","clients":["<64-hex>"],"fallback":"any",
+       "providers":{"claude":["<auth_index>"]}}
+    ],
+    "client_key_count": 6,              // configured client API keys
+    "known_fingerprints": ["<64-hex>"], // fingerprints of configured keys
+    "stats": {                          // since process start
+      "bob-runs": {
+        "claude": {"restricted": 0, "fallback": 0, "denied": 0,
+                   "last_fallback_at": null, "last_denied_at": null}
+      }
+    }
+  }
+
+PUT /v8/management/routing/client-pools
+  Requires If-Match (428 without it; 412 if stale, body carries the current
+  document and ETag header). Body: {"client_pools":[...]} (same shape).
+  400 {"error":"invalid client pools","details":["..."]} when: unknown
+  auth_index, fingerprint not among configured client keys, duplicate
+  fingerprint across pools, more than one "*" pool, bad name, bad fallback,
+  duplicate names. On success: writes config.yaml through the same writer
+  as /v8/management/config, hot-reloads, returns 200 with the GET body and
+  the new ETag. An empty list removes the block.
+
+---------------------------------------------------------------------
+3. Routing fields without tokens (fork, GET /v8/management/credentials)
+---------------------------------------------------------------------
+Each credential entry additionally carries (fields already present keep
+their names):
+  "prefix": "string|null",
+  "excluded_models": ["..."],
+  "disable_cooling": false,
+  "proxy_url_set": false,           // never the URL
+  "header_names": ["X-..."],        // sorted names only, never values
+  "in_flight": 0,                   // requests currently executing
+  "client_pools": ["bob-runs"]      // pools listing this auth_index
+No token, refresh token, cookie, proxy URL, header value or key ever
+appears. A contract test enforces both directions.
+
+---------------------------------------------------------------------
+4. Quota and credit history (fork usage-insights worker)
+---------------------------------------------------------------------
+The poller records, in the same pass that reads the credential list:
+  account_map(account TEXT, auth_index TEXT, provider TEXT,
+              first_seen REAL, last_seen REAL,
+              PRIMARY KEY(account, auth_index))
+where `account` is the existing identity hash used by quotas/credits.
+
+GET /v8/management/usage-insights/quotas
+    ?since=<RFC3339 or unix seconds>   (required)
+    &auth_index=<idx>                  (optional)
+    &cursor=<opaque>                   (optional, from next_cursor)
+    &limit=<1..5000, default 1000>
+  200 {
+    "observations": [
+      {"auth_index":"<idx>|null","provider":"claude","pool":"seven_day",
+       "observed_at":"RFC3339","used_percent":12.5|null,
+       "resets_at":"RFC3339|null","period_seconds":604800|null,
+       "scope":"..."}
+    ],
+    "next_cursor": "...|null",
+    "unmapped": 0      // rows in this page whose account has no auth_index
+  }
+  Order: observed ascending, stable tie-break. auth_index null only when
+  the hash has no mapping (Bob shows "unmapped", never guesses). When one
+  hash maps to several indexes, the most recently seen mapping wins.
+
+GET /v8/management/usage-insights/credits
+    ?auth_index=<idx> (optional)
+  200 {
+    "credits": [
+      {"auth_index":"<idx>|null","provider":"codex","credit":"<id>",
+       "status":"...","supported":true,"applicable":true|null,
+       "expires_at":"RFC3339|null","observed_at":"RFC3339"}
+    ]
+  }
+
+Kimi: the poller adds a Kimi usage probe so Kimi credentials produce
+quota observations within one poll.
+
+Go side: internal/api/server_usage_insights.go allowlist adds GET /quotas
+and GET /credits; the query string is forwarded unchanged.
+
+---------------------------------------------------------------------
+5. Unchanged, used by Bob as-is
+---------------------------------------------------------------------
+PATCH /v8/management/credentials/fields   priority, weight, note,
+    excluded_models, disable_cooling (Bob never sends prefix/proxy/headers)
+PATCH /v8/management/credentials/status   disabled
+GET   /v8/management/credentials/models
+GET/PATCH /v8/management/config            routing.strategy,
+    routing.session-affinity, routing.session-affinity-ttl only (Bob
+    allowlist), with If-Match
+DELETE /v8/management/routing/session-affinity
+Never: /v8/management/credentials/download. /v8/management/requests/api-call
+only from the runner, only to the two fixed Codex reset-credit endpoints.
+
+---------------------------------------------------------------------
+6. Clarifications from the fork implementation (CLIP-17, fork PR #13)
+---------------------------------------------------------------------
+  - disable_cooling is the credential's own setting (false when unset), not
+    the effective value after global/provider defaults.
+  - /credits `applicable` is true when the stored count is above 0, null when
+    unknown.
+  - client_key_count counts distinct access.api-keys entries.
+  - next_cursor is opaque (base64url JSON); pass it back unchanged.
+  - 428 body: {"error":"precondition_required"}.
+  - stats lists every configured pool and provider, zero-filled.
+  - Requests with no client key fall under the "*" pool when one exists.
+  - Under fallback "deny", retries and cooldown waits stay inside the pool.
+  - A binding outside the pool rebinds even under
+    session-affinity-rebind-on "never".
+  - Not filtered by pools: the Antigravity credits last-resort list and the
+    Codex continuity list given to plugin schedulers (neither is used in
+    production).
