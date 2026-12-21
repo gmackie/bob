@@ -17,9 +17,17 @@ import {
 } from "../handlers/cockpitControls.js";
 import { cockpitStatus } from "../handlers/cockpitStatus.js";
 import { dispatchControlSet } from "../handlers/dispatchControl.js";
-import { proxyControlSet, proxyLogs, proxySignIn } from "../handlers/proxyControl.js";
+import { proxyControlSet, proxyLogs, proxyManage, proxySignIn } from "../handlers/proxyControl.js";
 import { agentRunProxyUsage } from "../handlers/agentRun.js";
 import { budgetSetPolicy, budgetState, budgetThroughput } from "../handlers/budget.js";
+import {
+  accountsDetail,
+  accountsEvents,
+  accountsList,
+  accountsQuotaHistory,
+  accountsTopRuns,
+  accountsUsage,
+} from "../handlers/accounts.js";
 import { forgegraphImportAllApps } from "../handlers/forgegraph.js";
 import {
   planSessionCommitAsChecklist,
@@ -95,6 +103,22 @@ export const makeOperationsHandlers = (ctx: HandlerContext) => {
     "budget.runUsage": bind((ctx, input: Parameters<typeof agentRunProxyUsage>[1]) =>
       agentRunProxyUsage(ctx as unknown as Parameters<typeof agentRunProxyUsage>[0], input),
     ),
+    "accounts.list": bind((ctx) => accountsList(ctx as unknown as Parameters<typeof accountsList>[0])),
+    "accounts.detail": bind((ctx, input: Parameters<typeof accountsDetail>[1]) =>
+      accountsDetail(ctx as unknown as Parameters<typeof accountsDetail>[0], input),
+    ),
+    "accounts.usage": bind((ctx, input: Parameters<typeof accountsUsage>[1]) =>
+      accountsUsage(ctx as unknown as Parameters<typeof accountsUsage>[0], input),
+    ),
+    "accounts.events": bind((ctx, input: Parameters<typeof accountsEvents>[1]) =>
+      accountsEvents(ctx as unknown as Parameters<typeof accountsEvents>[0], input),
+    ),
+    "accounts.quotaHistory": bind((ctx, input: Parameters<typeof accountsQuotaHistory>[1]) =>
+      accountsQuotaHistory(ctx as unknown as Parameters<typeof accountsQuotaHistory>[0], input),
+    ),
+    "accounts.topRuns": bind((ctx, input: Parameters<typeof accountsTopRuns>[1]) =>
+      accountsTopRuns(ctx as unknown as Parameters<typeof accountsTopRuns>[0], input),
+    ),
     "proxyControl.set": bind(
       (ctx, input: Parameters<typeof proxyControlSet>[1]) =>
         proxyControlSet(
@@ -106,6 +130,13 @@ export const makeOperationsHandlers = (ctx: HandlerContext) => {
       (ctx, input: Parameters<typeof proxyLogs>[1]) =>
         proxyLogs(
           ctx as unknown as Parameters<typeof proxyLogs>[0],
+          input,
+        ),
+    ),
+    "proxyControl.manage": bind(
+      (ctx, input: Parameters<typeof proxyManage>[1]) =>
+        proxyManage(
+          ctx as unknown as Parameters<typeof proxyManage>[0],
           input,
         ),
     ),

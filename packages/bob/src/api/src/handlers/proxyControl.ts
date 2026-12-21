@@ -13,6 +13,10 @@ import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 
 import { workspaces } from "@bob/db/schema";
+import { PROXY_MANAGE_ACCOUNT_ACTIONS, PROXY_MANAGE_ACTIONS, type ProxyManageAction } from "@bob/ws";
+
+export { PROXY_MANAGE_ACTIONS };
+export type ProxyManageActionId = ProxyManageAction;
 
 export const PROXY_CONTROL_ACTIONS = [
   "refresh",
@@ -92,6 +96,8 @@ export async function proxyControlSet(
         action: input.action,
         ...(input.accountId ? { accountId: input.accountId } : {}),
         requestId: input.requestId,
+        // Recorded with the account event the action writes.
+        actorUserId: ctx.userId,
       }),
     });
   } catch {
@@ -297,5 +303,106 @@ export async function proxyLogs(
     requestId: input.requestId,
     ...(logs ? { logs } : {}),
     ...(typeof body.detail === "string" && body.detail ? { detail: body.detail } : {}),
+  };
+}
+
+/** What a proxy_manage answer carries; `data`'s shape is ProxyManageData in @bob/ws. */
+export interface ProxyManageAnswer {
+  ok: boolean;
+  requestId: string;
+  detail?: string;
+  conflict?: boolean;
+  etag?: string;
+  data?: Record<string, unknown>;
+}
+
+/**
+ * Owner-only management of the inference proxy beyond the account buttons:
+ * routing fields (priority, weight, note, excluded models, cooling), client
+ * pools, proxy-wide routing, session bindings, quota and credit history, and
+ * Codex reset credits.
+ *
+ * Like sign-in, this waits for the daemon's answer and returns it to this
+ * caller only. The request names an action and its parameters; the gateway
+ * checks them again and the daemon a third time, and only the daemon knows a
+ * URL or a config path. Writes carry the ETag the caller read (`params.etag`);
+ * a stale one comes back as `conflict` with the current document.
+ */
+export async function proxyManage(
+  ctx: Ctx,
+  input: {
+    workspaceId: string;
+    requestId: string;
+    action: ProxyManageActionId;
+    accountId?: string;
+    params?: Record<string, unknown>;
+  },
+): Promise<ProxyManageAnswer> {
+  await assertWorkspaceOwner(ctx, input.workspaceId);
+  if (PROXY_MANAGE_ACCOUNT_ACTIONS.has(input.action) && !input.accountId) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "This action needs an account" });
+  }
+
+  const gatewayUrl = process.env.GATEWAY_URL;
+  const secret = process.env.NUDGE_SHARED_SECRET;
+  if (!gatewayUrl || !secret) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Gateway is not configured; cannot reach the host daemon",
+    });
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${gatewayUrl}/internal/proxy-manage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({
+        workspaceId: input.workspaceId,
+        requestId: input.requestId,
+        action: input.action,
+        // Recorded with the account event a change writes.
+        actorUserId: ctx.userId,
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+        ...(input.params ? { params: input.params } : {}),
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Gateway unreachable" });
+  }
+  if (response.status === 503) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The host daemon is not connected." });
+  }
+  if (response.status === 504) {
+    throw new TRPCError({ code: "TIMEOUT", message: "The host daemon did not answer in time; try again" });
+  }
+  if (!response.ok) {
+    let reason = "";
+    try {
+      const body = (await response.json()) as { error?: unknown };
+      reason = typeof body.error === "string" ? body.error.slice(0, 300) : "";
+    } catch {
+      reason = "";
+    }
+    throw new TRPCError({
+      code: response.status === 403 ? "FORBIDDEN" : response.status === 400 ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR",
+      message: reason ? `Gateway rejected the request: ${reason}` : `Gateway rejected the request (${response.status})`,
+    });
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await response.json()) as Record<string, unknown>;
+  } catch {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Gateway answered with an unreadable body" });
+  }
+  const data = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : undefined;
+  return {
+    ok: body.ok === true,
+    requestId: input.requestId,
+    ...(typeof body.detail === "string" && body.detail ? { detail: body.detail } : {}),
+    ...(body.conflict === true ? { conflict: true } : {}),
+    ...(typeof body.etag === "string" && body.etag ? { etag: body.etag } : {}),
+    ...(data ? { data } : {}),
   };
 }

@@ -20,6 +20,8 @@ const integer = (minimum: number, maximum: number) =>
   Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum, maximum }));
 const ok = Schema.Struct({ ok: Schema.Boolean });
 const requestId = text(8, 64);
+const authIndex = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+const accountRange = Schema.Literals(["24h", "7d", "30d", "90d"]);
 const Message = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
@@ -174,6 +176,48 @@ export const OperationsRpc = RpcGroup.make(
     }),
     error,
   }),
+  // Provider accounts (owner-only). Shapes are the Account*Wire types in
+  // @bob/api handlers/accounts.ts; ranges are 24h, 7d, 30d or 90d.
+  Rpc.make("accounts.list", {
+    payload: Schema.Struct({}),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
+  Rpc.make("accounts.detail", {
+    payload: Schema.Struct({ authIndex: authIndex, range: accountRange }),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
+  Rpc.make("accounts.usage", {
+    payload: Schema.Struct({
+      range: accountRange,
+      by: Schema.Literals(["model", "caller", "hour", "day"]),
+      authIndex: Schema.optional(authIndex),
+      provider: Schema.optional(text(1, 40)),
+    }),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
+  Rpc.make("accounts.events", {
+    payload: Schema.Struct({
+      authIndex: Schema.optional(authIndex),
+      provider: Schema.optional(text(1, 40)),
+      beforeId: Schema.optional(integer(1, Number.MAX_SAFE_INTEGER)),
+      limit: Schema.optional(integer(1, 200)),
+    }),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
+  Rpc.make("accounts.quotaHistory", {
+    payload: Schema.Struct({ authIndex: authIndex, range: accountRange, window: Schema.optional(text(1, 80)) }),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
+  Rpc.make("accounts.topRuns", {
+    payload: Schema.Struct({ authIndex: authIndex, range: accountRange, limit: Schema.optional(integer(1, 100)) }),
+    success: Schema.Record(Schema.String, Schema.Unknown),
+    error,
+  }),
   Rpc.make("proxyControl.set", {
     payload: Schema.Struct({
       workspaceId: uuid,
@@ -203,6 +247,39 @@ export const OperationsRpc = RpcGroup.make(
         }),
       ),
       detail: Schema.optional(Schema.String),
+    }),
+    error,
+  }),
+  // Owner-only proxy management beyond the account buttons, answered to the
+  // caller alone. An action name and its parameters, never a URL or a config
+  // path. `data` is ProxyManageData from @bob/ws (checked there, not here).
+  Rpc.make("proxyControl.manage", {
+    payload: Schema.Struct({
+      workspaceId: uuid,
+      requestId,
+      action: Schema.Literals([
+        "credential_fields_set",
+        "credential_models",
+        "client_pools_get",
+        "client_pools_set",
+        "routing_get",
+        "routing_set",
+        "session_affinity_release",
+        "quota_history",
+        "credit_history",
+        "reset_credits_list",
+        "reset_credit_redeem",
+      ]),
+      accountId: Schema.optional(text(1, 256)),
+      params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+    success: Schema.Struct({
+      ok: Schema.Boolean,
+      requestId: Schema.String,
+      detail: Schema.optional(Schema.String),
+      conflict: Schema.optional(Schema.Boolean),
+      etag: Schema.optional(Schema.String),
+      data: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     }),
     error,
   }),
