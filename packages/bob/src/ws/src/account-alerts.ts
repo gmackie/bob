@@ -43,7 +43,7 @@ export interface AccountAlert {
   body: string;
   /** Where a tap goes on the web: the account page when the account has an index. */
   href: string;
-  /** Where a tap goes on the phone: the provider's screen (the phone routes nothing deeper yet). */
+  /** Where a tap goes on the phone: the same account screen (the provider's without an index). */
   url: string;
 }
 
@@ -78,8 +78,9 @@ export function accountAlertsFromEvents(events: readonly AccountAlertEvent[], no
     const provider = providerLabel(event.provider);
     const who = `${provider} ${masked(event.label || "account")}`;
     const authIndex = event.authIndex ?? undefined;
-    const url = `/providers/${encodeURIComponent(event.provider)}`;
-    const href = authIndex ? `${url}/accounts/${encodeURIComponent(authIndex)}` : url;
+    const providerPath = `/providers/${encodeURIComponent(event.provider)}`;
+    const href = authIndex ? `${providerPath}/accounts/${encodeURIComponent(authIndex)}` : providerPath;
+    const url = href;
     const base = { type, provider: event.provider, ...(event.accountId ? { accountId: event.accountId } : {}), ...(authIndex ? { authIndex } : {}), href, url };
     const after = event.after ?? {};
 

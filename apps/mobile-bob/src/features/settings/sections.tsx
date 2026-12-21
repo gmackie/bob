@@ -252,6 +252,23 @@ export function ProvidersSection({
           </Text>
         </Pressable>
       ) : null}
+      {/* The proxy's accounts, provider by provider: quota, use and cooldowns.
+          Phone only: the tablet's split layout has no stack to push them on. */}
+      {!onOpenProvider ? (
+        <Pressable
+          onPress={() => router.push("/providers")}
+          accessibilityRole="button"
+          accessibilityLabel="Open provider accounts"
+          className="border-border mt-2 rounded-lg border p-3 active:opacity-80"
+          style={{ backgroundColor: colors.background }}
+          testID="settings-provider-accounts"
+        >
+          <Text className="text-foreground text-sm font-semibold">Provider accounts</Text>
+          <Text className="text-muted mt-1 text-xs leading-5">
+            Every subscription account on the proxy: quota windows, who is using it, cooldowns and resets.
+          </Text>
+        </Pressable>
+      ) : null}
       <View className="mt-4 gap-2">
         {rows.map((row) => (
           <Pressable

@@ -1,7 +1,9 @@
 import { View } from "react-native";
 import { Redirect, router, Stack, useLocalSearchParams } from "expo-router";
+import type { Href } from "expo-router";
 
 import { getSessionHref } from "~/features/planning/navigation";
+import { useIsWorkspaceOwner } from "~/features/accounts/use-accounts";
 import { RunRecordView } from "~/features/runs/RunRecordView";
 import { getMobileTasksDashboardHref } from "~/features/tablet/navigation";
 import { getMobileOutcomeWorkItemHref } from "~/features/tablet/work-item-entry";
@@ -19,6 +21,7 @@ export default function RunScreen() {
     ? (rawRunId[0] as string | undefined)
     : (rawRunId as string | undefined);
   const { selectedWorkspaceId } = useSelectedWorkspace();
+  const isOwner = useIsWorkspaceOwner();
 
   if (!runId) {
     return <Redirect href={getMobileTasksDashboardHref(selectedWorkspaceId)} />;
@@ -37,6 +40,7 @@ export default function RunScreen() {
             getMobileOutcomeWorkItemHref(workItemId, selectedWorkspaceId),
           )
         }
+        {...(isOwner ? { onOpenAccount: (href: string) => router.push(href as Href) } : {})}
       />
     </View>
   );

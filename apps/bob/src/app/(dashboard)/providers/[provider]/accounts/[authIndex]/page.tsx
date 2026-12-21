@@ -17,34 +17,10 @@ import { governState, providerLabel } from "@bob/ws";
 
 import { AccountActions, ResetCredits } from "~/components/accounts/account-actions";
 import { RangePicker } from "~/components/accounts/account-card";
-import {
-  buildCooldowns,
-  buildGovernorView,
-  buildIdentity,
-  buildModels,
-  buildQuotaWindows,
-  buildRuns,
-  buildTokenLifecycle,
-  buildUsage,
-  governorAccountId,
-} from "~/components/accounts/account-page-model";
+import { type AccountDetailWire, type AccountEventWire, accountNamer, type AccountRunWire, type AccountsListWire, buildAuditTrail, buildCooldowns, buildGovernorView, buildIdentity, buildModels, buildQuotaWindows, buildRuns, buildTokenLifecycle, buildUsage, dedupeAccounts, describeEvent, governorAccountId, liveAccount, poolAccountsFrom, type QuotaPointWire, RANGE_LABELS } from "@bob/ws/accounts";
 import { CooldownsAndToken, EventTimeline, GovernorSummary, IdentityHeader, ModelsServed, QuotaWindows, RunsServed, Section, UsageSections } from "~/components/accounts/account-sections";
-import {
-  accountNamer,
-  dedupeAccounts,
-  liveAccount,
-  RANGE_LABELS,
-  type AccountDetailWire,
-  type AccountEventWire,
-  type AccountRunWire,
-  type AccountsListWire,
-  type QuotaPointWire,
-} from "~/components/accounts/accounts-model";
-import { buildAuditTrail } from "~/components/accounts/audit-model";
 import { AuditTrail, makeReverter } from "~/components/accounts/audit-trail";
-import { describeEvent } from "~/components/accounts/events-model";
 import { GovernorCard } from "~/components/accounts/governor-card";
-import { poolAccountsFrom } from "~/components/accounts/pools-model";
 import { RoutingCard } from "~/components/accounts/routing-card";
 import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";

@@ -12,24 +12,9 @@ import { useEffect, useMemo, useState } from "react";
 import { cn } from "@gmacko/core/ui";
 import type { BudgetPolicy, ProxyClientPoolsWire } from "@bob/ws";
 
-import type { GovernorView } from "./account-page-model";
+import { applyOverrideDraft, buildPoolGrid, describePoolChanges, detectDrift, governorEnabled, governorFollowsPool, type GovernorView, isReadOnly, type OverrideDraft, overrideDraftFrom, type PoolAccount, poolFollowsGovernor, poolLabeller, poolsFromGrid, switchBobAccess, withAccountEnabled } from "@bob/ws/accounts";
 import { GovernorSummary, Section } from "./account-sections";
 import { BUTTON, Notice, PRIMARY } from "./controls-ui";
-import { applyOverrideDraft, overrideDraftFrom, type OverrideDraft } from "./governor-model";
-import {
-  buildPoolGrid,
-  describePoolChanges,
-  detectDrift,
-  governorEnabled,
-  governorFollowsPool,
-  isReadOnly,
-  poolFollowsGovernor,
-  poolLabeller,
-  poolsFromGrid,
-  switchBobAccess,
-  withAccountEnabled,
-  type PoolAccount,
-} from "./pools-model";
 import type { ProxyControls } from "./use-proxy-host";
 
 export interface PoolsState {

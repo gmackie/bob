@@ -51,6 +51,7 @@ describe("resolveTabForPath", () => {
     expect(resolveTabForPath("/chat")).toBe("chat");
     expect(resolveTabForPath("/nodes")).toBe("nodes");
     expect(resolveTabForPath("/attention")).toBe("attention");
+    expect(resolveTabForPath("/providers/claude/accounts/0123456789abcdef")).toBe("more");
   });
 
   it("keeps Attention lit across its drill-down and item detail", () => {

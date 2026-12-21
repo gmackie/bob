@@ -44,6 +44,11 @@ export const MOBILE_NAV_DESTINATIONS: readonly MobileNavDestination[] = [
   },
   { href: "/nodes", label: "Nodes", description: "Agent and machine health" },
   {
+    href: "/providers",
+    label: "Providers",
+    description: "Subscription accounts: quota, use and cooldowns",
+  },
+  {
     href: "/notifications",
     label: "Notifications",
     description: "Recent activity",

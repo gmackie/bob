@@ -129,6 +129,7 @@ const NOTIFICATION_STATIC_ROUTES = [
   "/projects",
   "/pull-requests",
   "/nodes",
+  "/providers",
   "/notifications",
   "/settings",
   "/settings/account",
@@ -194,6 +195,14 @@ function getNotificationUrlHref(
       parts[3] === "workspace"
     ) {
       return withSearch(`/work-items/${segment}/workspace`, search);
+    }
+    // Provider-account pushes (2026-12-20 plan, Phase 5) open the account:
+    // /providers/<provider>/accounts/<authIndex>.
+    if (parts.length === 5 && parts[1] === "providers" && parts[3] === "accounts" && parts[4]) {
+      return withSearch(
+        `/providers/${segment}/accounts/${encodeURIComponent(decodeURIComponent(parts[4]))}`,
+        search,
+      );
     }
     if (
       parts.length === 4 &&

@@ -11,8 +11,7 @@ import Link from "next/link";
 import { cn } from "@gmacko/core/ui";
 
 import { MeterBar, TONE_DOT, TONE_TEXT } from "./account-card";
-import { quotaPath, type CooldownView, type GovernorView, type IdentityView, type LifecycleRow, type ModelView, type QuotaWindowView, type RunRowView, type UsageView } from "./account-page-model";
-import type { EventLine } from "./events-model";
+import { type CooldownView, type EventLine, type GovernorView, type IdentityView, type LifecycleRow, type ModelView, quotaPath, type QuotaWindowView, type RunRowView, type UsageView } from "@bob/ws/accounts";
 
 export function Section({ title, children, aside, testId }: { title: string; children: React.ReactNode; aside?: React.ReactNode; testId?: string }) {
   return (

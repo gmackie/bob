@@ -12,6 +12,7 @@ import { EmptyState } from "~/components/ui";
 import { colors } from "~/lib/colors";
 import { rpc } from "~/utils/api";
 import { buildRunRecordView } from "./run-record-model";
+import { buildServedBy, SERVED_BY_EMPTY } from "./served-by-model";
 
 /**
  * A run record, for runs with no session transcript to open.
@@ -29,6 +30,12 @@ export interface RunRecordViewProps {
   runId: string;
   onOpenSession?: (sessionId: string) => void;
   onOpenWorkItem?: (workItemId: string) => void;
+  /**
+   * Opens a "Served by" account. Only the phone's run screen passes it, and
+   * only for owners: the tablet's split layout has no stack to push the
+   * account screen on, and the account screen is owner-only.
+   */
+  onOpenAccount?: (href: string) => void;
 }
 
 function Action({
@@ -61,10 +68,75 @@ function Action({
   );
 }
 
+/**
+ * Which inference-proxy accounts served the run, and what each spent
+ * (budget.runUsage), as the web's run page shows it. Any workspace member can
+ * read it; rows link to the (owner-only) account screen only when the caller
+ * passes `onOpenAccount`. Hidden while loading and when the API refuses.
+ */
+function ServedBy({ runId, running, onOpenAccount }: { runId: string; running: boolean; onOpenAccount?: (href: string) => void }) {
+  const query = useQuery(
+    rpc("budget.runUsage").queryOptions(
+      { runId },
+      { enabled: Boolean(runId), retry: false, refetchInterval: running ? 30_000 : false },
+    ),
+  );
+  if (query.isLoading || query.isError || !query.data) return null;
+  const lines = buildServedBy(query.data.served);
+  return (
+    <View
+      className="mb-3 rounded-lg border p-4"
+      style={{ borderColor: colors.border, backgroundColor: colors.card }}
+      testID="run-served-by"
+    >
+      <Text className="text-muted text-xs font-semibold tracking-[0.16em] uppercase">
+        Served by
+      </Text>
+      {lines.length === 0 ? (
+        <Text className="text-muted mt-2 text-xs leading-5">{SERVED_BY_EMPTY}</Text>
+      ) : (
+        lines.map((line, index) => {
+          const href = onOpenAccount ? line.href : undefined;
+          return (
+            <Pressable
+              key={line.key}
+              onPress={href && onOpenAccount ? () => onOpenAccount(href) : undefined}
+              disabled={!href}
+              accessibilityRole={href ? "link" : undefined}
+              accessibilityLabel={href ? `Open ${line.provider} account ${line.account}` : undefined}
+              className="py-2 active:opacity-70"
+              style={{ borderTopWidth: index === 0 ? 0 : 1, borderTopColor: colors.border }}
+            >
+              <View className="flex-row items-baseline gap-2">
+                <Text className="text-foreground text-sm font-semibold">{line.provider}</Text>
+                <Text
+                  className="min-w-0 flex-1 font-mono text-xs"
+                  style={{ color: href ? colors.primary : colors.muted }}
+                  numberOfLines={1}
+                >
+                  {line.account}
+                </Text>
+                <Text className="text-muted text-xs">{line.total}</Text>
+              </View>
+              <Text className="text-muted mt-0.5 font-mono text-[11px]" numberOfLines={1}>
+                {line.model}
+              </Text>
+              <Text className="text-muted text-[11px]">
+                {line.tokens} · {line.requests}
+              </Text>
+            </Pressable>
+          );
+        })
+      )}
+    </View>
+  );
+}
+
 export function RunRecordView({
   runId,
   onOpenSession,
   onOpenWorkItem,
+  onOpenAccount,
 }: RunRecordViewProps) {
   const runQuery = useQuery(
     rpc("agent.run.get").queryOptions(
@@ -169,6 +241,8 @@ export function RunRecordView({
           ))}
         </View>
       ) : null}
+
+      <ServedBy runId={runId} running={view.tone === "running"} {...(onOpenAccount ? { onOpenAccount } : {})} />
 
       {view.artifacts.length > 0 ? (
         <View

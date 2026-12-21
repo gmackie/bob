@@ -385,3 +385,22 @@ describe("proxy outage pushes", () => {
     expect(getNotificationTargetHref({ url: "/nodes" })).toBe("/nodes");
   });
 });
+
+describe("provider account pushes", () => {
+  it("deep-link a tap to the account screen", () => {
+    expect(getNotificationTargetHref({ url: "/providers/claude/accounts/0123456789abcdef" })).toBe(
+      "/providers/claude/accounts/0123456789abcdef",
+    );
+    expect(getNotificationTargetHref({ url: "/providers" })).toBe("/providers");
+    expect(getNotificationTargetHref({ url: "/providers/codex" })).toBe("/providers/codex");
+  });
+
+  it("keeps each identifier within one encoded segment", () => {
+    expect(getNotificationTargetHref({ url: "/providers/claude/accounts/a%2Fb%3Fx" })).toBe(
+      "/providers/claude/accounts/a%2Fb%3Fx",
+    );
+    for (const url of ["/providers/claude/accounts/", "/providers/claude/sessions/abc", "/providers/claude/accounts/%zz", "/providers/claude/accounts/a/b"]) {
+      expect(getNotificationTargetHref({ url })).toBeNull();
+    }
+  });
+});

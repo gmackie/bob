@@ -12,12 +12,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ProxyClientPoolsWire } from "@bob/ws";
 
-import { accountNamer, dedupeAccounts, type AccountEventWire, type AccountsListWire } from "~/components/accounts/accounts-model";
-import { buildAuditTrail } from "~/components/accounts/audit-model";
+import { type AccountEventWire, accountNamer, type AccountsListWire, buildAuditTrail, buildProvidersIndex, dedupeAccounts, poolAccountsFrom } from "@bob/ws/accounts";
 import { AuditTrail, makeReverter } from "~/components/accounts/audit-trail";
 import { PoolsEditor } from "~/components/accounts/pools-editor";
-import { poolAccountsFrom } from "~/components/accounts/pools-model";
-import { buildProvidersIndex } from "~/components/accounts/provider-model";
 import { ProvidersTable } from "~/components/accounts/providers-table";
 import { ProxyRoutingCard } from "~/components/accounts/proxy-routing-card";
 import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost } from "~/components/accounts/use-proxy-host";

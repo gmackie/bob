@@ -10,7 +10,7 @@ import Link from "next/link";
 
 import { cn } from "@gmacko/core/ui";
 
-import type { ProviderIndexRow } from "./provider-model";
+import type { ProviderIndexRow } from "@bob/ws/accounts";
 
 const TONE_DOT: Record<ProviderIndexRow["tone"], string> = {
   ok: "bg-emerald-500",

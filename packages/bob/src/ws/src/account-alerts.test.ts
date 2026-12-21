@@ -17,8 +17,8 @@ describe("account alerts", () => {
       NOW,
     );
     expect(alerts.map((a) => [a.type, a.title, a.href, a.url])).toEqual([
-      ["proxy_quota_threshold", "Claude m…@example.com: 96% of the week used", "/providers/claude/accounts/00aa11bb22cc33dd", "/providers/claude"],
-      ["proxy_token_expiring", "Codex Work: token expires in 5 hours", "/providers/codex/accounts/ffee", "/providers/codex"],
+      ["proxy_quota_threshold", "Claude m…@example.com: 96% of the week used", "/providers/claude/accounts/00aa11bb22cc33dd", "/providers/claude/accounts/00aa11bb22cc33dd"],
+      ["proxy_token_expiring", "Codex Work: token expires in 5 hours", "/providers/codex/accounts/ffee", "/providers/codex/accounts/ffee"],
       ["proxy_refresh_failed", "Kimi Kimi: token refresh failed", "/providers/kimi", "/providers/kimi"],
     ]);
     expect(alerts[0]?.body).toBe("Close to the weekly limit. It resets in 30 hours. The account page shows who is using it.");

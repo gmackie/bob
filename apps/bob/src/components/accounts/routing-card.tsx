@@ -14,7 +14,7 @@ import type { ProxyAccountWire, ProxyCredentialFieldsPatch } from "@bob/ws";
 
 import { Section } from "./account-sections";
 import { BUTTON, Notice, PRIMARY } from "./controls-ui";
-import { modelChoices, patchConfirmed, routingDraftFrom, routingPatch, type RoutingDraft } from "./routing-model";
+import { modelChoices, patchConfirmed, routingDraftFrom, routingPatch, type RoutingDraft } from "@bob/ws/accounts";
 import type { ProxyControls } from "./use-proxy-host";
 
 export function RoutingCard({ live, models, controls }: { live: ProxyAccountWire; models: readonly string[]; controls: ProxyControls }) {

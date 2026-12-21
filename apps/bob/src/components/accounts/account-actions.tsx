@@ -20,7 +20,7 @@ import type { ProxySignInControls } from "~/components/nodes/use-proxy-sign-in";
 
 import { Section } from "./account-sections";
 import { BUTTON, Notice, PRIMARY } from "./controls-ui";
-import { buildCreditHistory, buildResetCredits } from "./credits-model";
+import { buildCreditHistory, buildResetCredits } from "@bob/ws/accounts";
 import type { ProxyControls } from "./use-proxy-host";
 
 // ---------------------------------------------------------------------------
@@ -107,7 +107,10 @@ export function ResetCredits({ live, history, controls, now }: { live: ProxyAcco
   const [spent, setSpent] = useState(false);
   const queryClient = useQueryClient();
   const recorded = buildCreditHistory(history, now);
-  const usable = !spent && ((listing?.available ?? 0) > 0 || recorded.some((c) => c.usable) || Boolean(listing?.credits.some((c) => c.redeemable)));
+  // A fresh answer from Codex decides on its own; the poller's record is only
+  // a guess until someone checks.
+  const known = listing ? (listing.available ?? 0) > 0 || listing.credits.some((c) => c.redeemable) : recorded.some((c) => c.usable);
+  const usable = !spent && known;
 
   return (
     <Section title="Codex reset credits" testId="reset-credits" aside={<span className="text-xs text-muted-foreground">Redeemed by hand only; Bob never spends one on its own.</span>}>

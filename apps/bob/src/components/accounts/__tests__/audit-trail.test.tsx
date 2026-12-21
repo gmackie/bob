@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { buildAuditTrail } from "../audit-model";
+import { buildAuditTrail } from "@bob/ws/accounts";
 import { AuditTrail } from "../audit-trail";
-import { event } from "./events";
-import { FAKE_TOKEN, NOW } from "./fixtures";
+import { event, FAKE_TOKEN, NOW } from "@bob/ws/accounts/testing";
 
 describe("audit trail view", () => {
   it("says so when nothing changed", () => {

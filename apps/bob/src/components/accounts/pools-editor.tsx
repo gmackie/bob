@@ -37,7 +37,7 @@ import {
   toggleAllowed,
   type PoolAccount,
   type PoolGrid,
-} from "./pools-model";
+} from "@bob/ws/accounts";
 import type { ProxyControls } from "./use-proxy-host";
 
 const BUTTON = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";

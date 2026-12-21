@@ -32,6 +32,7 @@ describe("MOBILE_NAV_DESTINATIONS", () => {
       "/planning",
       "/pull-requests",
       "/nodes",
+      "/providers",
       "/notifications",
       "/settings",
     ]) {
@@ -56,6 +57,11 @@ describe("markActiveDestination", () => {
     // /settings/notifications should still light up Settings.
     const active = markActiveDestination("/settings/notifications").filter((d) => d.isActive);
     expect(active.map((d) => d.href)).toEqual(["/settings"]);
+  });
+
+  it("marks Providers active on a provider or account screen", () => {
+    const active = markActiveDestination("/providers/claude/accounts/0123456789abcdef").filter((d) => d.isActive);
+    expect(active.map((d) => d.href)).toEqual(["/providers"]);
   });
 
   it("marks nothing active on an unknown route", () => {

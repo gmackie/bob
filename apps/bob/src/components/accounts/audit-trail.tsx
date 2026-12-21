@@ -13,7 +13,7 @@ import { useState } from "react";
 import { cn } from "@gmacko/core/ui";
 import type { BudgetPolicy } from "@bob/ws";
 
-import { policyRevert, type AuditEntry, type RevertAction } from "./audit-model";
+import { policyRevert, type AuditEntry, type RevertAction } from "@bob/ws/accounts";
 import type { ProxyControls } from "./use-proxy-host";
 
 export type Reverter = (action: RevertAction) => Promise<{ ok: boolean; detail?: string }>;
