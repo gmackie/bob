@@ -386,6 +386,12 @@ export async function recordAccountEvents(db: Db, events: readonly AccountEventI
  * time is "added"; a row without a stored state (written before history
  * existed) takes the new state as its baseline silently. An unchanged
  * heartbeat writes no event.
+ *
+ * `settle`, when given, turns the incoming state into the one to store, with
+ * the stored one in view (memory a single heartbeat lacks, such as a quota
+ * band's hysteresis). It runs under the row lock, so two heartbeats cannot
+ * both act on the same old state. The events written are returned, so the
+ * caller can push about them after the commit.
  */
 export async function recordAccountStates(
   db: Db,
@@ -394,11 +400,12 @@ export async function recordAccountStates(
     hostId: string;
     accounts: ReadonlyArray<BudgetAccountInput & { state: Record<string, unknown> }>;
     diff: (before: Record<string, unknown>, after: Record<string, unknown>) => AccountTransitionInput[];
+    settle?: (before: Record<string, unknown>, after: Record<string, unknown>) => Record<string, unknown>;
     now?: Date;
   },
-): Promise<{ accounts: number; events: number }> {
+): Promise<{ accounts: number; events: number; recorded: AccountEventInput[] }> {
   const accounts = input.accounts.slice(0, 200);
-  if (accounts.length === 0) return { accounts: 0, events: 0 };
+  if (accounts.length === 0) return { accounts: 0, events: 0, recorded: [] };
   return db.transaction(async (tx) => {
     const existing = await tx
       .select({ accountId: budgetAccounts.accountId, state: budgetAccounts.state })
@@ -407,6 +414,7 @@ export async function recordAccountStates(
       .for("update");
     const prior = new Map(existing.map((row) => [row.accountId, row.state]));
     const events: AccountEventInput[] = [];
+    const stored = new Map<string, Record<string, unknown>>();
     for (const account of accounts) {
       const base = { workspaceId: input.workspaceId, hostId: input.hostId, accountId: account.id, authIndex: account.ref?.authIndex ?? null, provider: account.provider, ...(input.now ? { occurredAt: input.now } : {}) };
       if (!prior.has(account.id)) {
@@ -415,7 +423,9 @@ export async function recordAccountStates(
       }
       const before = prior.get(account.id);
       if (!before) continue;
-      for (const transition of input.diff(before, account.state)) {
+      const state = input.settle ? input.settle(before, account.state) : account.state;
+      stored.set(account.id, state);
+      for (const transition of input.diff(before, state)) {
         events.push({ ...base, kind: transition.kind, before: transition.before ?? null, after: transition.after ?? null, detail: transition.detail ?? null });
       }
     }
@@ -431,7 +441,7 @@ export async function recordAccountStates(
           label: account.label,
           status: account.status,
           detail: account.detail ?? null,
-          state: account.state,
+          state: stored.get(account.id) ?? account.state,
         })),
       )
       .onConflictDoUpdate({
@@ -448,7 +458,7 @@ export async function recordAccountStates(
         },
       });
     if (events.length) await tx.insert(budgetAccountEvents).values(events.map(eventRow));
-    return { accounts: accounts.length, events: events.length };
+    return { accounts: accounts.length, events: events.length, recorded: events };
   });
 }
 

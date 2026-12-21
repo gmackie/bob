@@ -48,6 +48,7 @@ type PrivateProxyAnswer = ClientProxySignInResult | ClientProxyLogsResult | Clie
 import { pushToUser } from "./push.js";
 import { workspaceOwnerId } from "./auth.js";
 import { ProxyAlertNotifier } from "./proxy-alert-notifier.js";
+import { AccountAlertNotifier } from "./account-alert-notifier.js";
 import { ingestAccountStates, ingestBudgetUsage, ingestMeterSamples, ingestQuotaSamples, type BudgetStore } from "./budget-ingest.js";
 import { controlAuditEvent, type ControlAuditInput } from "./account-audit.js";
 import { PROXY_MANAGE_MUTATIONS } from "@bob/ws";
@@ -184,6 +185,7 @@ export class Relay {
   private readonly clientsByUser = new Map<string, Set<Connection>>();
   private readonly daemonByWorkspace = new Map<string, Connection>();
   private readonly proxyAlerts = new ProxyAlertNotifier({ push: pushToUser, ownerOf: workspaceOwnerId });
+  private readonly accountAlerts = new AccountAlertNotifier({ push: pushToUser, ownerOf: workspaceOwnerId });
   /** hostId -> agent types that host demonstrably cannot spawn (learned from ENOENT). */
   private readonly hostMissingAgents = new Map<string, Set<string>>();
 
@@ -922,7 +924,11 @@ export class Relay {
             // blocks or fails the heartbeat.
             void ingestMeterSamples(db, budgetStore, { workspaceId: conn.workspaceId, hostId: conn.hostId ?? "unknown" }, msg.hostSnapshot)
               .catch((error) => console.error("[relay] budget meter samples failed:", error instanceof Error ? error.message : error));
-            void ingestAccountStates(db, budgetStore, { workspaceId: conn.workspaceId, hostId: conn.hostId ?? "unknown" }, msg.hostSnapshot)
+            // Account history, and a push per quota threshold, expiring
+            // token or failed refresh it records (once per state change).
+            const alertWorkspace = conn.workspaceId;
+            void ingestAccountStates(db, budgetStore, { workspaceId: alertWorkspace, hostId: conn.hostId ?? "unknown" }, msg.hostSnapshot)
+              .then((events) => this.accountAlerts.notify(alertWorkspace, events))
               .catch((error) => console.error("[relay] budget account states failed:", error instanceof Error ? error.message : error));
           }
           await db

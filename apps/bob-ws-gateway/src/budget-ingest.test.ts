@@ -18,9 +18,9 @@ function store(): BudgetStore & { calls: Record<string, unknown[]> } {
     upsertSessionLinks: vi.fn(async (_db, input) => (calls.links!.push(input), input.links.length)),
     recordPollerMeterSamples: vi.fn(async (_db, input) => (calls.poller!.push(input), input.samples.length)),
     recordAccountStates: vi.fn(async (_db, input) => {
-      const { diff: _diff, ...rest } = input;
+      const { diff: _diff, settle: _settle, ...rest } = input;
       calls.accounts!.push(rest);
-      return { accounts: input.accounts.length, events: 0 };
+      return { accounts: input.accounts.length, events: 0, recorded: [] };
     }),
   };
 }
@@ -93,9 +93,9 @@ describe("ingestAccountStates", () => {
             status: "error",
             detail: "invalid grant",
             ref: { authIndex: "a2" },
-            state: { status: "error", disabled: false, cooldowns: {}, requiresSignIn: false },
+            state: { status: "error", disabled: false, cooldowns: {}, requiresSignIn: false, quota: {} },
           },
-          { id: "kimi", provider: "kimi", label: "k…@x.com", status: "ready", state: { status: "ready", disabled: false, cooldowns: {}, requiresSignIn: false } },
+          { id: "kimi", provider: "kimi", label: "k…@x.com", status: "ready", state: { status: "ready", disabled: false, cooldowns: {}, requiresSignIn: false, quota: {} } },
         ],
       },
     ]);
@@ -126,6 +126,7 @@ describe("ingestAccountStates", () => {
       lastRefreshAt: "2026-12-20T09:00:00.000Z",
       refreshError: "invalid_grant",
       requiresSignIn: true,
+      quota: {},
     });
     expect(JSON.stringify(recorded)).not.toContain("example.com");
     const diff = (s.recordAccountStates as unknown as { mock: { calls: Array<[unknown, { diff: (a: unknown, b: unknown) => unknown[] }]> } }).mock.calls[0]![1].diff;
@@ -137,6 +138,40 @@ describe("ingestAccountStates", () => {
       "sign_in_required",
     ]);
     expect(diff("garbage" as never, recorded)).toEqual([]);
+  });
+});
+
+describe("ingestAccountStates for the account pushes", () => {
+  it("keeps weekly meters and token timing, settles against the stored state, and returns what was recorded", async () => {
+    const s = store();
+    (s.recordAccountStates as unknown as { mockImplementationOnce: (fn: (db: unknown, input: { accounts: Array<{ id: string }> }) => Promise<unknown>) => void }).mockImplementationOnce(async (_db, input) => ({
+      accounts: input.accounts.length,
+      events: 1,
+      recorded: [{ workspaceId: WS, hostId: "h", accountId: "c", authIndex: "i1", provider: "codex", kind: "quota_threshold", after: { window: "weekly", band: 80, usedPercent: 82 } }],
+    }));
+    const now = new Date("2026-12-21T12:00:00.000Z");
+    const events = await ingestAccountStates({} as never, s, { workspaceId: WS, hostId: "h" }, {
+      proxy: {
+        accounts: [
+          {
+            id: "c",
+            provider: "codex",
+            label: "c…@x",
+            status: "ready",
+            ref: { authIndex: "i1" },
+            meters: [{ window: "weekly", windowMinutes: 10_080, usedPercent: 82, observedAt: now.toISOString(), junk: "x" }],
+            token: { expiresAt: "2026-12-28T12:00:00.000Z", renewalState: "awaiting_first_renewal", accessToken: "never-stored" },
+          },
+        ],
+      },
+    } as never, now);
+    const call = (s.recordAccountStates as unknown as { mock: { calls: Array<[unknown, { accounts: Array<{ state: Record<string, unknown> }>; settle?: unknown }]> } }).mock.calls[0]?.[1];
+    expect(typeof call?.settle).toBe("function");
+    const state = call?.accounts[0]?.state;
+    expect(state?.quota).toEqual({ weekly: { band: 80, usedPercent: 82 } });
+    expect(state?.token).toEqual({ expiresAt: "2026-12-28T12:00:00.000Z", renewalState: "awaiting_first_renewal", armed: true, due: false, expiring: false });
+    expect(JSON.stringify(state)).not.toContain("never-stored");
+    expect(events).toEqual([{ kind: "quota_threshold", provider: "codex", label: "c…@x", accountId: "c", authIndex: "i1", after: { window: "weekly", band: 80, usedPercent: 82 }, detail: null }]);
   });
 });
 
