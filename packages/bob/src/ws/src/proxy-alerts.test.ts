@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HostSnapshotWire, ProxySnapshotWire } from "./protocol";
-import { deriveProxyAlertState, diffProxyAlerts, type ProxyAlertState } from "./proxy-alerts";
+import { deriveProxyAlertState, diffProxyAlerts, summarizeClientPools, type ProxyAlertState } from "./proxy-alerts";
 
 // Two things about the proxy stop every run: it is unreachable, or a provider
 // has no ready account. Each is worth one push when it starts, not one per
@@ -107,5 +107,62 @@ describe("diffProxyAlerts", () => {
 
   it("says nothing on recovery — the panel going green is the message", () => {
     expect(diffProxyAlerts({ unreachable: true, providersWithoutReadyAccount: ["claude"] }, quiet)).toEqual([]);
+  });
+});
+
+describe("Bob's pools", () => {
+  const indexed = (id: string, provider: string, status: "ready" | "cooldown" | "disabled" | "error", authIndex: string) => ({ ...account(id, provider, status), ref: { authIndex } });
+  const proxy = (accounts: ReturnType<typeof indexed>[], pools: ProxySnapshotWire["pools"]): HostSnapshotWire =>
+    snapshot({ origin: "http://p", reachable: true, checkedAt: now.toISOString(), accounts, pools });
+  const A = "00aa11bb22cc33dd";
+  const B = "1122334455667788";
+  const bReady = indexed("b", "claude", "ready", B);
+  const healthy = [indexed("a", "claude", "ready", A), bReady];
+  const bobOnA: ProxySnapshotWire["pools"] = [{ caller: "bob", fallback: "deny", providers: { claude: [A] } }];
+
+  it("pushes once when a pool's only account stops serving, saying what happens to the requests", () => {
+    const quiet = deriveProxyAlertState(proxy(healthy, bobOnA), now);
+    expect(quiet.poolsWithoutUsableAccount).toEqual({});
+    const cooling = deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA), now, quiet);
+    const alerts = diffProxyAlerts(quiet, cooling, now);
+    expect(alerts.map((a) => [a.type, a.title, a.url])).toEqual([["proxy_pool_unavailable", "No usable Claude account for Bob runs", "/providers"]]);
+    expect(alerts[0]?.body).toBe("Every Claude account in the pool is cooling down, disabled or in error. Requests fail (HTTP 503) until an account in it recovers or the pool changes. Open Providers to change the pool.");
+    // Still cooling: nothing new.
+    expect(diffProxyAlerts(cooling, deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA), now, cooling), now)).toEqual([]);
+  });
+
+  it("says a pool is empty when it lists no account the proxy has, and that an `any` pool falls back", () => {
+    const quiet = deriveProxyAlertState(proxy(healthy, []), now);
+    const empty = deriveProxyAlertState(proxy(healthy, [{ caller: "everyone", fallback: "any", providers: { claude: ["ffffffffffffffff"] } }]), now, quiet);
+    const [alert] = diffProxyAlerts(quiet, empty, now);
+    expect(alert?.title).toBe("No usable Claude account for everyone else");
+    expect(alert?.body).toBe("The pool lists no account the proxy has. Requests fall back to any Claude account, so they run outside the pool. Open Providers to change the pool.");
+  });
+
+  it("records a baseline after a restart instead of repeating, and leaves a provider with no ready account to that alert", () => {
+    const cooling = proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA);
+    // No previous state: a gateway that just started.
+    expect(diffProxyAlerts(undefined, deriveProxyAlertState(cooling, now), now).map((a) => a.type)).toEqual([]);
+    const quiet = deriveProxyAlertState(proxy(healthy, bobOnA), now);
+    const allDown = deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), indexed("b", "claude", "error", B)], bobOnA), now, quiet);
+    expect(diffProxyAlerts(quiet, allDown, now).map((a) => a.type)).toEqual(["provider_no_ready_accounts"]);
+  });
+
+  it("summarises pools by caller for the heartbeat, first match wins, with Bob's provider names", () => {
+    const bob = "a".repeat(64);
+    const server = "b".repeat(64);
+    const summary = summarizeClientPools(
+      [
+        { name: "shared", clients: [bob, server], fallback: "any", providers: { xai: [A] } },
+        { name: "late", clients: [bob], fallback: "deny", providers: { claude: [B] } },
+        { name: "other", clients: ["c".repeat(64)], fallback: "deny", providers: { claude: [A] } },
+        { name: "rest", clients: ["*"], fallback: "any", providers: {} },
+      ],
+      { bob: [bob], server: [server] },
+    );
+    expect(summary).toEqual([
+      { caller: "bob", fallback: "any", providers: { grok: [A] } },
+      { caller: "everyone", fallback: "any", providers: {} },
+    ]);
   });
 });

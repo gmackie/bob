@@ -62,8 +62,8 @@ export class ProxyAlertNotifier {
             ...(alert.accountId ? { accountId: alert.accountId } : {}),
             workspaceId,
             // The phone routes a tap by `url`; the web by `href`. Same place.
-            href: "/nodes",
-            url: "/nodes",
+            href: alert.url ?? "/nodes",
+            url: alert.url ?? "/nodes",
           },
         });
       } catch (error) {
