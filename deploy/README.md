@@ -41,6 +41,14 @@ production` shows the merged commit as active. Do not follow a merge with
 `forge deploy create production`: it rebuilds the same commit on hetzner-master.
 Use the ForgeGraph target only for schema releases (below) and rollbacks.
 
+Always name the target: `forge deploy create production --target production-cf
+--ref <full sha> --wait`. The production stage also lists four `forgegraph-node`
+targets (`runner-systemd`, `coordinator-systemd`, `hermes-systemd`,
+`gateway-systemd`) with `deliveryMode: manual`: they carry health and evidence
+for the services the release scripts deploy (`apps/*/deploy-release.sh`), and
+without `--target` ForgeGraph tries to build them as nix flakes, which this repo
+does not have, so each fails with `flake.nix does not exist`.
+
 The ForgeGraph `production-cf` target performs the guarded migration as the
 final step of `deploy/cloudflare/bob/build.sh schema` on the Tailscale-connected
 deployment node, before the `cf` upload. `scripts/migrate-production.py` obtains Bob's
