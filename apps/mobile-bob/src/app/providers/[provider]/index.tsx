@@ -4,13 +4,15 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-nati
 import { useQuery } from "@tanstack/react-query";
 
 import { Badge, Card, Screen } from "~/components/ui";
+import { ProviderAccountsSection } from "~/features/accounts/ProviderAccounts";
+import { providerRoute } from "~/features/accounts/provider-screen-model";
+import { useAccountsHost } from "~/features/accounts/use-accounts";
 import {
   buildProviderRunGroups,
   buildProviderRunRowModel,
   filterProviderRuns,
   getMobileProviderRunHref,
   getProviderRunsScope,
-  normalizeProviderKey,
 } from "~/features/tablet/dashboard";
 import { getMobileTasksDashboardHref } from "~/features/tablet/navigation";
 import { useSelectedWorkspace } from "~/hooks/use-selected-workspace";
@@ -151,9 +153,13 @@ function ProviderRunSection({
 export default function ProviderDetailScreen() {
   const { data: session, isPending } = authClient.useSession();
   const params = useLocalSearchParams<{ provider: string }>();
-  const provider = normalizeProviderKey(params.provider);
+  // Agents keep their run history; a provider only the proxy knows (Kimi,
+  // Gemini) still shows its accounts.
+  const route = providerRoute(params.provider);
+  const provider = route.runsProvider;
   const { selectedWorkspaceId } = useSelectedWorkspace();
   const scope = getProviderRunsScope(selectedWorkspaceId);
+  const host = useAccountsHost();
 
   // agentRun.list and agentRun.listAll return differently-shaped rows
   // (workspace-scoped vs. global), so their queryOptions types don't unify.
@@ -162,16 +168,16 @@ export default function ProviderDetailScreen() {
     scope.mode === "workspace"
       ? rpc("agent.run.list").queryOptions(
           { workspaceId: scope.workspaceId, limit: 100 },
-          { enabled: Boolean(session), refetchInterval: 10_000 },
+          { enabled: Boolean(session && provider), refetchInterval: 10_000 },
         )
       : rpc("agent.run.listAll").queryOptions(
           { limit: 100 },
-          { enabled: Boolean(session), refetchInterval: 10_000 },
+          { enabled: Boolean(session && provider), refetchInterval: 10_000 },
         )
   );
   const runsQuery = useQuery(runsQueryOptions);
   const runs = useMemo(
-    () => filterProviderRuns([...(runsQuery.data ?? [])] as ProviderRun[], provider),
+    () => (provider ? filterProviderRuns([...(runsQuery.data ?? [])] as ProviderRun[], provider) : []),
     [provider, runsQuery.data],
   );
   const groups = useMemo(() => buildProviderRunGroups(runs), [runs]);
@@ -197,7 +203,7 @@ export default function ProviderDetailScreen() {
               Provider
             </Text>
             <Text className="mt-1 text-3xl font-semibold tracking-tight text-foreground">
-              {provider === "codex" ? "Codex" : "Cursor"}
+              {route.label}
             </Text>
           </View>
           <Pressable
@@ -211,6 +217,16 @@ export default function ProviderDetailScreen() {
           </Pressable>
         </View>
 
+        <ProviderAccountsSection provider={route.accountsProvider} host={host} />
+
+        {!provider ? (
+          <Card className="mb-8">
+            <Text className="text-sm text-muted">
+              No agent named {route.label} is registered, so there are no runs to list here.
+            </Text>
+          </Card>
+        ) : (
+        <>
         <Card variant="elevated" className="mb-5">
           <Text className="text-lg font-semibold text-foreground">
             Session history
@@ -261,9 +277,11 @@ export default function ProviderDetailScreen() {
         ) : (
           <Card className="mb-8">
             <Text className="text-sm text-muted">
-              No {provider === "codex" ? "Codex" : "Cursor"} runs yet.
+              No {route.label} runs yet.
             </Text>
           </Card>
+        )}
+        </>
         )}
       </ScrollView>
     </Screen>
