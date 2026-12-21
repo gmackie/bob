@@ -117,9 +117,20 @@ they go through the proxy's subscription accounts too:
 | `CLIPROXY_INFERENCE_API_KEY` | Optional. A separate proxy API key for these HTTP callers, so the proxy's usage records tell server-side inference from agent runs. Falls back to `CLIPROXY_API_KEY`. |
 
 If you set `CLIPROXY_INFERENCE_API_KEY`, also add it to the budget collector's
-`BOB_BUDGET_BOB_API_KEYS` (see [Budget collector](./budget-collector.md)).
-Otherwise its spend is counted as interactive use, and the governor holds back
-budget for it from your own reserve.
+`BOB_BUDGET_SERVER_API_KEYS` (see [Budget collector](./budget-collector.md)), so
+its spend is recorded as Bob's server-side use (`server`). Otherwise it is
+counted as interactive use, and the governor holds back budget for it from your
+own reserve. A runner reports the SHA-256 fingerprints (never the keys) of its
+`CLIPROXY_API_KEY` and `BOB_BUDGET_BOB_API_KEYS` as caller `bob`, and of
+`CLIPROXY_INFERENCE_API_KEY` and `BOB_BUDGET_SERVER_API_KEYS` as caller
+`server`; the proxy's client pools name callers by these fingerprints.
+
+A runner with `CLIPROXY_MANAGEMENT_KEY` also imports the proxy host's quota
+history every 5 minutes (`GET /v8/management/usage-insights/quotas`) as meter
+samples with source `poller`, starting with a one-time import since
+2026-10-28. Its cursor lives in `BOB_RUNNER_QUOTA_SYNC_STATE` (default
+`~/.bob-runner/budget/quota-sync.json`); `BOB_QUOTA_SYNC=off` turns it off.
+Until the proxy serves that route the sync waits quietly.
 
 Workers never reach the proxy host directly. A Cloudflare Worker that needs
 inference goes through the `babbit` gateway binding.

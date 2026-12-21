@@ -39,7 +39,8 @@ reads them from the proxy's auth files on every ping, which is not destructive.
 |---|---|
 | `CLIPROXY_BASE_URL` | `http://127.0.0.1:8317` (default) |
 | `CLIPROXY_MANAGEMENT_KEY` | the proxy's management key (plaintext; the proxy config stores only its hash) |
-| `BOB_BUDGET_BOB_API_KEYS` | comma-separated proxy API keys Bob uses: the runners' `CLIPROXY_API_KEY`, plus `CLIPROXY_INFERENCE_API_KEY` where a host sets one for server-side inference. Every other key counts as interactive |
+| `BOB_BUDGET_BOB_API_KEYS` | comma-separated proxy API keys Bob's agent runs use: the runners' `CLIPROXY_API_KEY`. Their usage counts as `bob` |
+| `BOB_BUDGET_SERVER_API_KEYS` | optional, comma-separated proxy API keys Bob's server-side inference uses: each host's `CLIPROXY_INFERENCE_API_KEY`. Their usage counts as `server`; a key listed in both variables counts as `server`. Every key in neither counts as interactive |
 | `BOB_GATEWAY_INTERNAL_URL` | `http://100.101.32.120:3003` (hetzner-master over Tailscale) |
 | `BOB_BUDGET_COLLECTOR_TOKEN` | a Bob API key (`gmk_…`) owned by the workspace owner, named `budget-collector@labnuc` |
 | `BOB_WORKSPACE_ID` | the workspace the budget belongs to |

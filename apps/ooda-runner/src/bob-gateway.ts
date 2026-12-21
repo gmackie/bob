@@ -31,9 +31,11 @@ import {
   extractPlanningDrafts,
   PLANNING_DRAFT_INSTRUCTION,
 } from "@bob/execution/planning/extractPlanDrafts";
-import type { ProxyControlAction, ServerProxyLogs, ServerProxySignIn } from "@bob/ws";
+import type { ProxyControlAction, ServerProxyLogs, ServerProxyManage, ServerProxySignIn } from "@bob/ws";
 import { ProxyControl } from "./proxy-control";
 import { UsagePoller } from "./budget/usage-poller";
+import { bobClientKeysFromEnv } from "./budget/client-keys";
+import { QuotaSync } from "./budget/quota-sync";
 import { NativeSessionTracker } from "./budget/native-session";
 import { assertValidWorktreeBranch, INVALID_BRANCH_ERROR, releaseBranchFromStaleWorktrees, worktreeDirectoryName } from "./worktree-prepare.js";
 import {
@@ -313,6 +315,8 @@ export class BobGatewayConnector {
   private readonly proxyControl: ProxyControl | undefined;
   /** Token ledger from the proxy usage queue (BOB-76); absent without a route and management key. */
   private readonly usagePoller: UsagePoller | undefined;
+  /** Quota history from the proxy host's poller, as meter samples; absent without a route and management key. */
+  private readonly quotaSync: QuotaSync | undefined;
   /** Finds each run's agent CLI session id so its proxy usage joins to the run (BOB-76). */
   private readonly nativeSessions = new NativeSessionTracker((runSessionId, nativeSessionId) =>
     this.usagePoller?.linkSession(nativeSessionId, runSessionId),
@@ -409,11 +413,11 @@ export class BobGatewayConnector {
             managementKey,
             // Requests made with this host's proxy keys are Bob's; any other
             // key on the proxy is interactive use. Extra runner keys (e.g. a
-            // review runner) can be listed in BOB_BUDGET_BOB_API_KEYS.
-            bobApiKeys: [
-              proxyRoute.apiKey,
-              ...(process.env.BOB_BUDGET_BOB_API_KEYS ?? "").split(",").map((key) => key.trim()).filter(Boolean),
-            ],
+            // review runner) can be listed in BOB_BUDGET_BOB_API_KEYS, and
+            // server-side inference keys (CLIPROXY_INFERENCE_API_KEY,
+            // BOB_BUDGET_SERVER_API_KEYS) count as `server`.
+            bobApiKeys: [proxyRoute.apiKey, ...bobClientKeysFromEnv(process.env).bob],
+            serverApiKeys: bobClientKeysFromEnv(process.env).server,
             spoolPath,
             send: (msg) => this.send(msg),
             isConnected: () => this.authenticated && this.ws?.readyState === WebSocket.OPEN,
@@ -424,12 +428,37 @@ export class BobGatewayConnector {
             onRunaway: (runSessionId, weighted) => this.stopRunawayRun(runSessionId, weighted),
           })
         : undefined;
+    // Every 5 minutes, the quota readings the proxy host's poller recorded
+    // (idle accounts included), as meter samples. BOB_QUOTA_SYNC=off disables it.
+    this.quotaSync =
+      proxyRoute && managementKey && process.env.BOB_QUOTA_SYNC?.trim() !== "off"
+        ? new QuotaSync({
+            baseUrl: proxyRoute.baseUrl,
+            managementKey,
+            statePath: process.env.BOB_RUNNER_QUOTA_SYNC_STATE ?? join(homedir(), ".bob-runner", "budget", "quota-sync.json"),
+            send: (msg) => {
+              if (!this.authenticated || this.ws?.readyState !== WebSocket.OPEN) return false;
+              this.send(msg);
+              return true;
+            },
+            isConnected: () => this.authenticated && this.ws?.readyState === WebSocket.OPEN,
+            accounts: () => this.credentials.proxyAccounts(),
+            log: (line) => console.log(`[bob-gw] ${JSON.stringify(line)}`),
+          })
+        : undefined;
   }
 
   start(): void {
     this.stopped = false;
     this.connect();
     this.usagePoller?.start();
+    // After the first heartbeat, so readings map to the accounts it reported.
+    if (this.quotaSync) {
+      const quotaSync = this.quotaSync;
+      setTimeout(() => {
+        if (!this.stopped) quotaSync.start();
+      }, 30_000).unref?.();
+    }
     // Re-adopt runs whose detached wrappers outlived the previous runner
     // generation. Status/output frames produced here are journaled by the
     // event buffer and replay after hello_ok, so ordering vs. connection
@@ -443,6 +472,7 @@ export class BobGatewayConnector {
     this.stopped = true;
     this.cleanup();
     this.usagePoller?.stop();
+    this.quotaSync?.stop();
     for (const [sessionId, handle] of this.sessionHandles) {
       if (this.supervisedSessions.has(sessionId)) {
         // Supervised runs survive runner shutdown by design — the detached
@@ -985,6 +1015,26 @@ export class BobGatewayConnector {
           })
           .catch((error: unknown) => {
             console.error("[bob-gw] proxy sign-in failed:", error instanceof Error ? error.message : error);
+          });
+        break;
+      }
+      // Owner-only proxy management: an action name and checked parameters,
+      // answered to the one request that asked, never broadcast.
+      case "proxy_manage": {
+        const m = msg as ServerProxyManage;
+        if (!this.proxyControl) {
+          this.send({
+            type: "proxy_manage_result",
+            requestId: m.requestId,
+            ok: false,
+            detail: "this host is not routed through an inference proxy",
+          } as never);
+          break;
+        }
+        void this.proxyControl
+          .manage(m.requestId, { action: m.action, accountId: m.accountId, params: m.params })
+          .catch((error: unknown) => {
+            console.error("[bob-gw] proxy manage failed:", error instanceof Error ? error.message : error);
           });
         break;
       }

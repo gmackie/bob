@@ -98,6 +98,25 @@ export interface MeterReading {
   windowMinutes?: number;
 }
 
+/**
+ * The freshest of several readings of one account's window, whether it came
+ * from response headers or the proxy host's poller. On a tie the header
+ * reading wins: it is exact for the request that produced it.
+ */
+export function newestMeter<T extends { observedAt: string; source?: string }>(readings: readonly T[]): T | undefined {
+  let best: T | undefined;
+  let bestAt = Number.NEGATIVE_INFINITY;
+  for (const reading of readings) {
+    const at = Date.parse(reading.observedAt);
+    if (!Number.isFinite(at)) continue;
+    if (at > bestAt || (at === bestAt && best?.source === "poller" && reading.source !== "poller")) {
+      best = reading;
+      bestAt = at;
+    }
+  }
+  return best;
+}
+
 export interface GovernorAccountInput {
   accountId: string;
   provider: string;

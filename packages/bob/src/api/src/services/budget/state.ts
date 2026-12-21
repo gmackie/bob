@@ -42,6 +42,8 @@ export function rowsToBudgetState(rows: BudgetStateRows, policy: BudgetPolicy, a
       .sort((x, y) => x.provider.localeCompare(y.provider) || x.accountId.localeCompare(y.accountId)),
     meters: rows.meters.map((m) => ({
       accountId: m.accountId,
+      ...(m.authIndex ? { authIndex: m.authIndex } : {}),
+      ...(m.source === "poller" ? { source: "poller" as const } : {}),
       window: m.windowName,
       ...(m.windowMinutes ? { windowMinutes: m.windowMinutes } : {}),
       usedPercent: Number(m.usedPercent),
@@ -50,13 +52,13 @@ export function rowsToBudgetState(rows: BudgetStateRows, policy: BudgetPolicy, a
       observedAt: m.observedAt.toISOString(),
     })),
     ledger: rows.ledger
-      .filter((l) => l.source === "bob" || l.source === "interactive")
+      .filter((l) => l.source === "bob" || l.source === "interactive" || l.source === "server")
       .map((l) => ({
         hour: l.hour.toISOString(),
         authIndex: l.authIndex,
         provider: l.provider,
         model: l.model,
-        source: l.source as "bob" | "interactive",
+        source: l.source as "bob" | "interactive" | "server",
         requests: l.requests,
         failed: l.failed,
         tokens: tokensOf(l),

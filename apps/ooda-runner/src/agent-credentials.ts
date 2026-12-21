@@ -32,6 +32,7 @@ import type { AuthPrompt, AuthPty, AuthResult, ProviderId } from "@bob/execution
 import { deriveProviderStatusFromProxy, type ProxySnapshotWire } from "@bob/ws";
 
 import { collectProxySnapshot } from "./proxy-monitor";
+import { bobClientKeysFromEnv, callerFingerprints } from "./budget/client-keys";
 
 const PROBE_TIMEOUT_MS = 10_000;
 const PROBE_CACHE_MS = 5 * 60_000;
@@ -194,6 +195,8 @@ export class AgentCredentials {
               route,
               managementKey: environment.CLIPROXY_MANAGEMENT_KEY?.trim() || undefined,
               fetch: this.opts.fetch,
+              // Fingerprints only: client pools name Bob's callers by them.
+              callers: callerFingerprints(bobClientKeysFromEnv(environment)),
             })
           : Promise.resolve(undefined),
       ]);

@@ -32,6 +32,8 @@ export interface UsagePollerOptions {
   managementKey?: string;
   /** This host's proxy API keys; requests made with them are Bob's. */
   bobApiKeys: readonly string[];
+  /** Bob's server-side inference keys; requests made with them are `server`. */
+  serverApiKeys?: readonly string[];
   spoolPath: string;
   /** False when another process drains the queue: only session links are shipped. Default true. */
   drainQueue?: boolean;
@@ -86,7 +88,7 @@ export class UsagePoller {
   }
 
   private loadSpool(): UsageLedger {
-    const ledgerOptions = { bobApiKeys: this.options.bobApiKeys };
+    const ledgerOptions = { bobApiKeys: this.options.bobApiKeys, serverApiKeys: this.options.serverApiKeys ?? [] };
     try {
       const state = JSON.parse(readFileSync(this.options.spoolPath, "utf8")) as UsageLedgerState;
       return UsageLedger.restore(ledgerOptions, state);

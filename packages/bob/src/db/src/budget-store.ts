@@ -6,10 +6,11 @@
  * resending is harmless and a runner that restarted with an empty spool can
  * never shrink a total already recorded.
  */
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 import {
+  budgetAccountEvents,
   budgetAccounts,
   budgetDecisions,
   budgetMeterSamples,
@@ -17,11 +18,12 @@ import {
   budgetPolicyChanges,
   budgetSessionLinks,
   budgetSessionUsage,
+  budgetUsageDaily,
   budgetUsageLedger
   
 } from "./budget-schema.js";
 import { chatConversations, workItems } from "./schema.js";
-import type {BudgetMeterJson} from "./budget-schema.js";
+import type { BudgetMeterJson, BudgetUsageSource } from "./budget-schema.js";
 
 // Structural inputs: the gateway passes @bob/ws wire objects straight through.
 export interface LedgerTokensInput {
@@ -38,10 +40,12 @@ export interface UsageBucketInput {
   authIndex: string;
   provider: string;
   model: string;
-  source: "bob" | "interactive";
+  source: BudgetUsageSource;
   requests: number;
   failed: number;
   tokens: LedgerTokensInput;
+  /** Running totals like the tokens: the latency sum (ms) and a count per fixed bucket. */
+  latency?: { sumMs: number; histogram: number[] };
 }
 
 export interface BobSessionInput {
@@ -70,7 +74,19 @@ export interface MeterAccountInput {
 type Db = PgDatabase<PgQueryResultHKT, any, any>;
 
 const MAX_ROWS = 2_000;
-const LEDGER_SOURCES: ReadonlySet<string> = new Set(["bob", "interactive"]);
+const LEDGER_SOURCES: ReadonlySet<string> = new Set(["bob", "interactive", "server"]);
+const MAX_LATENCY_BUCKETS = 32;
+
+const latencyValues = (latency: UsageBucketInput["latency"]) => ({
+  latencyMsSum: Math.max(0, Math.round(latency?.sumMs ?? 0)),
+  latencyHistogram: (latency?.histogram ?? []).slice(0, MAX_LATENCY_BUCKETS).map((n) => Math.max(0, Math.round(Number(n) || 0))),
+});
+
+/** Element-wise greatest() of two histograms, so a resend never shrinks a bucket. */
+const greatestHistogram = (table: string) =>
+  sql.raw(
+    `coalesce((select array_agg(greatest(coalesce(a, 0), coalesce(b, 0)) order by n) from unnest(excluded.latency_histogram, ${table}.latency_histogram) with ordinality as h(a, b, n)), '{}')`,
+  );
 
 const tokenValues = (tokens: LedgerTokensInput) => ({
   inputTokens: Math.max(0, Math.round(tokens.input)),
@@ -121,6 +137,7 @@ export async function upsertUsageBuckets(
         requests: Math.max(0, Math.round(bucket.requests)),
         failed: Math.max(0, Math.round(bucket.failed)),
         ...tokenValues(bucket.tokens),
+        ...latencyValues(bucket.latency),
       },
     ];
   });
@@ -137,7 +154,11 @@ export async function upsertUsageBuckets(
         budgetUsageLedger.model,
         budgetUsageLedger.source,
       ],
-      set: counterSet("budget_usage_ledger"),
+      set: {
+        ...counterSet("budget_usage_ledger"),
+        latencyMsSum: greatest("budget_usage_ledger", "latency_ms_sum"),
+        latencyHistogram: greatestHistogram("budget_usage_ledger"),
+      },
     });
   return rows.length;
 }
@@ -224,6 +245,49 @@ export async function recordMeterSamples(
   return Math.min(rows.length, MAX_ROWS);
 }
 
+/** One reading from the proxy host's quota poller, keyed by auth_index. */
+export interface PollerMeterSampleInput {
+  accountId: string;
+  authIndex: string;
+  provider: string;
+  window: string;
+  windowMinutes?: number;
+  usedPercent: number;
+  resetsAt?: string;
+  observedAt: string;
+}
+
+/** Poller readings as meter samples with source = poller; a reading already stored is skipped. */
+export async function recordPollerMeterSamples(
+  db: Db,
+  input: { workspaceId: string; hostId: string; samples: readonly PollerMeterSampleInput[] },
+): Promise<number> {
+  const rows = input.samples.slice(0, MAX_ROWS).flatMap((sample) => {
+    const observedAt = validTime(sample.observedAt);
+    if (!observedAt || !Number.isFinite(sample.usedPercent) || !sample.authIndex || !sample.window) return [];
+    return [
+      {
+        workspaceId: input.workspaceId,
+        hostId: input.hostId,
+        accountId: sample.accountId || sample.authIndex,
+        authIndex: sample.authIndex,
+        provider: sample.provider,
+        model: "",
+        windowName: sample.window,
+        windowMinutes: sample.windowMinutes ?? null,
+        usedPercent: Math.min(100, Math.max(0, sample.usedPercent)),
+        resetsAt: validTime(sample.resetsAt) ?? null,
+        status: null,
+        observedAt,
+        source: "poller" as const,
+      },
+    ];
+  });
+  if (rows.length === 0) return 0;
+  await db.insert(budgetMeterSamples).values(rows).onConflictDoNothing();
+  return rows.length;
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2: account states, policy, decisions, and the governor's read model.
 // ---------------------------------------------------------------------------
@@ -268,6 +332,124 @@ export async function upsertBudgetAccounts(
       },
     });
   return rows.length;
+}
+
+/** One row of account history (budget_account_events). */
+export interface AccountEventInput {
+  workspaceId: string;
+  hostId: string;
+  accountId?: string | null;
+  authIndex?: string | null;
+  provider: string;
+  kind: string;
+  /** The user who acted; null when the proxy did it. */
+  actor?: string | null;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
+  detail?: string | null;
+  occurredAt?: Date;
+}
+
+export interface AccountTransitionInput {
+  kind: string;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  detail?: string;
+}
+
+const eventRow = (event: AccountEventInput) => ({
+  workspaceId: event.workspaceId,
+  hostId: event.hostId,
+  accountId: event.accountId ?? null,
+  authIndex: event.authIndex ?? null,
+  provider: event.provider,
+  kind: event.kind.slice(0, 60),
+  actor: event.actor ?? null,
+  before: event.before ?? null,
+  after: event.after ?? null,
+  detail: event.detail ? event.detail.slice(0, 500) : null,
+  ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
+});
+
+/** Append account history rows (control actions, mostly). */
+export async function recordAccountEvents(db: Db, events: readonly AccountEventInput[]): Promise<number> {
+  const rows = events.slice(0, MAX_ROWS).map(eventRow);
+  if (rows.length === 0) return 0;
+  await db.insert(budgetAccountEvents).values(rows);
+  return rows.length;
+}
+
+/**
+ * Account states from a heartbeat, with history: each account's new state is
+ * compared with the one stored, and every transition `diff` names becomes an
+ * event, in the same transaction as the update. An account seen for the first
+ * time is "added"; a row without a stored state (written before history
+ * existed) takes the new state as its baseline silently. An unchanged
+ * heartbeat writes no event.
+ */
+export async function recordAccountStates(
+  db: Db,
+  input: {
+    workspaceId: string;
+    hostId: string;
+    accounts: ReadonlyArray<BudgetAccountInput & { state: Record<string, unknown> }>;
+    diff: (before: Record<string, unknown>, after: Record<string, unknown>) => AccountTransitionInput[];
+    now?: Date;
+  },
+): Promise<{ accounts: number; events: number }> {
+  const accounts = input.accounts.slice(0, 200);
+  if (accounts.length === 0) return { accounts: 0, events: 0 };
+  return db.transaction(async (tx) => {
+    const existing = await tx
+      .select({ accountId: budgetAccounts.accountId, state: budgetAccounts.state })
+      .from(budgetAccounts)
+      .where(and(eq(budgetAccounts.workspaceId, input.workspaceId), inArray(budgetAccounts.accountId, accounts.map((a) => a.id))))
+      .for("update");
+    const prior = new Map(existing.map((row) => [row.accountId, row.state]));
+    const events: AccountEventInput[] = [];
+    for (const account of accounts) {
+      const base = { workspaceId: input.workspaceId, hostId: input.hostId, accountId: account.id, authIndex: account.ref?.authIndex ?? null, provider: account.provider, ...(input.now ? { occurredAt: input.now } : {}) };
+      if (!prior.has(account.id)) {
+        events.push({ ...base, kind: "added", after: { status: account.status } });
+        continue;
+      }
+      const before = prior.get(account.id);
+      if (!before) continue;
+      for (const transition of input.diff(before, account.state)) {
+        events.push({ ...base, kind: transition.kind, before: transition.before ?? null, after: transition.after ?? null, detail: transition.detail ?? null });
+      }
+    }
+    await tx
+      .insert(budgetAccounts)
+      .values(
+        accounts.map((account) => ({
+          workspaceId: input.workspaceId,
+          accountId: account.id,
+          hostId: input.hostId,
+          authIndex: account.ref?.authIndex ?? null,
+          provider: account.provider,
+          label: account.label,
+          status: account.status,
+          detail: account.detail ?? null,
+          state: account.state,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [budgetAccounts.workspaceId, budgetAccounts.accountId],
+        set: {
+          hostId: sql.raw("excluded.host_id"),
+          authIndex: sql.raw("excluded.auth_index"),
+          provider: sql.raw("excluded.provider"),
+          label: sql.raw("excluded.label"),
+          status: sql.raw("excluded.status"),
+          detail: sql.raw("excluded.detail"),
+          state: sql.raw("excluded.state"),
+          updatedAt: sql`now()`,
+        },
+      });
+    if (events.length) await tx.insert(budgetAccountEvents).values(events.map(eventRow));
+    return { accounts: accounts.length, events: events.length };
+  });
 }
 
 const POLICY_ID = "default";
@@ -317,7 +499,7 @@ export async function recordBudgetDecision(
 /** Raw rows the governor's read model is built from (see assembleBudgetState in @bob/ws). */
 export interface BudgetStateRows {
   accounts: { accountId: string; provider: string; label: string; status: string; detail: string | null; authIndex: string | null; updatedAt: Date }[];
-  meters: { accountId: string; windowName: string; windowMinutes: number | null; usedPercent: number; resetsAt: Date | null; status: string | null; observedAt: Date }[];
+  meters: { accountId: string; authIndex?: string | null; windowName: string; windowMinutes: number | null; usedPercent: number; resetsAt: Date | null; status: string | null; observedAt: Date; source?: string }[];
   ledger: { hour: Date; authIndex: string; provider: string; model: string; source: string; requests: number; failed: number; inputTokens: number; outputTokens: number; reasoningTokens: number; cacheReadTokens: number; cacheCreationTokens: number; totalTokens: number }[];
   sessions: { sessionId: string; authIndex: string; provider: string; model: string; requests: number; inputTokens: number; outputTokens: number; reasoningTokens: number; cacheReadTokens: number; cacheCreationTokens: number; totalTokens: number; firstAt: Date; lastAt: Date }[];
 }
@@ -341,7 +523,7 @@ export async function readBudgetStateRows(db: Db, input: { now: Date; ledgerHour
   ]);
   return {
     accounts: accounts.map((a) => ({ accountId: a.accountId, provider: a.provider, label: a.label, status: a.status, detail: a.detail, authIndex: a.authIndex, updatedAt: a.updatedAt })),
-    meters: meters.map((m) => ({ accountId: m.accountId, windowName: m.windowName, windowMinutes: m.windowMinutes, usedPercent: m.usedPercent, resetsAt: m.resetsAt, status: m.status, observedAt: m.observedAt })),
+    meters: meters.map((m) => ({ accountId: m.accountId, authIndex: m.authIndex, windowName: m.windowName, windowMinutes: m.windowMinutes, usedPercent: m.usedPercent, resetsAt: m.resetsAt, status: m.status, observedAt: m.observedAt, source: m.source })),
     ledger: ledger.map((l) => ({ hour: l.hour, authIndex: l.authIndex, provider: l.provider, model: l.model, source: l.source, requests: l.requests, failed: l.failed, inputTokens: l.inputTokens, outputTokens: l.outputTokens, reasoningTokens: l.reasoningTokens, cacheReadTokens: l.cacheReadTokens, cacheCreationTokens: l.cacheCreationTokens, totalTokens: l.totalTokens })),
     sessions: sessions.map((s) => ({ sessionId: s.sessionId, authIndex: s.authIndex, provider: s.provider, model: s.model, requests: s.requests, inputTokens: s.inputTokens, outputTokens: s.outputTokens, reasoningTokens: s.reasoningTokens, cacheReadTokens: s.cacheReadTokens, cacheCreationTokens: s.cacheCreationTokens, totalTokens: s.totalTokens, firstAt: s.firstAt, lastAt: s.lastAt })),
   };
@@ -556,4 +738,147 @@ export async function readWorkItemCostRows(db: Db, input: { since: Date }): Prom
     firstAt: new Date(r.firstAt),
     lastAt: new Date(r.lastAt),
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Retention (provider accounts, 0048): hourly ledger rows and raw meter samples
+// are kept for 90 days; older hourly rows roll up into budget_usage_daily,
+// which is kept for good.
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+const startOfUtcDay = (at: Date) => new Date(Math.floor(at.getTime() / DAY_MS) * DAY_MS);
+
+/** Element-wise sum of two histograms in SQL, for merging into a daily row. */
+const sumHistogram = (table: string) =>
+  sql.raw(
+    `coalesce((select array_agg(coalesce(a, 0) + coalesce(b, 0) order by n) from unnest(excluded.latency_histogram, ${table}.latency_histogram) with ordinality as h(a, b, n)), '{}')`,
+  );
+const additive = (table: string, column: string) => sql.raw(`${table}.${column} + excluded.${column}`);
+
+export interface BudgetRetentionResult {
+  /** UTC days rolled up in this run. */
+  days: string[];
+  hourlyRowsRolledUp: number;
+  dailyRowsWritten: number;
+  meterSamplesDeleted: number;
+}
+
+/**
+ * Roll hourly ledger rows older than `keepDays` (whole UTC days) into daily
+ * rows, delete them, and delete meter samples older than `keepDays`. Each day
+ * is one transaction: its rollup and the deletion of its hourly rows commit
+ * together, so a crash can neither lose nor double-count a day. At most
+ * `maxDays` days per run, oldest first, so a backlog drains over a few runs.
+ */
+export async function applyBudgetRetention(
+  db: Db,
+  input: { now: Date; keepDays?: number; maxDays?: number },
+): Promise<BudgetRetentionResult> {
+  const keepDays = input.keepDays ?? 90;
+  const cutoff = new Date(startOfUtcDay(input.now).getTime() - keepDays * DAY_MS);
+  const result: BudgetRetentionResult = { days: [], hourlyRowsRolledUp: 0, dailyRowsWritten: 0, meterSamplesDeleted: 0 };
+
+  const [oldest] = await db
+    .select({ hour: sql<string>`min(${budgetUsageLedger.hour})` })
+    .from(budgetUsageLedger)
+    .where(lt(budgetUsageLedger.hour, cutoff));
+  let day = oldest?.hour ? startOfUtcDay(new Date(oldest.hour)) : undefined;
+  for (let n = 0; day && day < cutoff && n < (input.maxDays ?? 7); n += 1) {
+    const from = day;
+    const to = new Date(from.getTime() + DAY_MS);
+    const written = await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(budgetUsageLedger)
+        .where(and(gte(budgetUsageLedger.hour, from), lt(budgetUsageLedger.hour, to)))
+        .for("update");
+      if (rows.length === 0) return { hourly: 0, daily: 0 };
+      const dayKey = from.toISOString().slice(0, 10);
+      type DailyRollup = typeof budgetUsageDaily.$inferInsert & {
+        requests: number;
+        failed: number;
+        inputTokens: number;
+        outputTokens: number;
+        reasoningTokens: number;
+        cacheReadTokens: number;
+        cacheCreationTokens: number;
+        totalTokens: number;
+        latencyMsSum: number;
+        latencyHistogram: number[];
+      };
+      const daily = new Map<string, DailyRollup>();
+      for (const row of rows) {
+        const key = [row.workspaceId, row.hostId, row.authIndex, row.model, row.source].join("\u0000");
+        const into = daily.get(key) ?? {
+          workspaceId: row.workspaceId,
+          hostId: row.hostId,
+          day: dayKey,
+          authIndex: row.authIndex,
+          provider: row.provider,
+          model: row.model,
+          source: row.source,
+          requests: 0,
+          failed: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          totalTokens: 0,
+          latencyMsSum: 0,
+          latencyHistogram: [],
+        };
+        into.requests += row.requests;
+        into.failed += row.failed;
+        into.inputTokens += Number(row.inputTokens);
+        into.outputTokens += Number(row.outputTokens);
+        into.reasoningTokens += Number(row.reasoningTokens);
+        into.cacheReadTokens += Number(row.cacheReadTokens);
+        into.cacheCreationTokens += Number(row.cacheCreationTokens);
+        into.totalTokens += Number(row.totalTokens);
+        into.latencyMsSum += Number(row.latencyMsSum);
+        (row.latencyHistogram ?? []).forEach((count, i) => {
+          into.latencyHistogram[i] = (into.latencyHistogram[i] ?? 0) + Number(count);
+        });
+        daily.set(key, into);
+      }
+      const values = [...daily.values()];
+      for (let i = 0; i < values.length; i += 500) {
+        await tx
+          .insert(budgetUsageDaily)
+          .values(values.slice(i, i + 500))
+          .onConflictDoUpdate({
+            target: [budgetUsageDaily.workspaceId, budgetUsageDaily.hostId, budgetUsageDaily.day, budgetUsageDaily.authIndex, budgetUsageDaily.model, budgetUsageDaily.source],
+            set: {
+              requests: additive("budget_usage_daily", "requests"),
+              failed: additive("budget_usage_daily", "failed"),
+              inputTokens: additive("budget_usage_daily", "input_tokens"),
+              outputTokens: additive("budget_usage_daily", "output_tokens"),
+              reasoningTokens: additive("budget_usage_daily", "reasoning_tokens"),
+              cacheReadTokens: additive("budget_usage_daily", "cache_read_tokens"),
+              cacheCreationTokens: additive("budget_usage_daily", "cache_creation_tokens"),
+              totalTokens: additive("budget_usage_daily", "total_tokens"),
+              latencyMsSum: additive("budget_usage_daily", "latency_ms_sum"),
+              latencyHistogram: sumHistogram("budget_usage_daily"),
+              updatedAt: sql`now()`,
+            },
+          });
+      }
+      await tx.delete(budgetUsageLedger).where(and(gte(budgetUsageLedger.hour, from), lt(budgetUsageLedger.hour, to)));
+      return { hourly: rows.length, daily: values.length };
+    });
+    if (written.hourly > 0) result.days.push(from.toISOString().slice(0, 10));
+    result.hourlyRowsRolledUp += written.hourly;
+    result.dailyRowsWritten += written.daily;
+    day = to;
+  }
+
+  const sampleCutoff = new Date(input.now.getTime() - keepDays * DAY_MS);
+  const deleted = await db
+    .delete(budgetMeterSamples)
+    .where(lt(budgetMeterSamples.observedAt, sampleCutoff))
+    .returning({ observedAt: budgetMeterSamples.observedAt });
+  result.meterSamplesDeleted = deleted.length;
+  return result;
 }

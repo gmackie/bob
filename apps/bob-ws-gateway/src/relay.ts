@@ -34,17 +34,24 @@ import {
 } from "./protocol.js";
 import type {
   ClientProxyLogsResult,
+  ClientProxyManageResult,
   ClientProxySignInResult,
   ServerProxyControl,
   ServerProxyLogs,
+  ServerProxyManage,
   ServerProxySignIn,
 } from "./protocol.js";
 import type { SessionEventRecord } from "./persistence.js";
+
+/** Daemon answers that go back to the one request that asked, never broadcast. */
+type PrivateProxyAnswer = ClientProxySignInResult | ClientProxyLogsResult | ClientProxyManageResult;
 import { pushToUser } from "./push.js";
 import { workspaceOwnerId } from "./auth.js";
 import { ProxyAlertNotifier } from "./proxy-alert-notifier.js";
-import { ingestAccountStates, ingestBudgetUsage, ingestMeterSamples, type BudgetStore } from "./budget-ingest.js";
-import { recordMeterSamples, upsertBobSessions, upsertBudgetAccounts, upsertSessionLinks, upsertUsageBuckets } from "@bob/db";
+import { ingestAccountStates, ingestBudgetUsage, ingestMeterSamples, ingestQuotaSamples, type BudgetStore } from "./budget-ingest.js";
+import { controlAuditEvent, type ControlAuditInput } from "./account-audit.js";
+import { PROXY_MANAGE_MUTATIONS } from "@bob/ws";
+import { recordAccountEvents, recordAccountStates, recordMeterSamples, recordPollerMeterSamples, upsertBobSessions, upsertBudgetAccounts, upsertSessionLinks, upsertUsageBuckets } from "@bob/db";
 import { enqueueTransition } from "./outbox.js";
 import { parsePrUrl } from "./pr-url.js";
 import { orphanReapCutoffs } from "./reap-orphans.js";
@@ -169,7 +176,7 @@ export interface RelayConfig {
 
 
 
-export const budgetStore: BudgetStore = { recordMeterSamples, upsertBobSessions, upsertBudgetAccounts, upsertSessionLinks, upsertUsageBuckets };
+export const budgetStore: BudgetStore = { recordAccountStates, recordMeterSamples, recordPollerMeterSamples, upsertBobSessions, upsertBudgetAccounts, upsertSessionLinks, upsertUsageBuckets };
 
 export class Relay {
   private readonly cfg: RelayConfig;
@@ -862,6 +869,7 @@ export class Relay {
       // the proxy refused, which is exactly what the panel exists to show.
       case "proxy_control_result":
         if (conn.kind === "daemon" && conn.workspaceId) {
+          this.settleControlAudit(conn.workspaceId, msg.requestId, msg.ok === true, typeof msg.detail === "string" ? msg.detail : undefined);
           await this.broadcastToWorkspace(conn.workspaceId, {
             type: "proxy_control_result",
             workspaceId: conn.workspaceId,
@@ -876,6 +884,7 @@ export class Relay {
       // daemon of that request's workspace.
       case "proxy_sign_in_result":
       case "proxy_logs_result":
+      case "proxy_manage_result":
         if (conn.kind === "daemon" && conn.workspaceId) {
           this.settleProxyAnswer(conn.workspaceId, msg);
         }
@@ -886,6 +895,14 @@ export class Relay {
         if (conn.kind === "daemon" && conn.workspaceId) {
           await ingestBudgetUsage(db, budgetStore, { workspaceId: conn.workspaceId, hostId: conn.hostId ?? "unknown" }, msg)
             .catch((error) => console.error("[relay] budget_usage failed:", error instanceof Error ? error.message : error));
+        }
+        return;
+      // Quota readings from the proxy host's poller. Daemon-only, like the
+      // ledger: they decide how much budget the governor believes is left.
+      case "budget_quota":
+        if (conn.kind === "daemon" && conn.workspaceId) {
+          await ingestQuotaSamples(db, budgetStore, { workspaceId: conn.workspaceId, hostId: conn.hostId ?? "unknown" }, msg)
+            .catch((error) => console.error("[relay] budget_quota failed:", error instanceof Error ? error.message : error));
         }
         return;
       case "ping":
@@ -2944,12 +2961,51 @@ export class Relay {
     return true;
   }
 
-  /** Same contract as dispatch control: false means "no daemon", never a silent drop. */
-  requestProxyControl(workspaceId: string, msg: ServerProxyControl): boolean {
+  /**
+   * Same contract as dispatch control: false means "no daemon", never a silent
+   * drop. With `actor`, the action is written to the account's history once
+   * the daemon answers (or after a minute without an answer).
+   */
+  requestProxyControl(workspaceId: string, msg: ServerProxyControl, audit?: { actor: string | null }): boolean {
     const daemon = this.daemonByWorkspace.get(workspaceId);
     if (!daemon) return false;
+    if (audit && !this.pendingControlAudits.has(msg.requestId)) {
+      const timer = setTimeout(() => this.settleControlAudit(workspaceId, msg.requestId, false, "no answer from the host daemon"), 60_000);
+      timer.unref?.();
+      this.pendingControlAudits.set(msg.requestId, {
+        workspaceId,
+        hostId: daemon.hostId ?? "unknown",
+        action: msg.action,
+        ...(msg.accountId ? { accountId: msg.accountId } : {}),
+        actor: audit.actor,
+        timer,
+      });
+    }
     this.send(daemon, msg);
     return true;
+  }
+
+  /** Control actions waiting for their result, so the history row records the outcome. */
+  private readonly pendingControlAudits = new Map<
+    string,
+    { workspaceId: string; hostId: string; action: string; accountId?: string; actor: string | null; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  private settleControlAudit(workspaceId: string, requestId: string, ok: boolean, detail?: string): void {
+    const pending = this.pendingControlAudits.get(requestId);
+    if (!pending || pending.workspaceId !== workspaceId) return;
+    this.pendingControlAudits.delete(requestId);
+    clearTimeout(pending.timer);
+    this.recordControlEvent({ workspaceId, hostId: pending.hostId, action: pending.action, ...(pending.accountId ? { accountId: pending.accountId } : {}), actor: pending.actor, ok, ...(detail ? { detail } : {}) });
+  }
+
+  /** Write one control action to account history. Best-effort: never blocks or fails the action. */
+  recordControlEvent(input: Omit<ControlAuditInput, "snapshot">): void {
+    const snapshot = this.daemonByWorkspace.get(input.workspaceId)?.hostSnapshot;
+    const event = controlAuditEvent({ ...input, ...(snapshot ? { snapshot } : {}) });
+    void recordAccountEvents(db, [event]).catch((error) =>
+      console.error("[relay] account event failed:", error instanceof Error ? error.message : error),
+    );
   }
 
   /**
@@ -2961,15 +3017,15 @@ export class Relay {
     string,
     {
       workspaceId: string;
-      type: "proxy_sign_in_result" | "proxy_logs_result";
-      resolve: (result: ClientProxySignInResult | ClientProxyLogsResult | "timeout") => void;
+      type: PrivateProxyAnswer["type"];
+      resolve: (result: PrivateProxyAnswer | "timeout") => void;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
 
-  private awaitProxyAnswer<R extends ClientProxySignInResult | ClientProxyLogsResult>(
+  private awaitProxyAnswer<R extends PrivateProxyAnswer>(
     workspaceId: string,
-    msg: ServerProxySignIn | ServerProxyLogs,
+    msg: ServerProxySignIn | ServerProxyLogs | ServerProxyManage,
     type: R["type"],
     timeoutMs: number,
   ): Promise<R | "offline" | "timeout"> {
@@ -2987,7 +3043,7 @@ export class Relay {
       this.pendingProxyAnswers.set(msg.requestId, {
         workspaceId,
         type,
-        resolve: resolve as (result: ClientProxySignInResult | ClientProxyLogsResult | "timeout") => void,
+        resolve: resolve as (result: PrivateProxyAnswer | "timeout") => void,
         timer,
       });
       this.send(daemon, msg);
@@ -3018,8 +3074,38 @@ export class Relay {
     return this.awaitProxyAnswer<ClientProxyLogsResult>(workspaceId, msg, "proxy_logs_result", timeoutMs);
   }
 
+  /**
+   * Owner-only proxy management (routing fields, pools, routing, bindings,
+   * history, reset credits), answered to this caller only. The message holds an
+   * action name and checked parameters; the daemon owns every URL and path.
+   */
+  async requestProxyManage(
+    workspaceId: string,
+    msg: ServerProxyManage,
+    audit?: { actor: string | null },
+    timeoutMs = 25_000,
+  ): Promise<ClientProxyManageResult | "offline" | "timeout"> {
+    const hostId = this.daemonByWorkspace.get(workspaceId)?.hostId ?? "unknown";
+    const answer = await this.awaitProxyAnswer<ClientProxyManageResult>(workspaceId, msg, "proxy_manage_result", timeoutMs);
+    // Every change goes into account history with who made it; reads do not.
+    if (audit && answer !== "offline" && PROXY_MANAGE_MUTATIONS.has(msg.action)) {
+      this.recordControlEvent({
+        workspaceId,
+        hostId,
+        action: msg.action,
+        ...(msg.accountId ? { accountId: msg.accountId } : {}),
+        actor: audit.actor,
+        ...(msg.params ? { params: msg.params } : {}),
+        ok: answer !== "timeout" && answer.ok === true,
+        ...(answer === "timeout" ? { detail: "no answer from the host daemon" } : answer.detail ? { detail: answer.detail } : {}),
+        ...(answer !== "timeout" && answer.data ? { data: answer.data } : {}),
+      });
+    }
+    return answer;
+  }
+
   /** A daemon's private answer, delivered only to the request it belongs to. */
-  private settleProxyAnswer(workspaceId: string, result: ClientProxySignInResult | ClientProxyLogsResult): void {
+  private settleProxyAnswer(workspaceId: string, result: PrivateProxyAnswer): void {
     const pending = this.pendingProxyAnswers.get(result.requestId);
     // A daemon may only answer for its own workspace's requests, with the kind of answer asked for.
     if (!pending || pending.workspaceId !== workspaceId || pending.type !== result.type) return;

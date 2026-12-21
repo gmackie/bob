@@ -30,6 +30,7 @@ const historical = files.filter(
       "0045_mcp_linear_links.sql",
       "0046_llavero_mcp_link.sql",
       "0047_proxy_sign_in_notification.sql",
+      "0048_provider_accounts.sql",
     ].includes(entry.filename),
 );
 

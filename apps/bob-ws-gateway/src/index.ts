@@ -15,6 +15,7 @@ import { Relay, budgetStore } from "./relay.js";
 import { createBudgetUsageHandler } from "./budget-http.js";
 import { ingestBudgetUsage } from "./budget-ingest.js";
 import { parseProxySignInBody } from "./proxy-sign-in.js";
+import { parseProxyManageBody } from "./proxy-manage.js";
 import {
   createNudgeHandler,
   createWorkspaceEventHandler,
@@ -451,6 +452,7 @@ const server = createServer(traceHttpRequest(async (req, res) => {
       action?: string;
       accountId?: string;
       requestId?: string;
+      actorUserId?: unknown;
     } | null;
     if (!body?.workspaceId || !body?.requestId) {
       res.writeHead(400, { "Content-Type": "application/json" });
@@ -487,12 +489,19 @@ const server = createServer(traceHttpRequest(async (req, res) => {
       action,
     });
 
-    const delivered = relay.requestProxyControl(body.workspaceId, {
-      type: "proxy_control",
-      requestId: body.requestId,
-      action,
-      ...(body.accountId ? { accountId: body.accountId } : {}),
-    });
+    // Account history names who acted: the api-key owner, or the user the API
+    // vouches for when it calls with the shared secret.
+    const actor = principal.kind === "apiKey" ? principal.userId : typeof body.actorUserId === "string" && body.actorUserId.length <= 256 ? body.actorUserId : null;
+    const delivered = relay.requestProxyControl(
+      body.workspaceId,
+      {
+        type: "proxy_control",
+        requestId: body.requestId,
+        action,
+        ...(body.accountId ? { accountId: body.accountId } : {}),
+      },
+      { actor },
+    );
     res.writeHead(delivered ? 200 : 503, { "Content-Type": "application/json" });
     res.end(JSON.stringify(delivered ? { ok: true } : { error: "Host daemon is not connected" }));
     return;
@@ -562,6 +571,56 @@ const server = createServer(traceHttpRequest(async (req, res) => {
         ok: answer.ok,
         ...(answer.signIn ? { signIn: answer.signIn } : {}),
         ...(answer.detail ? { detail: answer.detail } : {}),
+      }),
+    );
+    return;
+  }
+
+  // Owner-only proxy management: routing fields, client pools, proxy-wide
+  // routing, session bindings, quota and credit history, Codex reset credits.
+  // The body names an action; the daemon owns every URL and config path. The
+  // answer goes back to this caller only, like sign-in.
+  if (req.method === "POST" && req.url === "/internal/proxy-manage") {
+    const bearer = bearerFrom(req.headers.authorization);
+    const principal = bearer ? await validateInternalBearer(bearer) : null;
+    if (!principal) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
+    const parsed = parseProxyManageBody((await readJsonBody(req)) as Record<string, unknown> | null);
+    if ("error" in parsed) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: parsed.error }));
+      return;
+    }
+    const ownerId = await workspaceOwnerId(parsed.workspaceId);
+    if (!ownerId || !principalMayActAs(principal, ownerId)) {
+      auditInternal(principal, "internal.denied", { endpoint: "proxy-manage", workspaceId: parsed.workspaceId });
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden: not this workspace's owner" }));
+      return;
+    }
+    auditInternal(principal, "internal.proxy_manage", {
+      workspaceId: parsed.workspaceId,
+      action: parsed.message.action,
+      ...(parsed.message.accountId ? { accountId: parsed.message.accountId } : {}),
+    });
+    const actor = principal.kind === "apiKey" ? principal.userId : (parsed.actorUserId ?? null);
+    const answer = await relay.requestProxyManage(parsed.workspaceId, parsed.message, { actor });
+    if (answer === "offline" || answer === "timeout") {
+      res.writeHead(answer === "offline" ? 503 : 504, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: answer === "offline" ? "Host daemon is not connected" : "The host daemon did not answer in time" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(
+      JSON.stringify({
+        ok: answer.ok === true,
+        ...(typeof answer.detail === "string" && answer.detail ? { detail: answer.detail.slice(0, 1_000) } : {}),
+        ...(answer.conflict === true ? { conflict: true } : {}),
+        ...(typeof answer.etag === "string" && answer.etag.length <= 200 ? { etag: answer.etag } : {}),
+        ...(answer.data && typeof answer.data === "object" && !Array.isArray(answer.data) ? { data: answer.data } : {}),
       }),
     );
     return;

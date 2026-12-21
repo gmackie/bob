@@ -584,6 +584,60 @@ describe("Relay", () => {
       expect(JSON.stringify(browser.sent)).not.toContain("line one");
     });
 
+    it("answers proxy management privately and writes a change to account history with its user", async () => {
+      const daemon = new FakeWs();
+      relay.handleConnection(daemon as any);
+      daemon.receive({ type: "hello", clientId: "hetzner-bob", deviceType: "daemon", token: "good-daemon", workspaceId: "ws-1" } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      const browser = new FakeWs();
+      relay.handleConnection(browser as any);
+      browser.receive({ type: "hello", clientId: "web", deviceType: "web", token: "good-browser" });
+      await new Promise((r) => setImmediate(r));
+      browser.receive({ type: "subscribe_workspace", workspaceId: "ws-1" });
+      await new Promise((r) => setImmediate(r));
+      vi.mocked(db.insert).mockClear();
+
+      const read = relay.requestProxyManage("ws-1", { type: "proxy_manage", requestId: "pm-1", action: "client_pools_get" }, { actor: "user-1" }, 200);
+      expect(daemon.sentOfType("proxy_manage")).toEqual([expect.objectContaining({ requestId: "pm-1", action: "client_pools_get" })]);
+      // A browser cannot answer for the daemon, and a logs answer is not a manage answer.
+      browser.receive({ type: "proxy_manage_result", requestId: "pm-1", ok: true } as ClientMessage);
+      daemon.receive({ type: "proxy_logs_result", requestId: "pm-1", ok: true } as ClientMessage);
+      daemon.receive({ type: "proxy_manage_result", requestId: "pm-1", ok: true, etag: '"e1"', data: { kind: "client_pools", pools: [], clientKeyCount: 6, knownFingerprints: [], stats: {} } } as ClientMessage);
+      await expect(read).resolves.toMatchObject({ ok: true, etag: '"e1"', data: { kind: "client_pools", clientKeyCount: 6 } });
+      await new Promise((r) => setImmediate(r));
+      expect(JSON.stringify(browser.sent)).not.toContain("clientKeyCount");
+      // Reads write no history.
+      expect(db.insert).not.toHaveBeenCalled();
+
+      const write = relay.requestProxyManage(
+        "ws-1",
+        { type: "proxy_manage", requestId: "pm-2", action: "routing_set", params: { routing: { field: "strategy", value: "fill-first" }, etag: '"e1"' } },
+        { actor: "user-1" },
+        200,
+      );
+      daemon.receive({ type: "proxy_manage_result", requestId: "pm-2", ok: true } as ClientMessage);
+      await expect(write).resolves.toMatchObject({ ok: true });
+      await new Promise((r) => setImmediate(r));
+      expect(db.insert).toHaveBeenCalledTimes(1);
+    });
+
+    it("writes a proxy_control action to history once its result arrives", async () => {
+      const daemon = new FakeWs();
+      relay.handleConnection(daemon as any);
+      daemon.receive({ type: "hello", clientId: "hetzner-bob", deviceType: "daemon", token: "good-daemon", workspaceId: "ws-1" } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      vi.mocked(db.insert).mockClear();
+      relay.requestProxyControl("ws-1", { type: "proxy_control", requestId: "pc-1", action: "disable", accountId: "claude-1" }, { actor: "user-1" });
+      expect(db.insert).not.toHaveBeenCalled();
+      daemon.receive({ type: "proxy_control_result", requestId: "pc-1", ok: true } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      expect(db.insert).toHaveBeenCalledTimes(1);
+      // The same result again writes nothing more.
+      daemon.receive({ type: "proxy_control_result", requestId: "pc-1", ok: true } as ClientMessage);
+      await new Promise((r) => setImmediate(r));
+      expect(db.insert).toHaveBeenCalledTimes(1);
+    });
+
     it("includes planning draft and produced task counts in workspace snapshots", async () => {
       (db.query.chatConversations.findMany as any).mockResolvedValueOnce([
         {

@@ -20,15 +20,38 @@
 
 import { redactDetail, type ProxyRoute } from "@bob/execution/providers";
 import {
+  clientPoolsToProxy,
+  isProxyManageAction,
+  parseClientPoolsDocument,
+  parseCreditHistory,
+  parseCredentialModels,
+  parseProxyManageParams,
+  parseQuotaPage,
+  parseResetCredits,
+  PROXY_MANAGE_ACCOUNT_ACTIONS,
+  PROXY_MANAGE_MUTATIONS,
   PROXY_SIGN_IN_PROVIDERS,
   type ProxyAccountWire,
   type ProxyControlAction,
+  type ProxyCredentialFieldsPatch,
   type ProxyLogsWire,
+  type ProxyManageData,
+  type ProxyRoutingWire,
   type ProxySignInWire,
+  type ServerProxyManage,
   type ServerProxySignIn,
 } from "@bob/ws";
 
-import { describeManagementStatus, managementUrl, MANAGEMENT_PATHS } from "./proxy-management";
+import {
+  codexResetCreditCall,
+  describeManagementStatus,
+  managementFetch,
+  managementUrl,
+  MANAGEMENT_PATHS,
+  ROUTING_CONFIG_PATHS,
+  routingConfigPath,
+  type CodexResetCreditEndpoint,
+} from "./proxy-management";
 
 const CONTROL_TIMEOUT_MS = 15_000;
 /** The proxy expires its own sign-in sessions well inside this; it only bounds the map. */
@@ -61,6 +84,9 @@ export interface ProxyControlOptions {
 }
 
 type Outcome = { ok: boolean; detail?: string };
+type ManageOutcome = Outcome & { conflict?: boolean; etag?: string; data?: ProxyManageData };
+type ManageRequest = Pick<ServerProxyManage, "accountId"> & { action: unknown; params?: unknown };
+type JsonAnswer = { ok: true; status: number; body: unknown; etag?: string } | { ok: false; detail: string };
 type SignInOutcome = Outcome & { signIn?: ProxySignInWire };
 type SignInRequest = Pick<ServerProxySignIn, "step" | "provider" | "accountId" | "state" | "redirectUrl">;
 
@@ -115,6 +141,228 @@ export class ProxyControl {
         // The new account appears with the next heartbeat instead.
       }
     }
+  }
+
+  /**
+   * Owner-only management beyond the account buttons (proxy_manage). The
+   * action name picks one fixed management call; the parameters are checked
+   * again here, the last stop before the proxy. Answered privately, and a
+   * successful change is followed by a fresh snapshot.
+   */
+  async manage(requestId: string, request: ManageRequest): Promise<void> {
+    let result: ManageOutcome;
+    try {
+      result = await this.performManage(request);
+    } catch (error) {
+      result = { ok: false, detail: `proxy management failed: ${redactDetail(error instanceof Error ? error.message : "unknown error")}` };
+    }
+    this.opts.send({ type: "proxy_manage_result", requestId, ...result });
+    if (result.ok && isProxyManageAction(request.action) && PROXY_MANAGE_MUTATIONS.has(request.action)) {
+      try {
+        await this.opts.refreshSnapshot();
+      } catch {
+        // The change shows with the next heartbeat instead.
+      }
+    }
+  }
+
+  private async performManage(request: ManageRequest): Promise<ManageOutcome> {
+    if (!isProxyManageAction(request.action)) return { ok: false, detail: `unknown proxy action ${String(request.action)}` };
+    const action = request.action;
+    if (!this.opts.managementKey) return { ok: false, detail: NO_KEY_DETAIL };
+    const parsed = parseProxyManageParams(action, request.params);
+    if (!parsed.ok) return { ok: false, detail: parsed.error };
+    const params = parsed.value;
+
+    let account: ProxyAccountWire | undefined;
+    if (PROXY_MANAGE_ACCOUNT_ACTIONS.has(action)) {
+      account = request.accountId ? this.opts.accounts().find((a) => a.id === request.accountId) : undefined;
+      if (!account) return { ok: false, detail: `unknown account ${String(request.accountId ?? "")}`.trim() };
+    }
+
+    switch (action) {
+      case "credential_fields_set": {
+        // The fields route addresses a credential by file name.
+        const name = account?.ref?.name;
+        if (!name) return { ok: false, detail: "the proxy reported no credential file for this account" };
+        const answer = await this.managementJson("PATCH", MANAGEMENT_PATHS.credentialsFields, { body: { name, ...fieldsForProxy(params.fields ?? {}) } });
+        return answer.ok ? statusOutcome(answer, "change routing fields") : answer;
+      }
+      case "credential_models": {
+        const name = account?.ref?.name;
+        if (!name) return { ok: false, detail: "the proxy reported no credential file for this account" };
+        const answer = await this.managementJson("GET", MANAGEMENT_PATHS.credentialsModels, { query: { name } });
+        if (!answer.ok) return answer;
+        if (answer.status >= 300) return statusOutcome(answer, "list an account's models");
+        const models = parseCredentialModels(answer.body);
+        return models ? { ok: true, data: { kind: "models", models } } : { ok: false, detail: "the proxy answered with an unreadable model list" };
+      }
+      case "client_pools_get":
+      case "client_pools_set": {
+        const answer =
+          action === "client_pools_get"
+            ? await this.managementJson("GET", MANAGEMENT_PATHS.clientPools)
+            : await this.managementJson("PUT", MANAGEMENT_PATHS.clientPools, { body: clientPoolsToProxy(params.pools ?? []), ifMatch: params.etag });
+        if (!answer.ok) return answer;
+        const doc = parseClientPoolsDocument(answer.body);
+        if (answer.status === 412) {
+          return { ok: false, conflict: true, detail: "the pools changed since you read them; reload and try again", ...(answer.etag ? { etag: answer.etag } : {}), ...(doc ? { data: { kind: "client_pools", ...doc } } : {}) };
+        }
+        if (answer.status >= 300) return statusOutcome(answer, "manage client pools");
+        if (!doc) return { ok: false, detail: "the proxy answered with an unreadable pools document" };
+        return { ok: true, ...(answer.etag ? { etag: answer.etag } : {}), data: { kind: "client_pools", ...doc } };
+      }
+      case "routing_get":
+        return this.readRouting();
+      case "routing_set": {
+        const change = params.routing;
+        const path = change ? routingConfigPath(change.field) : undefined;
+        if (!change || !path) return { ok: false, detail: "that routing setting cannot be changed from Bob" };
+        const answer = await this.managementJson("PUT", path, { body: change.value, ifMatch: params.etag });
+        if (!answer.ok) return answer;
+        if (answer.status === 412) {
+          const current = await this.readRouting();
+          return { ...current, ok: false, conflict: true, detail: "the proxy config changed since you read it; reload and try again" };
+        }
+        if (answer.status >= 300) return statusOutcome(answer, "change routing");
+        return this.readRouting();
+      }
+      case "session_affinity_release": {
+        const authIndex = account?.ref?.authIndex;
+        const name = account?.ref?.name;
+        const query = authIndex ? { auth_index: authIndex } : name ? { name } : undefined;
+        if (!query) return { ok: false, detail: "the proxy reported no management handle for this account" };
+        const answer = await this.managementJson("DELETE", MANAGEMENT_PATHS.sessionAffinity, { query });
+        if (!answer.ok) return answer;
+        if (answer.status >= 300) return statusOutcome(answer, "release session bindings");
+        const removed = typeof (answer.body as { removed?: unknown } | null)?.removed === "number" ? ((answer.body as { removed: number }).removed) : null;
+        return { ok: true, data: { kind: "session_affinity", removed } };
+      }
+      case "quota_history": {
+        const answer = await this.managementJson("GET", MANAGEMENT_PATHS.quotaHistory, {
+          query: { since: params.since, auth_index: params.authIndex, cursor: params.cursor, limit: params.limit },
+        });
+        if (!answer.ok) return answer;
+        if (answer.status >= 300) return statusOutcome(answer, "serve quota history");
+        const page = parseQuotaPage(answer.body);
+        return page ? { ok: true, data: { kind: "quota_history", ...page } } : { ok: false, detail: "the proxy answered with an unreadable quota page" };
+      }
+      case "credit_history": {
+        const answer = await this.managementJson("GET", MANAGEMENT_PATHS.creditHistory, { query: { auth_index: params.authIndex } });
+        if (!answer.ok) return answer;
+        if (answer.status >= 300) return statusOutcome(answer, "serve credit history");
+        const credits = parseCreditHistory(answer.body);
+        return credits ? { ok: true, data: { kind: "credit_history", credits } } : { ok: false, detail: "the proxy answered with unreadable credit history" };
+      }
+      case "reset_credits_list":
+      case "reset_credit_redeem":
+        return this.codexResetCredits(action === "reset_credits_list" ? "list" : "redeem", account);
+      default:
+        return { ok: false, detail: `unknown proxy action ${String(action)}` };
+    }
+  }
+
+  private async readRouting(): Promise<ManageOutcome> {
+    const fields = Object.keys(ROUTING_CONFIG_PATHS) as Array<keyof typeof ROUTING_CONFIG_PATHS>;
+    const answers = await Promise.all(fields.map((field) => this.managementJson("GET", ROUTING_CONFIG_PATHS[field])));
+    const routing: ProxyRoutingWire = { strategy: null, sessionAffinity: null, sessionAffinityTtl: null };
+    let etag: string | undefined;
+    for (const [index, answer] of answers.entries()) {
+      if (!answer.ok) return answer;
+      // An unset field reads as 404 not_found: the proxy's default applies.
+      if (answer.status === 404) {
+        etag ??= answer.etag;
+        continue;
+      }
+      if (answer.status >= 300) return statusOutcome(answer, "read routing settings");
+      etag = answer.etag ?? etag;
+      const value = answer.body;
+      switch (fields[index]) {
+        case "strategy":
+          routing.strategy = typeof value === "string" && value.length <= 40 ? value : null;
+          break;
+        case "sessionAffinity":
+          routing.sessionAffinity = typeof value === "boolean" ? value : null;
+          break;
+        case "sessionAffinityTtl":
+          routing.sessionAffinityTtl = typeof value === "string" && value.length <= 20 ? value : null;
+          break;
+      }
+    }
+    return { ok: true, ...(etag ? { etag } : {}), data: { kind: "routing", ...routing } };
+  }
+
+  /**
+   * Codex reset credits go through the proxy's api-call route, which sends the
+   * account's own token upstream. Only the two fixed endpoints in
+   * proxy-management.ts are ever named; redeeming is manual only.
+   */
+  private async codexResetCredits(endpoint: CodexResetCreditEndpoint, account: ProxyAccountWire | undefined): Promise<ManageOutcome> {
+    if (!account || account.provider !== "codex") return { ok: false, detail: "reset credits exist for Codex accounts only" };
+    const authIndex = account.ref?.authIndex;
+    if (!authIndex) return { ok: false, detail: "the proxy reported no auth_index for this account" };
+    const chatgptAccountId = await this.chatgptAccountId(authIndex);
+    const answer = await this.managementJson("POST", MANAGEMENT_PATHS.apiCall, { body: codexResetCreditCall(endpoint, { authIndex, ...(chatgptAccountId ? { chatgptAccountId } : {}) }) });
+    if (!answer.ok) return answer;
+    if (answer.status >= 300) return statusOutcome(answer, "make upstream calls");
+    const call = answer.body as { status_code?: unknown; body?: unknown } | null;
+    const upstream = typeof call?.status_code === "number" ? call.status_code : 0;
+    if (upstream < 200 || upstream >= 300) return { ok: false, detail: `Codex answered HTTP ${upstream || "?"}` };
+    if (endpoint === "redeem") return { ok: true, data: { kind: "reset_credit_redeemed", status: upstream } };
+    let payload: unknown;
+    try {
+      payload = typeof call?.body === "string" ? JSON.parse(call.body) : call?.body;
+    } catch {
+      payload = undefined;
+    }
+    const credits = parseResetCredits(payload);
+    return credits ? { ok: true, data: { kind: "reset_credits", ...credits } } : { ok: false, detail: "Codex answered with an unreadable credit list" };
+  }
+
+  /** The ChatGPT account id from the account's id-token claims; an identifier, not a secret. */
+  private async chatgptAccountId(authIndex: string): Promise<string | undefined> {
+    const answer = await this.managementJson("GET", MANAGEMENT_PATHS.credentials);
+    if (!answer.ok || answer.status >= 300) return undefined;
+    const body = answer.body as { files?: unknown } | unknown[] | null;
+    const files = Array.isArray(body) ? body : Array.isArray((body as { files?: unknown })?.files) ? ((body as { files: unknown[] }).files) : [];
+    for (const file of files) {
+      const entry = file as { auth_index?: unknown; id_token?: { chatgpt_account_id?: unknown } } | null;
+      if (entry?.auth_index !== authIndex) continue;
+      const id = entry.id_token?.chatgpt_account_id;
+      return typeof id === "string" ? id : undefined;
+    }
+    return undefined;
+  }
+
+  private async managementJson(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    options: { query?: Record<string, string | number | undefined>; body?: unknown; ifMatch?: string } = {},
+  ): Promise<JsonAnswer> {
+    let response: Response;
+    try {
+      response = await managementFetch({
+        baseUrl: this.base,
+        managementKey: this.opts.managementKey ?? "",
+        method,
+        path,
+        ...(options.query ? { query: options.query } : {}),
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(options.ifMatch ? { ifMatch: options.ifMatch } : {}),
+        fetch: this.doFetch,
+        timeoutMs: CONTROL_TIMEOUT_MS,
+      });
+    } catch (error) {
+      return { ok: false, detail: `proxy unreachable: ${redactDetail(error instanceof Error ? error.message : "request failed")}` };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    const etag = response.headers.get("etag")?.trim();
+    return { ok: true, status: response.status, body, ...(etag && etag.length <= 200 ? { etag } : {}) };
   }
 
   /**
@@ -400,6 +648,29 @@ export class ProxyControl {
     if (!reason && response.status === 404 && feature) return { ok: false, detail: describeManagementStatus(404, feature) };
     return { ok: false, detail: reason ? `proxy answered HTTP ${response.status}: ${reason}` : describeManagementStatus(response.status) };
   }
+}
+
+/** The fields patch body as the proxy names them. Only these five ever leave Bob. */
+function fieldsForProxy(fields: ProxyCredentialFieldsPatch): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (fields.priority !== undefined) out.priority = fields.priority;
+  if (fields.weight !== undefined) out.weight = fields.weight;
+  if (fields.note !== undefined) out.note = fields.note;
+  if (fields.excludedModels !== undefined) out.excluded_models = fields.excludedModels;
+  if (fields.disableCooling !== undefined) out.disable_cooling = fields.disableCooling;
+  return out;
+}
+
+/** A management answer as ok, or as the proxy's own redacted reason. */
+function statusOutcome(answer: { status: number; body: unknown }, feature: string): ManageOutcome {
+  if (answer.status < 300) return { ok: true };
+  const body = answer.body as { error?: unknown; details?: unknown } | null;
+  const reason = typeof body?.error === "string" && body.error.trim() ? body.error.trim() : undefined;
+  const details = Array.isArray(body?.details) ? body.details.filter((d): d is string => typeof d === "string").slice(0, 10) : [];
+  if (!reason && answer.status === 404) return { ok: false, detail: describeManagementStatus(404, feature) };
+  if (!reason) return { ok: false, detail: describeManagementStatus(answer.status) };
+  const text = details.length ? `${reason}: ${details.join("; ")}` : reason;
+  return { ok: false, detail: `proxy answered HTTP ${answer.status}: ${redactDetail(text)}` };
 }
 
 const IPV4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;

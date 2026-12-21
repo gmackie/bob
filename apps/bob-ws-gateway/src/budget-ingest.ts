@@ -6,7 +6,8 @@
  * (or a forged frame) can neither store a stray field such as an API key nor
  * write a partial oversized batch.
  */
-import type { BobSessionInput, BudgetAccountInput, MeterAccountInput, SessionLinkInput, UsageBucketInput, upsertUsageBuckets } from "@bob/db";
+import type { AccountTransitionInput, BobSessionInput, BudgetAccountInput, MeterAccountInput, PollerMeterSampleInput, SessionLinkInput, UsageBucketInput, upsertUsageBuckets } from "@bob/db";
+import { accountEventState, diffAccountEventState, readAccountEventState, type ProxyAccountWire, type ProxyCooldownWire } from "@bob/ws";
 
 /** The database handle the @bob/db budget store writes through. */
 export type BudgetDb = Parameters<typeof upsertUsageBuckets>[0];
@@ -18,6 +19,16 @@ export interface BudgetStore {
   recordMeterSamples(db: BudgetDb, input: { workspaceId: string; hostId: string; accounts: MeterAccountInput[] }): Promise<number>;
   upsertBudgetAccounts(db: BudgetDb, input: { workspaceId: string; hostId: string; accounts: BudgetAccountInput[] }): Promise<number>;
   upsertSessionLinks(db: BudgetDb, input: { workspaceId: string; links: SessionLinkInput[] }): Promise<number>;
+  recordPollerMeterSamples(db: BudgetDb, input: { workspaceId: string; hostId: string; samples: PollerMeterSampleInput[] }): Promise<number>;
+  recordAccountStates(
+    db: BudgetDb,
+    input: {
+      workspaceId: string;
+      hostId: string;
+      accounts: Array<BudgetAccountInput & { state: Record<string, unknown> }>;
+      diff: (before: Record<string, unknown>, after: Record<string, unknown>) => AccountTransitionInput[];
+    },
+  ): Promise<{ accounts: number; events: number }>;
 }
 
 interface Scope {
@@ -63,18 +74,30 @@ function meters(value: unknown): MeterAccountInput["meters"] {
   return out.length ? out : undefined;
 }
 
+const MAX_LATENCY_BUCKETS = 32;
+
+function latencyOf(value: unknown): UsageBucketInput["latency"] {
+  if (!isRecord(value)) return undefined;
+  const sumMs = counter(value.sumMs);
+  if (sumMs === undefined || !Array.isArray(value.histogram) || value.histogram.length > MAX_LATENCY_BUCKETS) return undefined;
+  const histogram = value.histogram.map(counter);
+  if (histogram.some((n) => n === undefined)) return undefined;
+  return { sumMs, histogram: histogram as number[] };
+}
+
 function bucketOf(value: unknown): UsageBucketInput | undefined {
   if (!isRecord(value)) return undefined;
   const hour = time(value.hour);
   const authIndex = text(value.authIndex);
   const provider = text(value.provider, 40);
   const model = text(value.model);
-  const source = value.source === "bob" || value.source === "interactive" ? value.source : undefined;
+  const source = value.source === "bob" || value.source === "interactive" || value.source === "server" ? value.source : undefined;
   const requests = counter(value.requests);
   const failed = counter(value.failed);
   const t = tokens(value.tokens);
   if (!hour || !authIndex || !provider || !model || !source || requests === undefined || failed === undefined || !t) return undefined;
-  return { hour, authIndex, provider, model, source, requests, failed, tokens: t };
+  const latency = latencyOf(value.latency);
+  return { hour, authIndex, provider, model, source, requests, failed, tokens: t, ...(latency ? { latency } : {}) };
 }
 
 function sessionOf(value: unknown): BobSessionInput | undefined {
@@ -131,10 +154,58 @@ export async function ingestMeterSamples(db: BudgetDb, store: BudgetStore, scope
   if (accounts.length) await store.recordMeterSamples(db, { ...scope, accounts });
 }
 
-/** Latest state of every proxy account on the heartbeat, metered or not. */
+/** The transition-relevant fields of a heartbeat account, checked; nothing else reaches the stored state. */
+function eventAccountOf(account: Record<string, unknown>, status: ProxyAccountWire["status"]): ProxyAccountWire {
+  const cooldowns = Array.isArray(account.cooldowns)
+    ? account.cooldowns.slice(0, 100).flatMap((value): ProxyCooldownWire[] => {
+        if (!isRecord(value)) return [];
+        const scope = text(value.scope, 40);
+        const retryAt = time(value.retryAt);
+        if (!scope || !retryAt) return [];
+        const model = text(value.model, 200);
+        const reason = text(value.reason, 120);
+        const httpStatus = counter(value.httpStatus);
+        const backoffLevel = counter(value.backoffLevel);
+        return [{ scope, retryAt, ...(model ? { model } : {}), ...(reason ? { reason } : {}), ...(httpStatus ? { httpStatus } : {}), ...(backoffLevel !== undefined ? { backoffLevel } : {}) }];
+      })
+    : undefined;
+  const token = isRecord(account.token) ? account.token : undefined;
+  const refreshError = token && isRecord(token.refreshError) ? token.refreshError : undefined;
+  const code = refreshError ? text(refreshError.code, 80) : undefined;
+  const cooldownUntil = time(account.cooldownUntil);
+  const cooldownReason = text(account.cooldownReason, 120);
+  const lastRefreshAt = time(account.lastRefreshAt);
+  return {
+    id: "",
+    provider: "",
+    label: "",
+    status,
+    requests24h: { success: 0, failed: 0 },
+    ...(cooldownUntil ? { cooldownUntil } : {}),
+    ...(cooldownReason ? { cooldownReason } : {}),
+    ...(lastRefreshAt ? { lastRefreshAt } : {}),
+    ...(cooldowns?.length ? { cooldowns } : {}),
+    ...(token
+      ? { token: { ...(typeof token.requiresSignIn === "boolean" ? { requiresSignIn: token.requiresSignIn } : {}), ...(refreshError ? { refreshError: code ? { code } : {} } : {}) } }
+      : {}),
+  };
+}
+
+/** Compare two stored states; a baseline that cannot be read yields no events. */
+function diffStates(before: Record<string, unknown>, after: Record<string, unknown>): AccountTransitionInput[] {
+  const previous = readAccountEventState(before);
+  const next = readAccountEventState(after);
+  return previous && next ? diffAccountEventState(previous, next) : [];
+}
+
+/**
+ * Latest state of every proxy account on the heartbeat, metered or not, and
+ * one history event per transition since the last heartbeat (none when
+ * nothing changed).
+ */
 export async function ingestAccountStates(db: BudgetDb, store: BudgetStore, scope: Scope, snapshot: HostSnapshotWire): Promise<void> {
   const statuses = new Set(["ready", "cooldown", "disabled", "error"]);
-  const accounts = (snapshot.proxy?.accounts ?? []).slice(0, 200).flatMap((account): BudgetAccountInput[] => {
+  const accounts = (snapshot.proxy?.accounts ?? []).slice(0, 200).flatMap((account): Array<BudgetAccountInput & { state: Record<string, unknown> }> => {
     const id = text(account.id);
     const provider = text(account.provider, 40);
     const label = text(account.label) ?? "account";
@@ -142,7 +213,28 @@ export async function ingestAccountStates(db: BudgetDb, store: BudgetStore, scop
     if (!id || !provider || !status) return [];
     const authIndex = text(account.ref?.authIndex);
     const detail = text(account.detail, 300);
-    return [{ id, provider, label, status, ...(detail ? { detail } : {}), ...(authIndex ? { ref: { authIndex } } : {}) }];
+    const state = accountEventState(eventAccountOf(account as unknown as Record<string, unknown>, status as ProxyAccountWire["status"]));
+    return [{ id, provider, label, status, ...(detail ? { detail } : {}), ...(authIndex ? { ref: { authIndex } } : {}), state: state as unknown as Record<string, unknown> }];
   });
-  if (accounts.length) await store.upsertBudgetAccounts(db, { ...scope, accounts });
+  if (accounts.length) await store.recordAccountStates(db, { ...scope, accounts, diff: diffStates });
+}
+
+/** Readings from the proxy host's quota poller (budget_quota), rebuilt field by field. */
+export async function ingestQuotaSamples(db: BudgetDb, store: BudgetStore, scope: Scope, message: { samples?: unknown }): Promise<number> {
+  const raw = Array.isArray(message.samples) ? message.samples : [];
+  if (raw.length > MAX_ROWS) throw new Error("budget_quota has too many rows");
+  const samples = raw.flatMap((value): PollerMeterSampleInput[] => {
+    if (!isRecord(value)) return [];
+    const authIndex = text(value.authIndex, 64);
+    const accountId = text(value.accountId) ?? authIndex;
+    const provider = text(value.provider, 40);
+    const window = text(value.window, 80);
+    const observedAt = time(value.observedAt);
+    const usedPercent = typeof value.usedPercent === "number" && Number.isFinite(value.usedPercent) ? value.usedPercent : undefined;
+    if (!authIndex || !accountId || !provider || !window || !observedAt || usedPercent === undefined) return [];
+    const windowMinutes = counter(value.windowMinutes);
+    const resetsAt = time(value.resetsAt);
+    return [{ accountId, authIndex, provider, window, usedPercent, observedAt, ...(windowMinutes ? { windowMinutes } : {}), ...(resetsAt ? { resetsAt } : {}) }];
+  });
+  return samples.length ? store.recordPollerMeterSamples(db, { ...scope, samples }) : 0;
 }

@@ -152,3 +152,35 @@ describe("UsageLedger session links", () => {
     expect(restored.links()).toEqual(l.links());
   });
 });
+
+describe("UsageLedger callers and latency", () => {
+  const SERVER_KEY = "sk-server-inference-key-0000000000000000000000000000000";
+
+  it("classifies three keys as bob, server and interactive, and buckets their latencies", () => {
+    const l = new UsageLedger({ bobApiKeys: [BOB_KEY], serverApiKeys: [SERVER_KEY] });
+    l.ingest([
+      record({ api_key: BOB_KEY, latency_ms: 800 }),
+      record({ api_key: BOB_KEY, latency_ms: 4_500 }),
+      record({ api_key: SERVER_KEY, latency_ms: 1_500, session_id: "server-session" }),
+      record({ api_key: MY_KEY, latency_ms: 400_000 }),
+      record({ api_key: MY_KEY }),
+    ]);
+    const bySource = Object.fromEntries(l.buckets().map((b) => [b.source, b]));
+    expect(Object.keys(bySource).sort()).toEqual(["bob", "interactive", "server"]);
+    expect(bySource.bob!.requests).toBe(2);
+    expect(bySource.bob!.latency).toEqual({ sumMs: 5_300, histogram: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0] });
+    expect(bySource.server!.latency).toEqual({ sumMs: 1_500, histogram: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0] });
+    // A request without a latency still counts, just not in the histogram.
+    expect(bySource.interactive!.requests).toBe(2);
+    expect(bySource.interactive!.latency).toEqual({ sumMs: 400_000, histogram: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1] });
+    // Only Bob runs get per-session totals; server-side inference is not a run.
+    expect(l.sessions().map((s) => s.sessionId)).toEqual(["0b0e5b84-4b1a-4a6e-9a3e-0c9d7b0f1a11"]);
+    expect(JSON.stringify(l.toJSON())).not.toContain("sk-");
+  });
+
+  it("counts a key listed as both a runner key and a server key as server", () => {
+    const l = new UsageLedger({ bobApiKeys: [BOB_KEY, SERVER_KEY], serverApiKeys: [SERVER_KEY] });
+    l.ingest([record({ api_key: SERVER_KEY })]);
+    expect(l.buckets().map((b) => b.source)).toEqual(["server"]);
+  });
+});

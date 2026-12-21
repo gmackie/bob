@@ -33,9 +33,87 @@ export const MANAGEMENT_PATHS = {
   errorLogs: "/observability/logs/errors",
   /** The proxy asks GitHub; poll it rarely. */
   latestVersion: "/server/latest-version",
+  /** Routing fields only: priority, weight, note, excluded_models, disable_cooling. */
+  credentialsFields: "/credentials/fields",
+  credentialsModels: "/credentials/models",
+  /** Fork route (provider-accounts contract §2); ETag + If-Match. */
+  clientPools: "/routing/client-pools",
+  sessionAffinity: "/routing/session-affinity",
+  /** Fork routes (contract §4); 404/503 until the fork is deployed. */
+  quotaHistory: "/usage-insights/quotas",
+  creditHistory: "/usage-insights/credits",
+  /**
+   * Sends an account's token to the URL in the body. Only
+   * {@link codexResetCreditCall} builds a body for it, from
+   * {@link CODEX_RESET_CREDIT_ENDPOINTS}; nothing else may call it.
+   */
+  apiCall: "/requests/api-call",
 } as const;
 
 export type ManagementPath = (typeof MANAGEMENT_PATHS)[keyof typeof MANAGEMENT_PATHS];
+
+/**
+ * The proxy-wide routing settings Bob may read and write, by field name. The
+ * config paths live here and nowhere else: the relay carries a field name, and
+ * a name outside this map has no path.
+ */
+export const ROUTING_CONFIG_PATHS = Object.freeze({
+  strategy: "/config/routing/strategy",
+  sessionAffinity: "/config/routing/session-affinity",
+  sessionAffinityTtl: "/config/routing/session-affinity-ttl",
+} as const);
+export type RoutingConfigField = keyof typeof ROUTING_CONFIG_PATHS;
+
+export function routingConfigPath(field: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(ROUTING_CONFIG_PATHS, field)
+    ? ROUTING_CONFIG_PATHS[field as RoutingConfigField]
+    : undefined;
+}
+
+/**
+ * The only two upstream URLs Bob ever asks the proxy's api-call route to reach,
+ * with the account's token substituted by the proxy: list a Codex account's
+ * rate-limit reset credits, and redeem one. Written here, never received.
+ */
+export const CODEX_RESET_CREDIT_ENDPOINTS = Object.freeze({
+  list: Object.freeze({ method: "GET", url: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits" } as const),
+  redeem: Object.freeze({ method: "POST", url: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume" } as const),
+});
+export type CodexResetCreditEndpoint = keyof typeof CODEX_RESET_CREDIT_ENDPOINTS;
+
+// What the Codex CLI sends; the proxy replaces $TOKEN$ with the account's own token.
+const CODEX_HEADERS = Object.freeze({
+  Authorization: "Bearer $TOKEN$",
+  "Content-Type": "application/json",
+  Accept: "application/json",
+  "OpenAI-Beta": "codex-1",
+  Originator: "Codex Desktop",
+  "User-Agent": "codex-tui/0.149.1 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.149.1)",
+});
+const CHATGPT_ACCOUNT_ID = /^[A-Za-z0-9-]{1,80}$/;
+
+/**
+ * The api-call body for one of the two fixed Codex endpoints. Takes the
+ * endpoint's name, never a URL; an unknown name throws.
+ */
+export function codexResetCreditCall(
+  endpoint: CodexResetCreditEndpoint,
+  input: { authIndex: string; chatgptAccountId?: string; redeemRequestId?: string },
+): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(CODEX_RESET_CREDIT_ENDPOINTS, endpoint)) {
+    throw new Error(`unknown reset-credit endpoint ${String(endpoint)}`);
+  }
+  const fixed = CODEX_RESET_CREDIT_ENDPOINTS[endpoint];
+  const header: Record<string, string> = { ...CODEX_HEADERS };
+  if (input.chatgptAccountId && CHATGPT_ACCOUNT_ID.test(input.chatgptAccountId)) header["Chatgpt-Account-Id"] = input.chatgptAccountId;
+  return {
+    auth_index: input.authIndex,
+    method: fixed.method,
+    url: fixed.url,
+    header,
+    ...(endpoint === "redeem" ? { data: JSON.stringify({ redeem_request_id: input.redeemRequestId ?? crypto.randomUUID() }) } : {}),
+  };
+}
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -71,6 +149,8 @@ export interface ManagementRequest {
   path: string;
   query?: Query;
   body?: unknown;
+  /** Sent as If-Match: every config and pool write carries the ETag it read. */
+  ifMatch?: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
 }
@@ -79,6 +159,7 @@ export async function managementFetch(request: ManagementRequest): Promise<Respo
   const doFetch = request.fetch ?? fetch;
   const headers: Record<string, string> = { authorization: `Bearer ${request.managementKey}` };
   if (request.body !== undefined) headers["content-type"] = "application/json";
+  if (request.ifMatch) headers["if-match"] = request.ifMatch;
   return doFetch(managementUrl(request.baseUrl, request.path, request.query), {
     method: request.method ?? "GET",
     headers,

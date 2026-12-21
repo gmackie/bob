@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { proxyControlSet } from "./proxyControl";
+import { proxyControlSet, proxyManage } from "./proxyControl";
 
 // Same shape as dispatchControl: authorise the caller, relay to the gateway,
 // which forwards to the workspace's daemon. The daemon holds the proxy's
@@ -43,6 +43,7 @@ describe("proxyControlSet", () => {
       action: "disable",
       accountId: "claude-1",
       requestId: "req-12345678",
+      actorUserId: "user-owner",
     });
     expect(calls[0]?.authorization).toBe("Bearer shared");
   });
@@ -67,5 +68,60 @@ describe("proxyControlSet", () => {
 
   it("fails clearly when the gateway is not configured", async () => {
     await expect(proxyControlSet(ctx("user-owner"), input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});
+
+describe("proxyManage", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    delete process.env.GATEWAY_URL;
+    delete process.env.NUDGE_SHARED_SECRET;
+  });
+  const manageCtx = (user: string) => ctx(user) as unknown as Parameters<typeof proxyManage>[0];
+
+  it("relays an action name and parameters with the acting user, and returns the private answer", async () => {
+    process.env.GATEWAY_URL = "http://gateway.internal";
+    process.env.NUDGE_SHARED_SECRET = "shared";
+    const calls: { url: string; body: string }[] = [];
+    globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(url, init);
+      calls.push({ url: request.url, body: await request.text() });
+      return new Response(JSON.stringify({ ok: false, conflict: true, etag: '"e2"', detail: "stale", data: { kind: "client_pools", pools: [] } }), { status: 200 });
+    };
+    const result = await proxyManage(manageCtx("user-owner"), {
+      workspaceId: "ws-1",
+      requestId: "req-12345678",
+      action: "client_pools_set",
+      params: { pools: [], etag: '"e1"' },
+    });
+    expect(calls[0]?.url).toBe("http://gateway.internal/internal/proxy-manage");
+    expect(JSON.parse(calls[0]?.body ?? "null")).toEqual({
+      workspaceId: "ws-1",
+      requestId: "req-12345678",
+      action: "client_pools_set",
+      actorUserId: "user-owner",
+      params: { pools: [], etag: '"e1"' },
+    });
+    expect(result).toEqual({ ok: false, requestId: "req-12345678", conflict: true, etag: '"e2"', detail: "stale", data: { kind: "client_pools", pools: [] } });
+  });
+
+  it("refuses a non-owner and an account action without an account before calling the gateway", async () => {
+    process.env.GATEWAY_URL = "http://gateway.internal";
+    process.env.NUDGE_SHARED_SECRET = "shared";
+    const fetchSpy = vi.fn<typeof fetch>();
+    globalThis.fetch = fetchSpy;
+    await expect(proxyManage(manageCtx("user-other"), { workspaceId: "ws-1", requestId: "req-12345678", action: "routing_get" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(proxyManage(manageCtx("user-owner"), { workspaceId: "ws-1", requestId: "req-12345678", action: "reset_credit_redeem" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("passes the gateway's refusal reason through", async () => {
+    process.env.GATEWAY_URL = "http://gateway.internal";
+    process.env.NUDGE_SHARED_SECRET = "shared";
+    globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({ error: "etag is required: read the pools first" }), { status: 400 }));
+    await expect(
+      proxyManage(manageCtx("user-owner"), { workspaceId: "ws-1", requestId: "req-12345678", action: "client_pools_set", params: { pools: [] } }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("etag is required") });
   });
 });

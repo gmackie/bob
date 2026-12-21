@@ -7,9 +7,11 @@
  * the serving account (`auth_index`), provider, model, the client's proxy API
  * key, the agent session and the full token breakdown.
  *
- * Attribution is exact: requests made with one of this host's own proxy keys
- * are Bob's; everything else is interactive. The raw key is compared here and
- * never stored. Nothing that identifies a person or a client — keys, addresses,
+ * Attribution is exact: requests made with one of Bob's server-side inference
+ * keys are `server`, with one of this host's own runner keys `bob`, and
+ * everything else is interactive (see client-keys.ts). The raw key is compared
+ * here and never stored. Each bucket also sums the records' `latency_ms` and
+ * counts them into fixed latency buckets (LATENCY_BUCKET_BOUNDS_MS). Nothing that identifies a person or a client — keys, addresses,
  * user agents, interactive session ids, response headers — leaves this module.
  *
  * Output is cumulative and idempotent. Hourly buckets and Bob session totals
@@ -19,6 +21,8 @@
  */
 
 import {
+  LATENCY_BUCKETS,
+  latencyBucketIndex,
   parseQuotaMeters,
   weightedTokens,
   type BobSessionUsageWire,
@@ -41,6 +45,8 @@ export interface UsageQueueRecord {
   api_key?: string;
   session_id?: string;
   failed?: boolean;
+  /** Upstream request latency, as the proxy measured it. */
+  latency_ms?: number;
   tokens?: {
     input_tokens?: number;
     output_tokens?: number;
@@ -57,6 +63,8 @@ export interface UsageQueueRecord {
 export interface UsageLedgerOptions {
   /** This host's proxy API keys. Held in memory only; never serialized. */
   bobApiKeys: readonly string[];
+  /** Bob's server-side inference keys; requests made with them are `server`. Held in memory only. */
+  serverApiKeys?: readonly string[];
   /** How long buckets and sessions are kept after their last update. Default 48h. */
   retentionHours?: number;
 }
@@ -120,6 +128,7 @@ function metersFromHeaders(provider: string, headers: UsageQueueRecord["response
 
 export class UsageLedger {
   private readonly bobKeys: ReadonlySet<string>;
+  private readonly serverKeys: ReadonlySet<string>;
   private readonly retentionMs: number;
   private rev = 0;
   private readonly bucketMap = new Map<string, Stamped<UsageBucketWire>>();
@@ -127,7 +136,9 @@ export class UsageLedger {
   private readonly linkMap = new Map<string, Stamped<BudgetSessionLinkWire>>();
 
   constructor(options: UsageLedgerOptions) {
-    this.bobKeys = new Set(options.bobApiKeys.filter((key) => key.length > 0));
+    this.serverKeys = new Set((options.serverApiKeys ?? []).filter((key) => key.length > 0));
+    // A key listed for both is server-side inference.
+    this.bobKeys = new Set(options.bobApiKeys.filter((key) => key.length > 0 && !this.serverKeys.has(key)));
     this.retentionMs = (options.retentionHours ?? 48) * HOUR_MS;
   }
 
@@ -165,14 +176,15 @@ export class UsageLedger {
     if (!at || !authIndex || !rawProvider) return;
     const provider = PROVIDER_ALIASES[rawProvider] ?? rawProvider;
     const model = typeof record.model === "string" && record.model ? record.model : "unknown";
-    const source: UsageSource = typeof record.api_key === "string" && this.bobKeys.has(record.api_key) ? "bob" : "interactive";
+    const key = typeof record.api_key === "string" ? record.api_key : "";
+    const source: UsageSource = this.serverKeys.has(key) ? "server" : this.bobKeys.has(key) ? "bob" : "interactive";
     const tokens = tokensOf(record);
     const failed = record.failed === true ? 1 : 0;
     const rev = ++this.rev;
 
     const hour = new Date(Math.floor(at.getTime() / HOUR_MS) * HOUR_MS).toISOString();
-    const key = UsageLedger.bucketKey(hour, authIndex, model, source);
-    const bucket = this.bucketMap.get(key) ?? {
+    const bucketKey = UsageLedger.bucketKey(hour, authIndex, model, source);
+    const bucket = this.bucketMap.get(bucketKey) ?? {
       rev,
       value: { hour, authIndex, provider, model, source, requests: 0, failed: 0, tokens: zeroTokens() },
     };
@@ -180,7 +192,14 @@ export class UsageLedger {
     bucket.value.requests += 1;
     bucket.value.failed += failed;
     addTokens(bucket.value.tokens, tokens);
-    this.bucketMap.set(key, bucket);
+    const latency = record.latency_ms;
+    if (typeof latency === "number" && Number.isFinite(latency) && latency >= 0) {
+      const into = (bucket.value.latency ??= { sumMs: 0, histogram: new Array<number>(LATENCY_BUCKETS).fill(0) });
+      while (into.histogram.length < LATENCY_BUCKETS) into.histogram.push(0);
+      into.sumMs += Math.round(latency);
+      into.histogram[latencyBucketIndex(latency)]! += 1;
+    }
+    this.bucketMap.set(bucketKey, bucket);
 
     const sessionId = typeof record.session_id === "string" ? record.session_id : "";
     if (source !== "bob" || !sessionId) return;

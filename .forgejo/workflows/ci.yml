@@ -146,6 +146,9 @@ jobs:
       - name: Validate inference-proxy calls stay on the v8 management API
         run: node --test scripts/verify-proxy-management-v8.test.mjs
 
+      - name: Validate Bob never reaches proxy routes that return or send account tokens
+        run: node --test scripts/verify-proxy-no-token-routes.test.mjs
+
       - name: Validate the debug overlay border stays off the CPU
         run: node --test scripts/verify-debug-overlay.test.mjs
 

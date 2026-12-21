@@ -59,6 +59,12 @@ describe("foldProxyAccounts", () => {
       lastRefreshAt: "2026-09-20T11:00:00.000Z",
       requests24h: { success: 40, failed: 1 },
       ref: { name: "claude-7f66dfac-abcdef.json" },
+      // Kept since provider accounts: the whole bucket series and lifetime counters.
+      recentRequests: [
+        { at: "2026-09-19T11:00:00.000Z", success: 80, failed: 2 },
+        { at: "2026-09-20T11:00:00.000Z", success: 40, failed: 1 },
+      ],
+      totals: { success: 120, failed: 3 },
     });
     expect(JSON.stringify(account)).not.toContain("graham");
   });

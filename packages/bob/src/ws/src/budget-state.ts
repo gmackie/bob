@@ -6,7 +6,7 @@
  * disagree with what the server would decide.
  */
 import { estimateAccountRates, type AccountRates, type ForecastFallbacks } from "./budget-forecast";
-import { governBudget, normalizeBudgetPolicy, type BudgetPolicy, type BudgetVerdict, type GovernorAccountInput, type MeterReading } from "./budget-governor";
+import { governBudget, newestMeter, normalizeBudgetPolicy, type BudgetPolicy, type BudgetVerdict, type GovernorAccountInput, type MeterReading } from "./budget-governor";
 import type { LedgerTokens, UsageSource } from "./budget-meters";
 
 export interface BudgetStateAccount {
@@ -21,6 +21,10 @@ export interface BudgetStateAccount {
 
 export interface BudgetStateMeter {
   accountId: string;
+  /** Poller readings are keyed by auth_index; header readings carry it when the proxy reported one. */
+  authIndex?: string;
+  /** Absent means rate-limit headers; "poller" is the proxy host's quota poller. */
+  source?: "header" | "poller";
   window: string;
   windowMinutes?: number;
   usedPercent: number;
@@ -92,10 +96,14 @@ export function assembleGovernorInputs(state: BudgetStateWire, now: Date, fallba
   };
 
   return state.accounts.map((account) => {
-    const mine = state.meters.filter((m) => m.accountId === account.accountId);
-    const weeklyHistory = mine.filter((m) => m.window === "weekly");
-    const weekly = weeklyHistory.at(-1);
-    const short = mine.filter((m) => SHORT_WINDOWS.has(m.window)).at(-1);
+    // Header readings and the poller's land under the same account (by id, or
+    // by auth_index for a poller reading); per window the newer one wins.
+    const mine = state.meters.filter(
+      (m) => m.accountId === account.accountId || (account.authIndex !== undefined && m.authIndex === account.authIndex),
+    );
+    const weeklyHistory = mine.filter((m) => m.window === "weekly").sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
+    const weekly = newestMeter(weeklyHistory);
+    const short = newestMeter(mine.filter((m) => SHORT_WINDOWS.has(m.window)));
     const ledger = account.authIndex ? state.ledger.filter((row) => row.authIndex === account.authIndex) : [];
     const sessions = account.authIndex ? state.sessions.filter((s) => s.authIndex === account.authIndex) : [];
     const rates = estimateAccountRates({
