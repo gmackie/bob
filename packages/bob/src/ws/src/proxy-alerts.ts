@@ -95,8 +95,10 @@ export interface ProxyAlert {
   accountId?: string;
   title: string;
   body: string;
-  /** Where a tap goes; Nodes when absent. */
+  /** Where a tap goes on the phone; Nodes when absent. */
   url?: string;
+  /** Where a tap goes on the web; `url` when absent. */
+  href?: string;
 }
 
 /** Pools with no ready account for a provider; providers with no ready account at all are left to that alert. */
@@ -127,10 +129,14 @@ export function deriveProxyAlertState(
   previous?: ProxyAlertState,
 ): ProxyAlertState {
   const panel = buildProxyPanel(snapshot, now);
+  // Pool state survives a heartbeat that cannot say anything about pools (no
+  // proxy, stale, unreachable, or the pools read failed), so their return is
+  // not a new episode.
+  const keptPools = previous?.poolsWithoutUsableAccount ? { poolsWithoutUsableAccount: previous.poolsWithoutUsableAccount } : {};
   // No proxy, or a stale snapshot (grey): nothing to say. An old "unreachable"
   // is not evidence of an outage now.
-  if (!panel || panel.tone === "grey") return { ...QUIET_PROXY_ALERT_STATE };
-  if (!panel.reachable) return { unreachable: true, providersWithoutReadyAccount: [] };
+  if (!panel || panel.tone === "grey") return { ...QUIET_PROXY_ALERT_STATE, ...keptPools };
+  if (!panel.reachable) return { unreachable: true, providersWithoutReadyAccount: [], ...keptPools };
 
   const accountsInError: NonNullable<ProxyAlertState["accountsInError"]> = {};
   for (const account of panel.accounts) {
@@ -152,7 +158,7 @@ export function deriveProxyAlertState(
     unreachable: false,
     providersWithoutReadyAccount,
     ...(Object.keys(accountsInError).length > 0 ? { accountsInError } : {}),
-    ...(pools ? { poolsWithoutUsableAccount: pools } : {}),
+    ...(pools ? { poolsWithoutUsableAccount: pools } : keptPools),
   };
 }
 
@@ -200,9 +206,10 @@ export function diffProxyAlerts(previous: ProxyAlertState | undefined, next: Pro
       body: "The proxy cannot use it until it is signed in again. Open Nodes and tap Sign in again.",
     });
   }
-  // After a restart there is no previous state: record, don't repeat.
-  if (previous) {
-    const had = before.poolsWithoutUsableAccount ?? {};
+  // Only against a known pool state: after a restart, or the first heartbeat
+  // that carries pools, record a baseline instead of pushing.
+  if (previous?.poolsWithoutUsableAccount) {
+    const had = previous.poolsWithoutUsableAccount;
     for (const [key, pool] of Object.entries(next.poolsWithoutUsableAccount ?? {})) {
       if (had[key]) continue;
       const label = providerLabel(pool.provider);
@@ -216,7 +223,9 @@ export function diffProxyAlerts(previous: ProxyAlertState | undefined, next: Pro
         provider: pool.provider,
         title: `No usable ${label} account for ${CALLER_LABEL[pool.caller]}`,
         body: `${why}${effect} Open Providers to change the pool.`,
-        url: "/providers",
+        // The web's pools editor; the phone's provider screen.
+        href: "/providers",
+        url: `/providers/${encodeURIComponent(pool.provider)}`,
       });
     }
   }

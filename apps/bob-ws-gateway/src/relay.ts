@@ -927,9 +927,13 @@ export class Relay {
             // Account history, and a push per quota threshold, expiring
             // token or failed refresh it records (once per state change).
             const alertWorkspace = conn.workspaceId;
-            void ingestAccountStates(db, budgetStore, { workspaceId: alertWorkspace, hostId: conn.hostId ?? "unknown" }, msg.hostSnapshot)
-              .then((events) => this.accountAlerts.notify(alertWorkspace, events))
-              .catch((error) => console.error("[relay] budget account states failed:", error instanceof Error ? error.message : error));
+            void ingestAccountStates(db, budgetStore, { workspaceId: alertWorkspace, hostId: conn.hostId ?? "unknown" }, msg.hostSnapshot).then(
+              (events) =>
+                this.accountAlerts
+                  .notify(alertWorkspace, events)
+                  .catch((error) => console.error("[relay] account alert pushes failed:", error instanceof Error ? error.message : error)),
+              (error) => console.error("[relay] budget account states failed:", error instanceof Error ? error.message : error),
+            );
           }
           await db
             .update(runnerLeases)

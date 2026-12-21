@@ -93,6 +93,18 @@ describe("weekly quota thresholds", () => {
     expect(replay(reset)).toEqual([[], ["quota_threshold:80"]]);
   });
 
+  it("does not take a reset time that drifts by seconds for a new window", () => {
+    // Codex sends seconds-until-reset, so the same window's resetsAt moves a little each reading.
+    const drift = [85, 86, 87].map((p, i) => accountEventState(weekly(p, new Date(Date.parse("2026-12-25T00:00:00.000Z") + i * 1_500).toISOString()), NOW));
+    expect(replay(drift)).toEqual([[], [], []]);
+  });
+
+  it("keeps a window's band through a heartbeat that carries no meters", () => {
+    // After a proxy restart the captured headers are empty until the next request.
+    const states = [accountEventState(weekly(70), NOW), accountEventState(weekly(90), NOW), accountEventState(base, NOW), accountEventState(weekly(90), NOW)];
+    expect(replay(states)).toEqual([[], ["quota_threshold:80"], [], []]);
+  });
+
   it("covers per-model weekly meters and ignores the 5-hour window", () => {
     const fable = (p: number): ProxyAccountWire => ({
       ...base,
@@ -130,6 +142,16 @@ describe("token expiry", () => {
     // Claude's few-hour tokens: never seen a day ahead, so never armed.
     expect(replay([0, 1, 2].map((h) => accountEventState(token(4, "awaiting_first_renewal"), at(h))))).toEqual([[], [], []]);
     expect(replay([0, 150].map((h) => accountEventState(token(168, "renewal_verified"), at(h))))).toEqual([[], []]);
+  });
+
+  it("pushes once per token even when the renewal state flickers", () => {
+    const states = [
+      accountEventState(token(168, "retry_scheduled"), at(0)),
+      accountEventState(token(168, "retry_scheduled"), at(150)),
+      accountEventState(token(168, "renewal_verified"), at(151)),
+      accountEventState(token(168, "retry_scheduled"), at(152)),
+    ];
+    expect(replay(states)).toEqual([[], ["token_expiring"], [], []]);
   });
 
   it("warns while retrying a failed renewal, and starts over for a new token", () => {

@@ -103,6 +103,8 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
   // the next render still finds it; results for other people's actions (the
   // gateway sends every owner socket each result) are ignored.
   const requestIdRef = useRef<string | null>(null);
+  // The action that request was for, for the same reason.
+  const pendingActionRef = useRef<ProxyControlAction | null>(null);
   const [lastResult, setLastResult] = useState<ProxyControls["lastResult"]>(null);
 
   const { data: gateway } = useQuery(bobQuery("agent.session.getGatewayWebSocketUrl").queryOptions(undefined, { enabled: Boolean(workspaceId) }));
@@ -114,7 +116,9 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
     onProxyControlResult: (message) => {
       if (!requestIdRef.current || message.requestId !== requestIdRef.current) return;
       requestIdRef.current = null;
-      setLastResult({ ok: message.ok, ...(message.detail ? { detail: message.detail } : {}), action: pending?.action ?? "test" });
+      const action = pendingActionRef.current ?? "test";
+      pendingActionRef.current = null;
+      setLastResult({ ok: message.ok, ...(message.detail ? { detail: message.detail } : {}), action });
       setPending(null);
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.list"] });
       void queryClient.invalidateQueries({ queryKey: ["rpc", "accounts.detail"] });
@@ -132,6 +136,7 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
       if (!workspaceId) return;
       const id = crypto.randomUUID();
       requestIdRef.current = id;
+      pendingActionRef.current = action;
       setPending({ action, ...(accountId ? { accountId } : {}) });
       setLastResult(null);
       setMutation.mutate(
@@ -140,6 +145,7 @@ export function useProxyControls(workspaceId: string | null): ProxyControls {
           onError: (error) => {
             setPending(null);
             requestIdRef.current = null;
+            pendingActionRef.current = null;
             setLastResult({ ok: false, detail: error.message, action });
           },
         },

@@ -33,6 +33,8 @@ const approvedMigrations = new Set([
   "0047_proxy_sign_in_notification.sql",
   // Provider accounts: two new tables, defaulted columns, a wider source CHECK.
   "0048_provider_accounts.sql",
+  // Provider-account pushes: additive ADD VALUE on work_item_notification_type only.
+  "0049_provider_account_notifications.sql",
 ]);
 interface MigrationHash {
   filename: string;
@@ -45,8 +47,8 @@ export function validateProductionMigrationLedger(
 ): void {
   const applied = new Map(ledger.map((entry) => [entry.filename, entry.hash]));
   if (
-    files.length !== 57 ||
-    files.at(-1)?.filename !== "0048_provider_accounts.sql"
+    files.length !== 58 ||
+    files.at(-1)?.filename !== "0049_provider_account_notifications.sql"
   ) {
     throw new Error(
       "Production migration roster changed; review the deployment migration guard",

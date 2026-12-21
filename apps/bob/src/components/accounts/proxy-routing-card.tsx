@@ -58,24 +58,29 @@ export function ProxyRoutingCard({
     setSaving(true);
     setNotice(null);
     let current = etag;
+    let applied = 0;
+    // Each field is its own write; when a later one fails, say which went through.
+    const partly = () => (applied > 0 ? [`${applied} of ${changes.length} changes were saved before this one; the proxy has them now.`] : []);
     try {
       for (const change of changes) {
         if (!current) {
-          setNotice({ ok: false, lines: ["The proxy sent no ETag with its config, so Bob cannot write it safely."] });
+          setNotice({ ok: false, lines: [...partly(), "The proxy sent no ETag with its config, so Bob cannot write it safely."] });
+          if (applied > 0) onReload();
           return;
         }
         const answer = await controls.manage("routing_set", { params: { routing: change, etag: current } });
         if (answer.conflict) {
           const now = answer.data?.kind === "routing" ? answer.data : undefined;
-          setNotice({ ok: false, lines: ["The proxy's config changed since this page read it; that change was not saved.", ...(now ? describeRoutingConflict(routing, now) : [])] });
+          setNotice({ ok: false, lines: [...partly(), "The proxy's config changed since this page read it; that change was not saved.", ...(now ? describeRoutingConflict(routing, now) : [])] });
           onReload();
           return;
         }
         if (!answer.ok) {
-          setNotice({ ok: false, lines: [`The proxy refused: ${answer.detail ?? "no answer"}`] });
+          setNotice({ ok: false, lines: [...partly(), `The proxy refused: ${answer.detail ?? "no answer"}`] });
           onReload();
           return;
         }
+        applied += 1;
         current = answer.etag ?? null;
       }
       setNotice({ ok: true, lines: ["Saved. It applies to the next request."] });

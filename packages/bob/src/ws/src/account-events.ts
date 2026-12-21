@@ -88,6 +88,8 @@ export interface AccountTokenState {
   due: boolean;
   /** Due and armed: the state a push is about. */
   expiring: boolean;
+  /** This token has already been pushed about; set once, kept while it is the same token. */
+  notified?: boolean;
 }
 
 export interface AccountTransition {
@@ -161,15 +163,24 @@ export function accountEventState(account: ProxyAccountWire, now = new Date()): 
   };
 }
 
+/**
+ * A new window, not the same one re-read. Some providers send the reset as
+ * seconds-from-now, so the same window's `resetsAt` drifts by a few seconds
+ * between readings; only a jump of more than an hour is a reset.
+ */
+const RESET_JUMP_MS = 3_600_000;
 const isReset = (before: AccountQuotaState, after: AccountQuotaState) =>
-  Boolean(before.resetsAt && after.resetsAt && Date.parse(after.resetsAt) > Date.parse(before.resetsAt));
+  Boolean(before.resetsAt && after.resetsAt && Date.parse(after.resetsAt) - Date.parse(before.resetsAt) > RESET_JUMP_MS);
 
 /**
  * The state to store and compare: `after` with the memory only a sequence of
  * heartbeats has. Quota bands hold until use falls `QUOTA_REARM_MARGIN` below
- * them or the window resets; a token stays armed while it is the same token,
- * and is `expiring` once armed and due. A before-state without these fields
- * (stored by an older gateway) gives no memory, so nothing is carried over.
+ * them or the window resets; a window missing from one heartbeat (meters not
+ * captured yet after a proxy restart) keeps its stored reading, so its return
+ * is not a new crossing. A token stays armed while it is the same token, is
+ * `expiring` once armed and due, and stays `notified` once it has been, so a
+ * renewal state that flickers cannot push twice for one token. A before-state
+ * without these fields (stored by an older gateway) gives no memory.
  */
 export function settleAccountEventState(before: AccountEventState, after: AccountEventState): AccountEventState {
   const settled: AccountEventState = { ...after };
@@ -181,12 +192,17 @@ export function settleAccountEventState(before: AccountEventState, after: Accoun
       if (previous && !isReset(previous, current) && current.band < previous.band && current.usedPercent >= previous.band - QUOTA_REARM_MARGIN) band = previous.band;
       quota[key] = { ...current, band };
     }
+    for (const [key, previous] of Object.entries(before.quota ?? {})) {
+      if (!(key in quota) && Object.keys(quota).length < MAX_QUOTA_WINDOWS) quota[key] = previous;
+    }
     settled.quota = quota;
   }
   if (after.token) {
     const sameToken = before.token?.expiresAt === after.token.expiresAt;
     const armed = after.token.armed || (sameToken && before.token?.armed === true);
-    settled.token = { ...after.token, armed, expiring: armed && after.token.due };
+    const expiring = armed && after.token.due;
+    const notified = expiring || (sameToken && before.token?.notified === true);
+    settled.token = { ...after.token, armed, expiring, ...(notified ? { notified: true } : {}) };
   }
   return settled;
 }
@@ -212,6 +228,7 @@ const readToken = (value: unknown): AccountTokenState | undefined => {
     armed: raw.armed === true,
     due: raw.due === true,
     expiring: raw.expiring === true,
+    ...(raw.notified === true ? { notified: true } : {}),
   };
 };
 
@@ -304,7 +321,7 @@ export function diffAccountEventState(before: AccountEventState, after: AccountE
       }
     }
   }
-  if (before.token !== undefined && after.token?.expiring && !(before.token.expiring && before.token.expiresAt === after.token.expiresAt)) {
+  if (before.token !== undefined && after.token?.expiring && !(before.token.notified && before.token.expiresAt === after.token.expiresAt)) {
     out.push({ kind: "token_expiring", after: { expiresAt: after.token.expiresAt, ...(after.token.renewalState ? { renewalState: after.token.renewalState } : {}) }, ...(after.token.renewalState ? { detail: after.token.renewalState } : {}) });
   }
   return out;

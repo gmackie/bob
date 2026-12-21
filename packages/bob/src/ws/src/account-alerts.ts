@@ -41,7 +41,9 @@ export interface AccountAlert {
   authIndex?: string;
   title: string;
   body: string;
-  /** Where a tap goes: the account page when the account has an index. */
+  /** Where a tap goes on the web: the account page when the account has an index. */
+  href: string;
+  /** Where a tap goes on the phone: the provider's screen (the phone routes nothing deeper yet). */
   url: string;
 }
 
@@ -76,8 +78,9 @@ export function accountAlertsFromEvents(events: readonly AccountAlertEvent[], no
     const provider = providerLabel(event.provider);
     const who = `${provider} ${masked(event.label || "account")}`;
     const authIndex = event.authIndex ?? undefined;
-    const url = authIndex ? `/providers/${encodeURIComponent(event.provider)}/accounts/${encodeURIComponent(authIndex)}` : `/providers/${encodeURIComponent(event.provider)}`;
-    const base = { type, provider: event.provider, ...(event.accountId ? { accountId: event.accountId } : {}), ...(authIndex ? { authIndex } : {}), url };
+    const url = `/providers/${encodeURIComponent(event.provider)}`;
+    const href = authIndex ? `${url}/accounts/${encodeURIComponent(authIndex)}` : url;
+    const base = { type, provider: event.provider, ...(event.accountId ? { accountId: event.accountId } : {}), ...(authIndex ? { authIndex } : {}), href, url };
     const after = event.after ?? {};
 
     if (event.kind === "quota_threshold") {

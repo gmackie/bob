@@ -125,10 +125,26 @@ describe("Bob's pools", () => {
     expect(quiet.poolsWithoutUsableAccount).toEqual({});
     const cooling = deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA), now, quiet);
     const alerts = diffProxyAlerts(quiet, cooling, now);
-    expect(alerts.map((a) => [a.type, a.title, a.url])).toEqual([["proxy_pool_unavailable", "No usable Claude account for Bob runs", "/providers"]]);
+    expect(alerts.map((a) => [a.type, a.title, a.href, a.url])).toEqual([["proxy_pool_unavailable", "No usable Claude account for Bob runs", "/providers", "/providers/claude"]]);
     expect(alerts[0]?.body).toBe("Every Claude account in the pool is cooling down, disabled or in error. Requests fail (HTTP 503) until an account in it recovers or the pool changes. Open Providers to change the pool.");
     // Still cooling: nothing new.
     expect(diffProxyAlerts(cooling, deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA), now, cooling), now)).toEqual([]);
+  });
+
+  it("does not repeat a pool push after a heartbeat that could not read the pools, or an unreachable spell", () => {
+    const cooling = proxy([indexed("a", "claude", "cooldown", A), bReady], bobOnA);
+    const quiet = deriveProxyAlertState(proxy(healthy, bobOnA), now);
+    const first = deriveProxyAlertState(cooling, now, quiet);
+    expect(diffProxyAlerts(quiet, first, now).map((a) => a.type)).toEqual(["proxy_pool_unavailable"]);
+    // The pools read timed out: no `pools` on this heartbeat.
+    const blind = deriveProxyAlertState(proxy([indexed("a", "claude", "cooldown", A), bReady], undefined), now, first);
+    expect(diffProxyAlerts(first, blind, now)).toEqual([]);
+    const again = deriveProxyAlertState(cooling, now, blind);
+    expect(diffProxyAlerts(blind, again, now)).toEqual([]);
+    // Unreachable for a while, then back with the pool still empty.
+    const down = deriveProxyAlertState(snapshot({ origin: "http://p", reachable: false, checkedAt: now.toISOString() }), now, again);
+    const back = deriveProxyAlertState(cooling, now, down);
+    expect(diffProxyAlerts(down, back, now).map((a) => a.type)).toEqual([]);
   });
 
   it("says a pool is empty when it lists no account the proxy has, and that an `any` pool falls back", () => {
