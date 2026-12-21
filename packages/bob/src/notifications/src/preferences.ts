@@ -56,6 +56,12 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationDefaults = {
   proxy_unreachable: { push: true, email: false, in_app: true },
   provider_no_ready_accounts: { push: true, email: false, in_app: true },
   proxy_account_needs_sign_in: { push: true, email: false, in_app: true },
+  // Provider accounts: each asks for a decision soon (move work, sign in, fix
+  // a pool) and is sent once per change, so each pushes; any can be turned off.
+  proxy_pool_unavailable: { push: true, email: false, in_app: true },
+  proxy_quota_threshold: { push: true, email: false, in_app: true },
+  proxy_token_expiring: { push: true, email: false, in_app: true },
+  proxy_refresh_failed: { push: true, email: false, in_app: true },
   // The daily loop: a plan waits on approval (you are the blocker), and the
   // review is the one thing worth reading at the end of the day.
   daily_plan_ready: { push: true, email: false, in_app: true },

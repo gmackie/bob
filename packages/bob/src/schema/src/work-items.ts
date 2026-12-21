@@ -126,6 +126,13 @@ export const workItemNotificationType = [
   "provider_no_ready_accounts",
   // An account needing sign-in for 15 minutes. Added by migration 0047.
   "proxy_account_needs_sign_in",
+  // Provider accounts (2026-12-20 plan, Phase 5): one of Bob's pools has no
+  // usable account, a weekly window passed 80% or 95%, an unrenewed token
+  // expires within a day, a token refresh failed. Added by migration 0049.
+  "proxy_pool_unavailable",
+  "proxy_quota_threshold",
+  "proxy_token_expiring",
+  "proxy_refresh_failed",
   // The daily loop: the morning plan is ready to approve, the evening review
   // is ready to read. Added by migration 0034.
   "daily_plan_ready",
