@@ -15,7 +15,16 @@
  */
 
 import { parseQuotaMeters, type ManagementQuota } from "./budget-meters";
-import type { ProviderHealthWire, ProxyAccountWire, ProxyUsageWire } from "./protocol";
+import type {
+  ProviderHealthWire,
+  ProxyAccountWire,
+  ProxyCooldownWire,
+  ProxyPlanWire,
+  ProxyRequestBucketWire,
+  ProxyRoutingFieldsWire,
+  ProxyTokenStateWire,
+  ProxyUsageWire,
+} from "./protocol";
 
 /** The subset of a management `auth-files` entry that Bob reads. */
 export interface ManagementAuthFile {
@@ -35,14 +44,55 @@ export interface ManagementAuthFile {
   last_refresh?: string;
   cooldowns?: Array<{
     scope?: string;
+    model_key?: string;
     reason?: string;
     retry_at?: string;
     remaining_seconds?: number;
+    backoff_level?: number;
+    http_status?: number;
   }> | null;
   recent_requests?: Array<{ time?: string; success?: number; failed?: number }> | null;
   /** Latest rate-limit headers the proxy captured for this account (BOB-76). */
   quota?: ManagementQuota | null;
   model_quotas?: Record<string, ManagementQuota> | null;
+  // Token lifecycle (v8). Times and states only; the proxy never lists tokens here.
+  access_token_expires_at?: string;
+  next_refresh_after?: string;
+  renewal_state?: string;
+  recovery_stage?: string;
+  requires_sign_in?: boolean;
+  quota_blocked?: boolean;
+  refresh_error?: { code?: string; message?: string; http_status?: number } | null;
+  last_inference_verified_at?: string;
+  last_renewal_verified_at?: string;
+  // Plan facts.
+  organization_type?: string;
+  rate_limit_tier?: string;
+  account_type?: string;
+  id_token?: {
+    plan_type?: string;
+    chatgpt_subscription_active_start?: string | number;
+    chatgpt_subscription_active_until?: string | number;
+  } | null;
+  // Routing fields (contract §3; prefix onwards from the fork only).
+  priority?: number;
+  weight?: number;
+  note?: string;
+  prefix?: string | null;
+  excluded_models?: string[] | null;
+  disable_cooling?: boolean;
+  proxy_url_set?: boolean;
+  header_names?: string[] | null;
+  in_flight?: number;
+  client_pools?: string[] | null;
+}
+
+export interface FoldProxyAccountsOptions {
+  /**
+   * Redacts free text from the proxy (a refresh error's message) before it
+   * reaches the wire. Without it such text is dropped, not passed through.
+   */
+  redact?: (text: string) => string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -128,7 +178,125 @@ function activeCooldown(
   return latest ? { retryAt: latest.retryAt, reason: latest.reason } : undefined;
 }
 
-function foldOne(entry: ManagementAuthFile, now: Date): ProxyAccountWire | undefined {
+const MAX_LIST = 200;
+const isoTime = (value: unknown): string | undefined => {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    // Seconds or milliseconds since the epoch.
+    return new Date(value < 1e12 ? value * 1_000 : value).toISOString();
+  }
+  if (typeof value !== "string" || !value) return undefined;
+  const at = Date.parse(value.replace(/(\.\d{3})\d+/, "$1"));
+  return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+};
+const label = (value: unknown, max = 80): string | undefined =>
+  typeof value === "string" && value.trim() && value.trim().length <= max ? value.trim() : undefined;
+const finite = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+const counter = (value: unknown): number => {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+};
+
+function recentBuckets(buckets: ManagementAuthFile["recent_requests"]): ProxyRequestBucketWire[] {
+  const out: ProxyRequestBucketWire[] = [];
+  for (const bucket of buckets ?? []) {
+    const at = isoTime(bucket?.time);
+    if (!at) continue;
+    out.push({ at, success: counter(bucket?.success), failed: counter(bucket?.failed) });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_LIST);
+}
+
+function allCooldowns(cooldowns: ManagementAuthFile["cooldowns"], now: Date): ProxyCooldownWire[] {
+  const out: ProxyCooldownWire[] = [];
+  for (const cooldown of cooldowns ?? []) {
+    const retryAt = isoTime(cooldown?.retry_at);
+    if (!retryAt || Date.parse(retryAt) <= now.getTime()) continue;
+    const model = label(cooldown?.model_key, 200);
+    const reason = label(cooldown?.reason, 120);
+    const backoffLevel = finite(cooldown?.backoff_level);
+    const httpStatus = finite(cooldown?.http_status);
+    out.push({
+      scope: label(cooldown?.scope, 40) ?? (model ? "model" : "credential"),
+      ...(model ? { model } : {}),
+      ...(reason ? { reason } : {}),
+      retryAt,
+      ...(backoffLevel !== undefined ? { backoffLevel } : {}),
+      ...(httpStatus ? { httpStatus } : {}),
+    });
+  }
+  return out.slice(0, MAX_LIST);
+}
+
+function tokenState(entry: ManagementAuthFile, options: FoldProxyAccountsOptions): ProxyTokenStateWire | undefined {
+  const token: ProxyTokenStateWire = {};
+  const expiresAt = isoTime(entry.access_token_expires_at);
+  const nextRefreshAt = isoTime(entry.next_refresh_after);
+  const renewalState = label(entry.renewal_state, 40);
+  const recoveryStage = label(entry.recovery_stage, 40);
+  const inferenceVerifiedAt = isoTime(entry.last_inference_verified_at);
+  const renewalVerifiedAt = isoTime(entry.last_renewal_verified_at);
+  if (expiresAt) token.expiresAt = expiresAt;
+  if (nextRefreshAt) token.nextRefreshAt = nextRefreshAt;
+  if (renewalState) token.renewalState = renewalState;
+  if (recoveryStage) token.recoveryStage = recoveryStage;
+  if (typeof entry.requires_sign_in === "boolean") token.requiresSignIn = entry.requires_sign_in;
+  if (typeof entry.quota_blocked === "boolean") token.quotaBlocked = entry.quota_blocked;
+  if (inferenceVerifiedAt) token.inferenceVerifiedAt = inferenceVerifiedAt;
+  if (renewalVerifiedAt) token.renewalVerifiedAt = renewalVerifiedAt;
+  const error = entry.refresh_error;
+  if (error && typeof error === "object") {
+    const code = label(error.code, 80);
+    const httpStatus = finite(error.http_status);
+    const raw = typeof error.message === "string" ? error.message.trim() : "";
+    const message = raw && options.redact ? options.redact(raw).slice(0, 300) : undefined;
+    token.refreshError = { ...(code ? { code } : {}), ...(httpStatus ? { httpStatus } : {}), ...(message ? { message } : {}) };
+  }
+  return Object.keys(token).length > 0 ? token : undefined;
+}
+
+function planOf(entry: ManagementAuthFile): ProxyPlanWire | undefined {
+  const plan: ProxyPlanWire = {};
+  const claims = entry.id_token && typeof entry.id_token === "object" ? entry.id_token : undefined;
+  const planType = label(claims?.plan_type, 40);
+  const organizationType = label(entry.organization_type, 60);
+  const rateLimitTier = label(entry.rate_limit_tier, 60);
+  const accountType = label(entry.account_type, 60);
+  const start = isoTime(claims?.chatgpt_subscription_active_start);
+  const until = isoTime(claims?.chatgpt_subscription_active_until);
+  if (planType) plan.planType = planType;
+  if (organizationType) plan.organizationType = organizationType;
+  if (rateLimitTier) plan.rateLimitTier = rateLimitTier;
+  if (accountType) plan.accountType = accountType;
+  if (start) plan.subscriptionActiveStart = start;
+  if (until) plan.subscriptionActiveUntil = until;
+  return Object.keys(plan).length > 0 ? plan : undefined;
+}
+
+const stringList = (value: unknown, max = 200): string[] | undefined =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= max).slice(0, MAX_LIST) : undefined;
+
+function routingOf(entry: ManagementAuthFile): ProxyRoutingFieldsWire | undefined {
+  const routing: ProxyRoutingFieldsWire = {};
+  const priority = finite(entry.priority);
+  const weight = finite(entry.weight);
+  const note = typeof entry.note === "string" && entry.note.length <= 500 ? entry.note : undefined;
+  if (priority !== undefined) routing.priority = priority;
+  if (weight !== undefined) routing.weight = weight;
+  if (note) routing.note = note;
+  if (entry.prefix === null || (typeof entry.prefix === "string" && entry.prefix.length <= 80)) routing.prefix = entry.prefix;
+  const excluded = stringList(entry.excluded_models);
+  if (excluded) routing.excludedModels = excluded;
+  if (typeof entry.disable_cooling === "boolean") routing.disableCooling = entry.disable_cooling;
+  if (typeof entry.proxy_url_set === "boolean") routing.proxyUrlSet = entry.proxy_url_set;
+  // Header names only; a value-shaped entry ("X-Key: abc") is dropped.
+  const headerNames = stringList(entry.header_names, 100)?.filter((name) => /^[A-Za-z0-9-]+$/.test(name));
+  if (headerNames) routing.headerNames = headerNames;
+  const pools = stringList(entry.client_pools, 40);
+  if (pools) routing.clientPools = pools;
+  return Object.keys(routing).length > 0 ? routing : undefined;
+}
+
+function foldOne(entry: ManagementAuthFile, now: Date, options: FoldProxyAccountsOptions = {}): ProxyAccountWire | undefined {
   const id = typeof entry.id === "string" && entry.id ? entry.id : entry.name;
   if (!id) return undefined;
   const rawProvider = (entry.provider || entry.type || "").toLowerCase();
@@ -149,6 +317,12 @@ function foldOne(entry: ManagementAuthFile, now: Date): ProxyAccountWire | undef
     status = "ready";
   }
 
+  const recent = recentBuckets(entry.recent_requests);
+  const cooldowns = allCooldowns(entry.cooldowns, now);
+  const token = tokenState(entry, options);
+  const plan = planOf(entry);
+  const routing = routingOf(entry);
+  const inFlight = finite(entry.in_flight);
   const lastRefresh = toMillis(entry.last_refresh);
   const meters = parseQuotaMeters(provider, entry.quota);
   const modelMeters: Record<string, ReturnType<typeof parseQuotaMeters>> = {};
@@ -170,15 +344,22 @@ function foldOne(entry: ManagementAuthFile, now: Date): ProxyAccountWire | undef
       : {}),
     ...(meters.length > 0 ? { meters } : {}),
     ...(Object.keys(modelMeters).length > 0 ? { modelMeters } : {}),
+    ...(recent.length > 0 ? { recentRequests: recent } : {}),
+    ...(entry.success !== undefined || entry.failed !== undefined ? { totals: { success: counter(entry.success), failed: counter(entry.failed) } } : {}),
+    ...(cooldowns.length > 0 ? { cooldowns } : {}),
+    ...(token ? { token } : {}),
+    ...(plan ? { plan } : {}),
+    ...(routing ? { routing } : {}),
+    ...(inFlight !== undefined && inFlight >= 0 ? { inFlight: Math.round(inFlight) } : {}),
   };
 }
 
 /** One malformed entry must not blank the whole panel; it is skipped. */
-export function foldProxyAccounts(entries: ManagementAuthFile[], now = new Date()): ProxyAccountWire[] {
+export function foldProxyAccounts(entries: ManagementAuthFile[], now = new Date(), options: FoldProxyAccountsOptions = {}): ProxyAccountWire[] {
   const folded: ProxyAccountWire[] = [];
   for (const entry of entries ?? []) {
     try {
-      const account = foldOne(entry, now);
+      const account = foldOne(entry, now, options);
       if (account) folded.push(account);
     } catch {
       // skip

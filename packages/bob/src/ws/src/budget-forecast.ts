@@ -100,9 +100,11 @@ export function estimateAccountRates(input: {
     const at = Date.parse(row.hour);
     return Number.isFinite(at) && at + 3_600_000 > windowStart && at <= input.now.getTime();
   });
-  const weighted = { bob: 0, interactive: 0 };
-  for (const row of inWindow) weighted[row.source] += weightedTokens(row.tokens);
-  const totalWeighted = weighted.bob + weighted.interactive;
+  // Bob's server-side inference is Bob's own load, not the reserve's: like
+  // agent runs it is left out of the interactive share.
+  const weighted: Record<UsageSource, number> = { bob: 0, interactive: 0, server: 0 };
+  for (const row of inWindow) if (row.source in weighted) weighted[row.source] += weightedTokens(row.tokens);
+  const totalWeighted = weighted.bob + weighted.interactive + weighted.server;
 
   let interactivePctPerHour: number;
   let pctPerWeightedToken: number | undefined;

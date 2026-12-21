@@ -1,7 +1,8 @@
 // Shared WebSocket protocol types for client and server.
 // This is the single source of truth — both gateway and clients import from here.
 
-import type { BobSessionUsageWire, BudgetMeterWire, BudgetSessionLinkWire, UsageBucketWire } from "./budget-meters";
+import type { BobSessionUsageWire, BudgetMeterWire, BudgetQuotaSampleWire, BudgetSessionLinkWire, UsageBucketWire } from "./budget-meters";
+import type { ProxyManageAction, ProxyManageData, ProxyManageParams } from "./proxy-manage";
 
 export type SessionStatus =
   | "provisioning"
@@ -115,6 +116,81 @@ export interface ProxyAccountWire {
   meters?: BudgetMeterWire[];
   /** The same, per model, where the provider meters models separately. */
   modelMeters?: Record<string, BudgetMeterWire[]>;
+  /**
+   * The proxy's request buckets as it keeps them (10-minute buckets, about the
+   * last three hours), oldest first. `requests24h` sums the same series.
+   */
+  recentRequests?: ProxyRequestBucketWire[];
+  /** Counters since the proxy last loaded this credential. */
+  totals?: { success: number; failed: number };
+  /** Every unexpired cooldown, credential-wide or per model; `cooldownUntil` is the latest of them. */
+  cooldowns?: ProxyCooldownWire[];
+  /** Token lifecycle. Times only: no token, refresh token or cookie ever reaches the wire. */
+  token?: ProxyTokenStateWire;
+  /** Subscription facts the proxy read from the provider (plan, tier, subscription dates). */
+  plan?: ProxyPlanWire;
+  /** Routing fields: what the proxy uses to pick this account (contract §3). */
+  routing?: ProxyRoutingFieldsWire;
+  /** Requests this account is serving right now; newer proxies only. */
+  inFlight?: number;
+}
+
+export interface ProxyRequestBucketWire {
+  /** Start of the bucket. */
+  at: string;
+  success: number;
+  failed: number;
+}
+
+export interface ProxyCooldownWire {
+  /** "credential" (the whole account) or "model". */
+  scope: string;
+  model?: string;
+  reason?: string;
+  retryAt: string;
+  backoffLevel?: number;
+  /** The upstream HTTP status that started it (429, 503, …). */
+  httpStatus?: number;
+}
+
+export interface ProxyTokenStateWire {
+  expiresAt?: string;
+  nextRefreshAt?: string;
+  /** The proxy's renewal state (e.g. healthy, renewing, failed). */
+  renewalState?: string;
+  recoveryStage?: string;
+  requiresSignIn?: boolean;
+  quotaBlocked?: boolean;
+  /** The last refresh failure; `message` is redacted on the runner. */
+  refreshError?: { code?: string; httpStatus?: number; message?: string };
+  inferenceVerifiedAt?: string;
+  renewalVerifiedAt?: string;
+}
+
+export interface ProxyPlanWire {
+  /** Codex: the ChatGPT plan type (plus, pro, team, …). */
+  planType?: string;
+  /** Claude: organization type and rate-limit tier from the profile. */
+  organizationType?: string;
+  rateLimitTier?: string;
+  accountType?: string;
+  subscriptionActiveStart?: string;
+  subscriptionActiveUntil?: string;
+}
+
+export interface ProxyRoutingFieldsWire {
+  priority?: number;
+  weight?: number;
+  note?: string;
+  prefix?: string | null;
+  excludedModels?: string[];
+  disableCooling?: boolean;
+  /** Whether a per-account proxy URL is set; never the URL. */
+  proxyUrlSet?: boolean;
+  /** Names of custom headers; never their values. */
+  headerNames?: string[];
+  /** Client pools that list this account (contract §1). */
+  clientPools?: string[];
 }
 
 export interface ProxyUsageWire {
@@ -146,6 +222,12 @@ export interface ProxySnapshotWire {
   usage?: ProxyUsageWire;
   /** Why accounts are absent: no management key configured, or the call failed. */
   managementError?: string;
+  /**
+   * SHA-256 fingerprints (lowercase hex) of the proxy client keys this host
+   * knows to be Bob's own, by caller: `bob` for agent runs, `server` for
+   * server-side inference. Never the keys. Pools name callers by these.
+   */
+  callers?: { bob: string[]; server: string[] };
 }
 
 export interface HostSnapshotWire {
@@ -242,6 +324,16 @@ export interface ClientBudgetUsage {
   sessions: BobSessionUsageWire[];
   /** Agent CLI session id → Bob run session, for per-run and per-item cost. */
   links?: BudgetSessionLinkWire[];
+}
+
+/**
+ * Quota readings from the proxy host's poller, imported by the runner's quota
+ * sync every few minutes (idle accounts included). Stored as meter samples
+ * with source = poller; a resend is harmless.
+ */
+export interface ClientBudgetQuota {
+  type: "budget_quota";
+  samples: BudgetQuotaSampleWire[];
 }
 
 /**
@@ -780,6 +872,33 @@ export interface ClientProxyLogsResult {
   logs?: ProxyLogsWire;
   detail?: string;
 }
+/**
+ * Server → daemon: manage the inference proxy beyond the account buttons
+ * (routing fields, client pools, proxy-wide routing, session bindings, quota
+ * and credit history, Codex reset credits). An action name and checked
+ * parameters only, never a URL or a config path: the daemon maps each action to
+ * its one fixed management call. Answered privately, like proxy_logs.
+ */
+export interface ServerProxyManage {
+  type: "proxy_manage";
+  requestId: string;
+  action: ProxyManageAction;
+  /** The ProxyAccountWire id from the last heartbeat, for account actions. */
+  accountId?: string;
+  params?: ProxyManageParams;
+}
+/** Daemon → server: the answer to one proxy_manage. Never broadcast. */
+export interface ClientProxyManageResult {
+  type: "proxy_manage_result";
+  requestId: string;
+  ok: boolean;
+  detail?: string;
+  /** A write was refused because the document changed since the caller read it (HTTP 412). */
+  conflict?: boolean;
+  /** The proxy's current ETag for the document read or written. */
+  etag?: string;
+  data?: ProxyManageData;
+}
 /** Daemon → server: what the proxy said. A fresh host snapshot follows. */
 export interface ClientProxyControlResult {
   type: "proxy_control_result";
@@ -878,7 +997,9 @@ export type ClientMessage =
   | ClientProxyControlResult
   | ClientProxySignInResult
   | ClientProxyLogsResult
-  | ClientBudgetUsage;
+  | ClientProxyManageResult
+  | ClientBudgetUsage
+  | ClientBudgetQuota;
 
 export type ServerMessage =
   | ServerHelloOk
@@ -911,6 +1032,7 @@ export type ServerMessage =
   | ServerProxyControlResult
   | ServerProxySignIn
   | ServerProxyLogs
+  | ServerProxyManage
   | ServerAgentAuthPrompt
   | ServerAgentAuthResult;
 
