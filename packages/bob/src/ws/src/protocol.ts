@@ -228,6 +228,21 @@ export interface ProxySnapshotWire {
    * server-side inference. Never the keys. Pools name callers by these.
    */
   callers?: { bob: string[]; server: string[] };
+  /**
+   * Bob's client pools on the proxy, summarised for the pool alerts
+   * (2026-12-20 plan, Phase 5): which caller each serves and the account
+   * indexes it lists per Bob provider. Pools for other keys are left out, and
+   * neither fingerprints nor keys appear. Absent when the pools could not be
+   * read, and from runners that predate it.
+   */
+  pools?: ProxyPoolSummaryWire[];
+}
+
+export interface ProxyPoolSummaryWire {
+  caller: "bob" | "server" | "everyone";
+  fallback: "any" | "deny";
+  /** Listed providers only, by Bob provider id; a provider not listed is unrestricted. */
+  providers: Record<string, string[]>;
 }
 
 export interface HostSnapshotWire {

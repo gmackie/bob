@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   resolveNotificationDelivery,
+  type NotificationOverrides,
 } from "./preferences.js";
 
 const noRows = {};
@@ -182,5 +183,15 @@ describe("quiet hours", () => {
       expect(on("in_app"), type).toBe(true);
       expect(on("email"), type).toBe(false);
     }
+  });
+  it("pushes the provider-account alerts by default, and each can be turned off on its own", () => {
+    const types = ["proxy_pool_unavailable", "proxy_quota_threshold", "proxy_token_expiring", "proxy_refresh_failed"] as const;
+    for (const type of types) {
+      expect(resolveNotificationDelivery({ type, channel: "push", masters: { push: true, email: true }, overrides: noRows }), type).toBe(true);
+      expect(resolveNotificationDelivery({ type, channel: "email", masters: { push: true, email: true }, overrides: noRows }), type).toBe(false);
+    }
+    const quotaOff: NotificationOverrides = { proxy_quota_threshold: { push: false } };
+    expect(resolveNotificationDelivery({ type: "proxy_quota_threshold", channel: "push", masters: { push: true, email: true }, overrides: quotaOff })).toBe(false);
+    expect(resolveNotificationDelivery({ type: "proxy_token_expiring", channel: "push", masters: { push: true, email: true }, overrides: quotaOff })).toBe(true);
   });
 });

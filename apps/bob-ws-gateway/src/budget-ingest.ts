@@ -6,8 +6,8 @@
  * (or a forged frame) can neither store a stray field such as an API key nor
  * write a partial oversized batch.
  */
-import type { AccountTransitionInput, BobSessionInput, BudgetAccountInput, MeterAccountInput, PollerMeterSampleInput, SessionLinkInput, UsageBucketInput, upsertUsageBuckets } from "@bob/db";
-import { accountEventState, diffAccountEventState, readAccountEventState, type ProxyAccountWire, type ProxyCooldownWire } from "@bob/ws";
+import type { AccountEventInput, AccountTransitionInput, BobSessionInput, BudgetAccountInput, MeterAccountInput, PollerMeterSampleInput, SessionLinkInput, UsageBucketInput, upsertUsageBuckets } from "@bob/db";
+import { accountEventState, diffAccountEventState, readAccountEventState, settleAccountEventState, type AccountAlertEvent, type ProxyAccountWire, type ProxyCooldownWire } from "@bob/ws";
 
 /** The database handle the @bob/db budget store writes through. */
 export type BudgetDb = Parameters<typeof upsertUsageBuckets>[0];
@@ -27,8 +27,9 @@ export interface BudgetStore {
       hostId: string;
       accounts: Array<BudgetAccountInput & { state: Record<string, unknown> }>;
       diff: (before: Record<string, unknown>, after: Record<string, unknown>) => AccountTransitionInput[];
+      settle?: (before: Record<string, unknown>, after: Record<string, unknown>) => Record<string, unknown>;
     },
-  ): Promise<{ accounts: number; events: number }>;
+  ): Promise<{ accounts: number; events: number; recorded?: AccountEventInput[] }>;
 }
 
 interface Scope {
@@ -175,6 +176,17 @@ function eventAccountOf(account: Record<string, unknown>, status: ProxyAccountWi
   const cooldownUntil = time(account.cooldownUntil);
   const cooldownReason = text(account.cooldownReason, 120);
   const lastRefreshAt = time(account.lastRefreshAt);
+  // Weekly quota and token timing feed the account pushes (account-events.ts).
+  const accountMeters = meters(account.meters);
+  const modelMeters: Record<string, NonNullable<ProxyAccountWire["meters"]>> = {};
+  if (isRecord(account.modelMeters)) {
+    for (const [model, list] of Object.entries(account.modelMeters).slice(0, 50)) {
+      const parsed = meters(list);
+      if (parsed && text(model)) modelMeters[model] = parsed;
+    }
+  }
+  const expiresAt = token ? time(token.expiresAt) : undefined;
+  const renewalState = token ? text(token.renewalState, 40) : undefined;
   return {
     id: "",
     provider: "",
@@ -185,8 +197,17 @@ function eventAccountOf(account: Record<string, unknown>, status: ProxyAccountWi
     ...(cooldownReason ? { cooldownReason } : {}),
     ...(lastRefreshAt ? { lastRefreshAt } : {}),
     ...(cooldowns?.length ? { cooldowns } : {}),
+    ...(accountMeters ? { meters: accountMeters } : {}),
+    ...(Object.keys(modelMeters).length ? { modelMeters } : {}),
     ...(token
-      ? { token: { ...(typeof token.requiresSignIn === "boolean" ? { requiresSignIn: token.requiresSignIn } : {}), ...(refreshError ? { refreshError: code ? { code } : {} } : {}) } }
+      ? {
+          token: {
+            ...(typeof token.requiresSignIn === "boolean" ? { requiresSignIn: token.requiresSignIn } : {}),
+            ...(refreshError ? { refreshError: code ? { code } : {} } : {}),
+            ...(expiresAt ? { expiresAt } : {}),
+            ...(renewalState ? { renewalState } : {}),
+          },
+        }
       : {}),
   };
 }
@@ -198,12 +219,20 @@ function diffStates(before: Record<string, unknown>, after: Record<string, unkno
   return previous && next ? diffAccountEventState(previous, next) : [];
 }
 
+/** The state to store, with the memory the stored one carries (quota hysteresis, token arming). */
+function settleStates(before: Record<string, unknown>, after: Record<string, unknown>): Record<string, unknown> {
+  const previous = readAccountEventState(before);
+  const next = readAccountEventState(after);
+  return previous && next ? (settleAccountEventState(previous, next) as unknown as Record<string, unknown>) : after;
+}
+
 /**
  * Latest state of every proxy account on the heartbeat, metered or not, and
  * one history event per transition since the last heartbeat (none when
- * nothing changed).
+ * nothing changed). Returns the events written, with each account's label,
+ * for the account pushes.
  */
-export async function ingestAccountStates(db: BudgetDb, store: BudgetStore, scope: Scope, snapshot: HostSnapshotWire): Promise<void> {
+export async function ingestAccountStates(db: BudgetDb, store: BudgetStore, scope: Scope, snapshot: HostSnapshotWire, now = new Date()): Promise<AccountAlertEvent[]> {
   const statuses = new Set(["ready", "cooldown", "disabled", "error"]);
   const accounts = (snapshot.proxy?.accounts ?? []).slice(0, 200).flatMap((account): Array<BudgetAccountInput & { state: Record<string, unknown> }> => {
     const id = text(account.id);
@@ -213,10 +242,21 @@ export async function ingestAccountStates(db: BudgetDb, store: BudgetStore, scop
     if (!id || !provider || !status) return [];
     const authIndex = text(account.ref?.authIndex);
     const detail = text(account.detail, 300);
-    const state = accountEventState(eventAccountOf(account as unknown as Record<string, unknown>, status as ProxyAccountWire["status"]));
+    const state = accountEventState(eventAccountOf(account as unknown as Record<string, unknown>, status as ProxyAccountWire["status"]), now);
     return [{ id, provider, label, status, ...(detail ? { detail } : {}), ...(authIndex ? { ref: { authIndex } } : {}), state: state as unknown as Record<string, unknown> }];
   });
-  if (accounts.length) await store.recordAccountStates(db, { ...scope, accounts, diff: diffStates });
+  if (accounts.length === 0) return [];
+  const result = await store.recordAccountStates(db, { ...scope, accounts, diff: diffStates, settle: settleStates });
+  const labels = new Map(accounts.map((a) => [a.id, a.label]));
+  return (result.recorded ?? []).map((event) => ({
+    kind: event.kind,
+    provider: event.provider,
+    label: (event.accountId ? labels.get(event.accountId) : undefined) ?? "account",
+    accountId: event.accountId ?? null,
+    authIndex: event.authIndex ?? null,
+    after: event.after ?? null,
+    detail: event.detail ?? null,
+  }));
 }
 
 /** Readings from the proxy host's quota poller (budget_quota), rebuilt field by field. */

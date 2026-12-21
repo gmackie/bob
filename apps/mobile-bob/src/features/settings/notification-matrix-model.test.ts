@@ -32,6 +32,10 @@ describe("buildNotificationMatrix", () => {
       "proxy_unreachable",
       "provider_no_ready_accounts",
       "proxy_account_needs_sign_in",
+      "proxy_pool_unavailable",
+      "proxy_token_expiring",
+      "proxy_refresh_failed",
+      "proxy_quota_threshold",
       "budget_projected_miss",
       "budget_reserve_breach",
       "work_item_assigned",
@@ -134,9 +138,10 @@ describe("summariseNotificationPreferences", () => {
         masters: allOn,
         overrides: { work_item_needs_input: { push: false } },
       }),
-      // Twelve types push by default (six, the proxy sign-in alert, the two budget
-      // alerts and the three SDLC alerts); turning one off leaves eleven.
-    ).toBe("11 events");
+      // Sixteen types push by default (six, the proxy sign-in alert, the four
+      // provider-account alerts, the two budget alerts and the three SDLC
+      // alerts); turning one off leaves fifteen.
+    ).toBe("15 events");
   });
 });
 

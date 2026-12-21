@@ -11,7 +11,9 @@
  * - The management key reads `GET /v8/management/credentials` ("which
  *   accounts, in what state", plus the proxy's version in its response
  *   headers), `GET /v8/management/observability/requests/in-flight` (counts
- *   only) and, at most every few hours, `GET /v8/management/server/latest-version`.
+ *   only), `GET /v8/management/routing/client-pools` (summarised to Bob's own
+ *   pools, without fingerprints) and, at most every few hours,
+ *   `GET /v8/management/server/latest-version`.
  *   Optional: a host without the management key still reports reachability and
  *   says why accounts are absent.
  *
@@ -23,8 +25,11 @@ import { redactDetail, type ProxyRoute } from "@bob/execution/providers";
 import {
   foldProxyAccounts,
   normalizeProxyProvider,
+  parseClientPoolsDocument,
+  summarizeClientPools,
   summarizeProxyUsage,
   type ManagementAuthFile,
+  type ProxyPoolSummaryWire,
   type ProxySnapshotWire,
 } from "@bob/ws";
 
@@ -153,6 +158,24 @@ async function readInFlight(
   }
 }
 
+/** Bob's pools for the pool alerts; undefined when the proxy has no such route or the read fails. */
+async function readClientPools(
+  base: string,
+  managementKey: string,
+  doFetch: typeof fetch,
+  timeoutMs: number,
+  callers: ProxyMonitorOptions["callers"],
+): Promise<ProxyPoolSummaryWire[] | undefined> {
+  try {
+    const response = await managementFetch({ baseUrl: base, managementKey, path: MANAGEMENT_PATHS.clientPools, fetch: doFetch, timeoutMs });
+    if (!response.ok) return undefined;
+    const doc = parseClientPoolsDocument(await response.json());
+    return doc ? summarizeClientPools(doc.pools, callers) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function collectProxySnapshot(
   options: ProxyMonitorOptions,
   now = new Date(),
@@ -220,11 +243,13 @@ export async function collectProxySnapshot(
     return snapshot;
   }
 
-  const [inFlight, latestVersion] = await Promise.all([
+  const [inFlight, latestVersion, pools] = await Promise.all([
     readInFlight(base, options.managementKey, doFetch, timeoutMs),
     readLatestVersion(base, options.managementKey, doFetch, timeoutMs, now),
+    readClientPools(base, options.managementKey, doFetch, timeoutMs, options.callers),
   ]);
   if (inFlight) snapshot.inFlight = inFlight;
   if (latestVersion) snapshot.latestVersion = latestVersion;
+  if (pools) snapshot.pools = pools;
   return snapshot;
 }

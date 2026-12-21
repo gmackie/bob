@@ -106,14 +106,35 @@ describe("provider accounts store", () => {
           { id: "old", provider: "codex", label: "o", status: "ready", state: { status: "ready" } },
         ],
       });
-    expect(await beat("ready")).toEqual({ accounts: 2, events: 1 });
-    expect(await beat("ready")).toEqual({ accounts: 2, events: 0 });
-    expect(await beat("error")).toEqual({ accounts: 2, events: 1 });
+    expect(await beat("ready")).toMatchObject({ accounts: 2, events: 1 });
+    expect(await beat("ready")).toMatchObject({ accounts: 2, events: 0, recorded: [] });
+    expect(await beat("error")).toMatchObject({ accounts: 2, events: 1 });
     const events = await readAccountEvents(handle.db, { workspaceIds: [WS] });
     expect(events.map((e) => [e.kind, e.authIndex, e.before, e.after])).toEqual([
       ["status", IDX, { status: "ready" }, { status: "error" }],
       ["added", IDX, null, { status: "ready" }],
     ]);
+  });
+
+  it("stores the settled state and returns the events it wrote", async () => {
+    // Settling keeps the highest band seen, as quota hysteresis does.
+    const settle = (before: Record<string, unknown>, after: Record<string, unknown>) => ({ ...after, band: Math.max(Number(before.band ?? 0), Number(after.band ?? 0)) });
+    const diff = (before: Record<string, unknown>, after: Record<string, unknown>) =>
+      Number(after.band) > Number(before.band ?? 0) ? [{ kind: "quota_threshold", after: { band: after.band } }] : [];
+    const beat = (band: number) =>
+      recordAccountStates(handle.db, {
+        workspaceId: WS,
+        hostId: HOST,
+        diff,
+        settle,
+        accounts: [{ id: "s.json", provider: "claude", label: "s", status: "ready", ref: { authIndex: IDX }, state: { status: "ready", band } }],
+      });
+    await beat(80);
+    const crossed = await beat(95);
+    expect(crossed.recorded.map((e) => [e.kind, e.authIndex, e.after])).toEqual([["quota_threshold", IDX, { band: 95 }]]);
+    // 90 settles to the stored 95, so reading 95 again is no new crossing.
+    expect((await beat(90)).events).toBe(0);
+    expect((await beat(95)).events).toBe(0);
   });
 
   it("pages account history newest first and keeps workspaces apart", async () => {

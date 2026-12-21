@@ -15,6 +15,7 @@ export * from "./budget-cost.js";
 export * from "./proxy-panel-model.js";
 export * from "./proxy-sign-in.js";
 export * from "./proxy-alerts.js";
+export * from "./account-alerts.js";
 export * from "./proxy-manage.js";
 export * from "./account-events.js";
 export * from "./budget-policy-audit.js";
