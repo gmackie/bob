@@ -103,12 +103,16 @@ it.each(["paused", "coordinator", undefined, "legacy"])(
 
 it("runs budget retention once an hour whatever the automation owner, unless switched off", async () => {
   const at = (minute: number, flags: Record<string, string> = {}) =>
-    worker.scheduled({ scheduledTime: minute * 60_000 }, { BOB_AUTOMATION_OWNER: "paused", BOB_SESSION_REAP_ENABLED: "false", ...flags }, { waitUntil: vi.fn(), passThroughOnException: vi.fn() });
+    worker.scheduled(
+      { scheduledTime: minute * 60_000 },
+      { BOB_AUTOMATION_OWNER: "paused", BOB_SESSION_REAP_ENABLED: "false", BOB_AUTO_SYNC_LINEAR_ENABLED: "false", ...flags },
+      { waitUntil: vi.fn(), passThroughOnException: vi.fn() },
+    );
   await at(1);
   expect(retention).not.toHaveBeenCalled();
-  await at(15);
+  await at(10);
   expect(retention).toHaveBeenCalledTimes(1);
-  expect(retention).toHaveBeenCalledWith(expect.anything(), { now: new Date(15 * 60_000) });
-  await at(75, { BOB_BUDGET_RETENTION_ENABLED: "false" });
+  expect(retention).toHaveBeenCalledWith(expect.anything(), { now: new Date(10 * 60_000) });
+  await at(70, { BOB_BUDGET_RETENTION_ENABLED: "false" });
   expect(retention).toHaveBeenCalledTimes(1);
 });

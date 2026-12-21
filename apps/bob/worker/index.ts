@@ -160,7 +160,8 @@ export default Sentry.withSentry(
       // for BOB_AUTOMATION_OWNER; BOB_BUDGET_RETENTION_ENABLED=false stops it.
       const retentionDue =
         String(runtimeEnv.BOB_BUDGET_RETENTION_ENABLED ?? "true") !== "false" &&
-        Math.floor(scheduledTime / 60_000) % 60 === 15;
+        // Minute 10, clear of the quarter-hourly Linear sync.
+        Math.floor(scheduledTime / 60_000) % 60 === 10;
       if (!autoDrainOn && !autoMergeOn && !syncLinearOn && !advanceChecklistOn && !deployTrackingOn && !retentionDue) {
         return;
       }
