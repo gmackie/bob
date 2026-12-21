@@ -12,9 +12,10 @@
 import { use, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { ProxyClientPoolsWire } from "@bob/ws";
+import type { ProxyClientPoolsWire, ProxyCreditObservationWire } from "@bob/ws";
 import { governState, providerLabel } from "@bob/ws";
 
+import { AccountActions, ResetCredits } from "~/components/accounts/account-actions";
 import { RangePicker } from "~/components/accounts/account-card";
 import {
   buildCooldowns,
@@ -44,6 +45,7 @@ import { poolAccountsFrom } from "~/components/accounts/pools-model";
 import { RoutingCard } from "~/components/accounts/routing-card";
 import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
+import { useProxySignIn } from "~/components/nodes/use-proxy-sign-in";
 import { useBobQueryClient } from "~/rpc/react";
 
 const RANGE_MS = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000, "90d": 90 * 86_400_000 } as const;
@@ -57,6 +59,7 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const [range, setRange] = useRangeParam();
   const host = useProxyHost();
   const controls = useProxyControls(host.isOwner ? host.workspaceId : null);
+  const signIn = useProxySignIn(host.workspaceId ?? "");
   const budget = useBudgetPolicy();
 
   const detailQuery = useQuery(bobQuery("accounts.detail").queryOptions({ authIndex, range }, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
@@ -73,6 +76,7 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const live = liveAccount(host.snapshot, authIndex);
   const canManage = host.isOwner && Boolean(live);
   const modelsQuery = useManageQuery(controls, [host.workspaceId, live?.id], "credential_models", "models", { enabled: canManage, ...(live ? { accountId: live.id } : {}), staleTime: 300_000 });
+  const creditsQuery = useManageQuery(controls, [host.workspaceId, authIndex], "credit_history", "credit_history", { enabled: canManage && provider === "codex", params: { authIndex }, staleTime: 300_000 });
   const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
 
   const providerModels = host.snapshot?.proxy?.models?.[provider] ?? [];
@@ -132,6 +136,8 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
         <RangePicker value={range} onChange={setRange} />
       </div>
 
+      {canManage && live ? <AccountActions live={live} controls={controls} signIn={signIn} hasCooldowns={cooldowns.length > 0} /> : null}
+
       <Section title="Quota windows" aside={<span className="text-xs text-muted-foreground">Header readings and the proxy host's poller; the newer wins</span>} testId="account-quota">
         <QuotaWindows windows={windows} from={now.getTime() - RANGE_MS[range]} to={now.getTime()} />
       </Section>
@@ -159,6 +165,9 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
       <CooldownsAndToken cooldowns={cooldowns} lifecycle={lifecycle} />
 
       {canManage && live ? <RoutingCard live={live} models={modelIds} controls={controls} /> : null}
+      {canManage && live && provider === "codex" ? (
+        <ResetCredits live={live} history={(creditsQuery.data?.data.credits ?? []) as ProxyCreditObservationWire[]} controls={controls} now={now} />
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="What happened" testId="account-history">

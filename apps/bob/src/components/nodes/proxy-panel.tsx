@@ -82,7 +82,7 @@ const IN_FLIGHT_LABELS: Partial<Record<ProxyControlAction, string>> = {
 };
 
 /** Removing deletes the credential from the proxy, so the operator types the provider name. */
-function promptRemove(account: { providerLabel: string; label: string; provider: string }): boolean {
+export function promptRemove(account: { providerLabel: string; label: string; provider: string }): boolean {
   if (typeof window === "undefined") return false;
   const typed = window.prompt(
     `Remove ${account.providerLabel} account ${account.label} from the proxy? Its credential is deleted and runs stop using it. Type "${account.provider}" to confirm.`,
@@ -90,7 +90,7 @@ function promptRemove(account: { providerLabel: string; label: string; provider:
   return typed?.trim().toLowerCase() === account.provider.toLowerCase();
 }
 
-function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
+export function SignInBox({ signIn }: { signIn: ProxySignInControls }) {
   const [redirect, setRedirect] = useState("");
   const { phase } = signIn;
   if (phase.kind === "idle") return null;
