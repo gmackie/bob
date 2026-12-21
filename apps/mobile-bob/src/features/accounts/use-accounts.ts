@@ -21,6 +21,21 @@ import type { Manage, ManageAnswer } from "./pool-save";
  */
 
 /** Ticks every 30s so countdowns stay current. */
+/**
+ * Pull-to-refresh that spins only for a pull: background refetches (every
+ * minute) must not drop the iOS indicator in on their own.
+ */
+export function usePulledRefresh(run: () => Promise<unknown>): { refreshing: boolean; onRefresh: () => void } {
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    void Promise.resolve()
+      .then(run)
+      .finally(() => setRefreshing(false));
+  }, [run]);
+  return { refreshing, onRefresh };
+}
+
 export function useClock(intervalMs = 30_000): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -28,6 +43,15 @@ export function useClock(intervalMs = 30_000): Date {
     return () => clearInterval(id);
   }, [intervalMs]);
   return now;
+}
+
+/** Whether the viewer owns the selected workspace; no gateway socket. */
+export function useIsWorkspaceOwner(): boolean {
+  const { selectedWorkspaceId, memberships } = useSelectedWorkspace();
+  // SAFETY: projects.workspace.list rows carry the viewer's role, which the
+  // selection type leaves out; only role and workspace.id are read.
+  const rows = memberships as unknown as HostMembership[];
+  return Boolean(selectedWorkspaceId) && rows.find((m) => m.workspace?.id === selectedWorkspaceId)?.role === "owner";
 }
 
 /** One gateway socket per screen: call this once and pass the result down. */

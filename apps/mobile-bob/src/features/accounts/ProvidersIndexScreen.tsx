@@ -9,7 +9,8 @@ import { colors } from "~/lib/colors";
 import { rpc } from "~/utils/api";
 
 import { Bar, Dot, Muted, Section } from "./AccountsUi";
-import { useAccountsHost, useClock } from "./use-accounts";
+import { loadFailure } from "./load-state";
+import { useAccountsHost, useClock, usePulledRefresh } from "./use-accounts";
 
 /**
  * /providers on the phone (2026-12-20 plan, Phase 5): one row per provider
@@ -62,12 +63,14 @@ export function ProvidersIndexScreen() {
   // handler builds it as AccountsListWire.
   const accounts = useMemo(() => dedupeAccounts((listQuery.data as unknown as AccountsListWire | undefined)?.accounts ?? []), [listQuery.data]);
   const rows = buildProvidersIndex(accounts, host.snapshot, now);
+  const failure = loadFailure(listQuery.error, listQuery.data !== undefined);
+  const pull = usePulledRefresh(listQuery.refetch);
 
   return (
     <ScrollView
       className="bg-background flex-1"
       contentContainerClassName="p-4 pb-12"
-      refreshControl={<RefreshControl refreshing={listQuery.isRefetching} onRefresh={() => void listQuery.refetch()} tintColor={colors.muted} />}
+      refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.muted} />}
     >
       <Text className="text-muted mb-4 text-sm leading-5">
         Every subscription account the inference proxy holds: how full it is, who is using it, and when it resets.
@@ -77,9 +80,9 @@ export function ProvidersIndexScreen() {
         <View className="items-center py-10">
           <ActivityIndicator color={colors.muted} />
         </View>
-      ) : listQuery.isError ? (
+      ) : failure?.blocking ? (
         <Section title="Not available">
-          <Muted>Provider accounts are visible to workspace owners only.</Muted>
+          <Muted>{failure.text}</Muted>
         </Section>
       ) : rows.length === 0 ? (
         <Section title="No accounts yet">
@@ -89,6 +92,7 @@ export function ProvidersIndexScreen() {
         rows.map((row) => <ProviderRow key={row.provider} row={row} />)
       )}
 
+      {failure && !failure.blocking ? <Muted>{failure.text}</Muted> : null}
       {host.note ? <Muted>{host.note}</Muted> : null}
       <Muted>The pools editor for every account at once, proxy-wide routing and the full audit trail are on the web.</Muted>
     </ScrollView>

@@ -88,6 +88,17 @@ describe("planPoolToggle", () => {
     expect(plan.policy?.accounts["claude-a.json"]).toEqual({ enabled: false });
   });
 
+  it("will not move Bob's access before the governor's policy has loaded", () => {
+    const plan = planPoolToggle({ grid: openGrid(), policy: undefined, caller: "bob", account: A, allowed: false, accounts: ACCOUNTS });
+    expect(plan.blocked).toMatch(/policy has not loaded/);
+    expect(plan.grid).toBeNull();
+    expect(plan.noop).toBe(true);
+    // Another caller's edit is fine without the policy unless Bob follows it.
+    const server = planPoolToggle({ grid: openGrid(), policy: undefined, caller: "server", account: A, allowed: false, accounts: ACCOUNTS });
+    expect(server.blocked).toBeUndefined();
+    expect(server.grid).not.toBeNull();
+  });
+
   it("is a no-op when nothing would change", () => {
     const plan = planPoolToggle({ grid: openGrid(), policy: POLICY, caller: "server", account: A, allowed: true, accounts: ACCOUNTS });
     expect(plan.noop).toBe(true);

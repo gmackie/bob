@@ -54,6 +54,11 @@ describe("redeemGate", () => {
     expect(redeemGate({ recorded: [], listing, spent: false, typed: "redeem", busy: false }).canRedeem).toBe(true);
   });
 
+  it("trusts a fresh check with Codex over the poller's older record", () => {
+    const none = { available: 0, credits: [] };
+    expect(redeemGate({ recorded: usableRecord, listing: none, spent: false, typed: "redeem", busy: false }).canRedeem).toBe(false);
+  });
+
   it("holds Redeem after a redeem until Codex is checked again", () => {
     const gate = redeemGate({ recorded: usableRecord, listing, spent: true, typed: "redeem", busy: false });
     expect(gate.canRedeem).toBe(false);

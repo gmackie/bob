@@ -66,6 +66,12 @@ export interface PoolTogglePlan {
   warnings: string[];
   /** Nothing would change. */
   noop: boolean;
+  /**
+   * Why this cannot be saved yet: it would move Bob's access while the
+   * governor's policy is not loaded, so the "one switch" could only change
+   * one half. Absent when it can be saved.
+   */
+  blocked?: string;
 }
 
 /**
@@ -117,15 +123,21 @@ export function planPoolToggle(input: {
   if (caller === "bob" && !nextGrid && grid && isReadOnly(grid, "bob") && nextPolicy) lines.push("Bob cannot have its own pool yet, so only the governor changes.");
   if (caller === "bob" && !grid && nextPolicy) lines.push("Bob's pool is not read yet, so only the governor changes.");
 
+  // Bob's access moving with no policy to move with it would leave the pool
+  // and the governor disagreeing; wait for the policy instead.
+  const movesBob = caller === "bob" || Boolean(grid && nextGrid && isAllowed(grid, "bob", account) !== isAllowed(nextGrid, "bob", account));
+  const blocked = movesBob && !policy ? "The governor's policy has not loaded yet, so Bob's switch cannot keep the pool and the governor in step. Pull to refresh, then try again." : undefined;
+
   return {
     caller,
     allowed,
-    grid: nextGrid,
-    policy: nextPolicy,
+    grid: blocked ? null : nextGrid,
+    policy: blocked ? null : nextPolicy,
+    ...(blocked ? { blocked } : {}),
     title: `${allowed ? "Let" : "Stop"} ${label} ${allowed ? "use" : "using"} ${account.name} on ${providerLabel(account.provider)}?`,
     lines,
     warnings,
-    noop: !nextGrid && !nextPolicy,
+    noop: Boolean(blocked) || (!nextGrid && !nextPolicy),
   };
 }
 

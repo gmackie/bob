@@ -19,6 +19,7 @@ import { ACCOUNT_TONE_COLOR, Bar, Dot, MeterRow, Muted, RangeToggle, Section, Sp
 import type { PhoneProxyHost } from "./accounts-host-model";
 import { buildProviderAccounts } from "./provider-screen-model";
 import type { PhoneRange } from "./quota-chart-model";
+import { loadFailure } from "./load-state";
 import { useClock, useManageQuery, useProxyManage } from "./use-accounts";
 
 /**
@@ -185,10 +186,11 @@ export function ProviderAccountsSection({ provider, host }: { provider: string; 
   const model = buildProviderAccounts({ accounts, provider, snapshot: host.snapshot, usage, details, ...(grid ? { grid } : {}), range, now });
   const rangeLabel = range === "24h" ? "the last 24 hours" : "the last week";
 
-  if (listQuery.isError) {
+  const failure = loadFailure(listQuery.error, list !== undefined);
+  if (failure?.blocking) {
     return (
       <Section title="Accounts on the proxy" testID="provider-accounts-forbidden">
-        <Muted>Provider accounts are visible to workspace owners only.</Muted>
+        <Muted>{failure.text}</Muted>
       </Section>
     );
   }

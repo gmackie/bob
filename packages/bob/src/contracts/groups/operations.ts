@@ -179,7 +179,8 @@ export const OperationsRpc = RpcGroup.make(
     error,
   }),
   // Provider accounts (owner-only). Shapes are the Account*Wire types in
-  // @bob/api handlers/accounts.ts; ranges are 24h, 7d, 30d or 90d.
+  // @bob/ws/accounts (packages/bob/src/ws/src/accounts/wire.ts), which the
+  // web and the phone read; ranges are 24h, 7d, 30d or 90d.
   Rpc.make("accounts.list", {
     payload: Schema.Struct({}),
     success: Schema.Record(Schema.String, Schema.Unknown),

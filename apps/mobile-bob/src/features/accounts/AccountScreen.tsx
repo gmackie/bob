@@ -26,7 +26,8 @@ import type { AccountScreenModel } from "./account-screen-model";
 import { PoolSwitches, PriorityWeight, ResetCredits } from "./AccountControls";
 import { ACCOUNT_TONE_COLOR, Bar, Dot, LINE_TONE_COLOR, MeterRow, Muted, Notice, QuotaBars, RangeToggle, Section, SmallButton } from "./AccountsUi";
 import type { PhoneRange } from "./quota-chart-model";
-import { useAccountsHost, useBudgetPolicy, useClock, useManageQuery, useProxyManage } from "./use-accounts";
+import { loadFailure } from "./load-state";
+import { useAccountsHost, useBudgetPolicy, useClock, useManageQuery, useProxyManage, usePulledRefresh } from "./use-accounts";
 import type { BudgetStateResponse } from "./use-accounts";
 
 /**
@@ -138,25 +139,30 @@ export function AccountScreen({ provider, authIndex }: { provider: string; authI
   const setPoolsDoc = (doc: ProxyClientPoolsWire, etag: string | null) =>
     queryClient.setQueryData(["proxyManage", "client_pools_get", host.workspaceId], { data: { kind: "client_pools", ...doc }, etag });
 
-  const refreshing = detailQuery.isRefetching || historyQuery.isRefetching;
-  const refresh = () => {
-    void detailQuery.refetch();
-    void historyQuery.refetch();
-    void eventsQuery.refetch();
-    void runsQuery.refetch();
-    void listQuery.refetch();
-    if (canManage) void poolsQuery.refetch();
-    void budget.refetch();
+  // Spins for a pull only; the minute refetches stay silent.
+  const pull = usePulledRefresh(() => {
     host.gateway.refresh();
-  };
+    return Promise.allSettled([
+      detailQuery.refetch(),
+      historyQuery.refetch(),
+      eventsQuery.refetch(),
+      runsQuery.refetch(),
+      listQuery.refetch(),
+      ...(canManage ? [poolsQuery.refetch()] : []),
+      budget.refetch(),
+    ]);
+  });
+  const refreshing = pull.refreshing;
+  const refresh = pull.onRefresh;
+  // A failed refetch keeps the screen (and a half-typed edit or a pending
+  // sign-in); only a first load that fails replaces it.
+  const failure = loadFailure(detailQuery.error, detail !== undefined);
 
-  if (detailQuery.isError) {
+  if (failure?.blocking) {
     return (
       <View className="bg-background flex-1 p-4">
         <Section title={`${providerLabel(provider)} account`}>
-          <Muted>
-            Could not load this account: {detailQuery.error.message || "unknown error"}. Accounts are visible to workspace owners only, and only once the runner has reported them.
-          </Muted>
+          <Muted>{failure.text}</Muted>
         </Section>
       </View>
     );
@@ -180,6 +186,7 @@ export function AccountScreen({ provider, authIndex }: { provider: string; authI
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted} />}
       testID="account-screen"
     >
+      {failure ? <Muted>{failure.text}</Muted> : null}
       <View className="mb-4" testID="account-identity">
         <Text className="text-xs font-semibold uppercase tracking-[0.18em]" style={{ color: colors.primary }}>
           {identity.providerLabel} account

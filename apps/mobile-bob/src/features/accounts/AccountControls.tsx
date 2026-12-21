@@ -81,7 +81,14 @@ export function PoolSwitches({
 
   const flip = (caller: CallerKey, allowed: boolean) => {
     const plan = planPoolToggle({ grid, policy, caller, account, allowed, accounts });
-    if (plan.noop) return;
+    if (plan.blocked) {
+      setNotice({ ok: false, text: plan.blocked });
+      return;
+    }
+    if (plan.noop) {
+      setNotice({ ok: true, text: "Nothing to change: this already matches." });
+      return;
+    }
     const save = () =>
       run(() =>
         savePoolPlan({

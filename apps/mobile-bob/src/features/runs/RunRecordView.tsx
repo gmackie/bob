@@ -5,7 +5,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useQuery } from "@tanstack/react-query";
 
@@ -31,6 +30,12 @@ export interface RunRecordViewProps {
   runId: string;
   onOpenSession?: (sessionId: string) => void;
   onOpenWorkItem?: (workItemId: string) => void;
+  /**
+   * Opens a "Served by" account. Only the phone's run screen passes it, and
+   * only for owners: the tablet's split layout has no stack to push the
+   * account screen on, and the account screen is owner-only.
+   */
+  onOpenAccount?: (href: string) => void;
 }
 
 function Action({
@@ -65,10 +70,11 @@ function Action({
 
 /**
  * Which inference-proxy accounts served the run, and what each spent
- * (budget.runUsage), as the web's run page shows it. Hidden while loading
- * and when the API refuses (it is owner-only data).
+ * (budget.runUsage), as the web's run page shows it. Any workspace member can
+ * read it; rows link to the (owner-only) account screen only when the caller
+ * passes `onOpenAccount`. Hidden while loading and when the API refuses.
  */
-function ServedBy({ runId, running }: { runId: string; running: boolean }) {
+function ServedBy({ runId, running, onOpenAccount }: { runId: string; running: boolean; onOpenAccount?: (href: string) => void }) {
   const query = useQuery(
     rpc("budget.runUsage").queryOptions(
       { runId },
@@ -90,11 +96,11 @@ function ServedBy({ runId, running }: { runId: string; running: boolean }) {
         <Text className="text-muted mt-2 text-xs leading-5">{SERVED_BY_EMPTY}</Text>
       ) : (
         lines.map((line, index) => {
-          const href = line.href;
+          const href = onOpenAccount ? line.href : undefined;
           return (
             <Pressable
               key={line.key}
-              onPress={href ? () => router.push(href) : undefined}
+              onPress={href && onOpenAccount ? () => onOpenAccount(href) : undefined}
               disabled={!href}
               accessibilityRole={href ? "link" : undefined}
               accessibilityLabel={href ? `Open ${line.provider} account ${line.account}` : undefined}
@@ -130,6 +136,7 @@ export function RunRecordView({
   runId,
   onOpenSession,
   onOpenWorkItem,
+  onOpenAccount,
 }: RunRecordViewProps) {
   const runQuery = useQuery(
     rpc("agent.run.get").queryOptions(
@@ -235,7 +242,7 @@ export function RunRecordView({
         </View>
       ) : null}
 
-      <ServedBy runId={runId} running={view.tone === "running"} />
+      <ServedBy runId={runId} running={view.tone === "running"} {...(onOpenAccount ? { onOpenAccount } : {})} />
 
       {view.artifacts.length > 0 ? (
         <View

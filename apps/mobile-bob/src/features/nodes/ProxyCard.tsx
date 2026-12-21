@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { router } from "expo-router";
 import type { HostSnapshotWire, ProxyTone } from "@bob/ws";
 import { buildProxyPanel } from "@bob/ws";
 import { accountHref } from "@bob/ws/accounts";
@@ -37,12 +36,15 @@ export function ProxyCard({
   workspaceId,
   lastResult,
   now,
+  onOpenAccount,
 }: {
   snapshot: HostSnapshotWire | null;
   /** Present when the viewer may act; without it the card is read-only. */
   workspaceId?: string | null;
   lastResult?: { ok: boolean; detail?: string } | null;
   now?: Date;
+  /** Opens an account screen; absent where there is no stack to push it on (the tablet). */
+  onOpenAccount?: (href: string) => void;
 }) {
   const panel = buildProxyPanel(snapshot, now);
   const [choosingProvider, setChoosingProvider] = useState(false);
@@ -147,11 +149,11 @@ export function ProxyCard({
         </View>
       ) : (
         panel.accounts.map((account) => {
-          const href = accountHref(account.provider, account.authIndex);
+          const href = onOpenAccount ? accountHref(account.provider, account.authIndex) : undefined;
           return (
             <View key={account.id} className="border-border border-t px-4 py-3" testID={`inference-proxy-account-${account.id}`}>
               <Pressable
-                onPress={href ? () => router.push(href) : undefined}
+                onPress={href && onOpenAccount ? () => onOpenAccount(href) : undefined}
                 disabled={!href}
                 accessibilityRole={href ? "link" : undefined}
                 accessibilityLabel={href ? `Open ${account.providerLabel} account ${account.label}` : undefined}

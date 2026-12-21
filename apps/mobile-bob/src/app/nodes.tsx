@@ -1,5 +1,6 @@
-import { ScrollView, Text, View } from "react-native";
-import { Stack } from "expo-router";
+import { Platform, ScrollView, Text, View } from "react-native";
+import { router, Stack } from "expo-router";
+import type { Href } from "expo-router";
 
 import { useGateway } from "~/hooks/use-gateway";
 import { useSelectedWorkspace } from "~/hooks/use-selected-workspace";
@@ -7,6 +8,8 @@ import { RelatedAppsCard } from "~/features/links/RelatedAppsCard";
 import { buildNodeLights } from "~/features/nodes/node-lights-model";
 import type { LightTone } from "~/features/nodes/node-lights-model";
 import { ProxyCard } from "~/features/nodes/ProxyCard";
+
+const IS_TABLET = Platform.OS === "ios" && Platform.isPad;
 
 /**
  * Agent lights for the workspace's host.
@@ -86,6 +89,8 @@ export default function NodesScreen() {
           snapshot={hostSnapshot}
           workspaceId={selectedWorkspaceId}
           lastResult={lastProxyResult}
+          // The tablet's split layout has no stack to push an account screen on.
+          {...(IS_TABLET ? {} : { onOpenAccount: (href: string) => router.push(href as Href) })}
         />
 
         {/* Bob does not render deploys or node infra; ForgeGraph does. */}

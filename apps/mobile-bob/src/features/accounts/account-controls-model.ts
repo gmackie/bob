@@ -70,7 +70,10 @@ export function redeemGate(input: {
   busy: boolean;
 }): RedeemGate {
   const { listing, spent } = input;
-  const usable = !spent && ((listing?.available ?? 0) > 0 || input.recorded.some((c) => c.usable) || Boolean(listing?.credits.some((c) => c.redeemable)));
+  // A fresh answer from Codex decides on its own; the poller's record is only
+  // a guess until someone checks.
+  const known = listing ? (listing.available ?? 0) > 0 || listing.credits.some((c) => c.redeemable) : input.recorded.some((c) => c.usable);
+  const usable = !spent && known;
   const canRedeem = usable && !input.busy && input.typed.trim().toLowerCase() === REDEEM_PHRASE;
   if (spent) return { usable, canRedeem, hint: "One credit was just spent; check with Codex before spending another." };
   if (!usable) return { usable, canRedeem, hint: "No usable credit is known; check with Codex first." };
