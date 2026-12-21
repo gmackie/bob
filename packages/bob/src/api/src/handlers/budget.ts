@@ -8,10 +8,11 @@
  * lever) and records who changed what. Owner-only, like the other cockpit
  * controls: these levers decide how a subscription is spent.
  */
-import { readBudgetPolicy, readRecentBudgetDecisions, writeBudgetPolicy } from "@bob/db";
+import { readBudgetPolicy, readBudgetPolicyChanges, readRecentBudgetDecisions, writeBudgetPolicy } from "@bob/db";
+import type { BudgetPolicyChangeRow } from "@bob/db";
 import { db } from "@bob/db/client";
-import { normalizeBudgetPolicy  } from "@bob/ws";
-import type {BudgetPolicy} from "@bob/ws";
+import { normalizeBudgetPolicy, policyFieldChanges } from "@bob/ws";
+import type { BudgetPolicy, PolicyFieldChange } from "@bob/ws";
 
 import { budgetThroughput as loadThroughput } from "../services/budget/cost.js";
 import { evaluateBudget } from "../services/budget/state.js";
@@ -21,16 +22,42 @@ export interface BudgetCtx {
   userId: string;
 }
 
+/** One recorded policy change as the audit trail shows it: only the fields it touched. */
+export interface BudgetPolicyChangeWire {
+  id: number;
+  changedBy: string | null;
+  changedAt: string;
+  note: string | null;
+  changes: PolicyFieldChange[];
+}
+
+export function policyChangeWire(row: BudgetPolicyChangeRow): BudgetPolicyChangeWire {
+  return {
+    id: row.id,
+    changedBy: row.changedBy,
+    changedAt: row.changedAt.toISOString(),
+    note: row.note,
+    changes: policyFieldChanges(row.before, row.after),
+  };
+}
+
 export async function budgetState(ctx: BudgetCtx) {
   await assertOwner(ctx.userId);
   const now = new Date();
-  const [evaluation, decisions, stored] = await Promise.all([evaluateBudget(now), readRecentBudgetDecisions(db, 96), readBudgetPolicy(db)]);
+  const [evaluation, decisions, stored, changes] = await Promise.all([
+    evaluateBudget(now),
+    readRecentBudgetDecisions(db, 96),
+    readBudgetPolicy(db),
+    readBudgetPolicyChanges(db, { limit: 30 }),
+  ]);
   return {
     state: evaluation.state,
     verdict: evaluation.verdict,
     decisions: decisions.map((d) => ({ ...d, decidedAt: d.decidedAt.toISOString() })),
     policyUpdatedAt: stored?.updatedAt.toISOString() ?? null,
     policyUpdatedBy: stored?.updatedBy ?? null,
+    // The audit trail on the provider pages: field-level diffs, newest first.
+    policyChanges: changes.map(policyChangeWire).filter((c) => c.changes.length > 0),
   } as unknown as Record<string, unknown>;
 }
 

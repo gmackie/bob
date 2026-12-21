@@ -51,6 +51,7 @@ export type {
 export {
   applyBudgetRetention,
   readBudgetPolicy,
+  readBudgetPolicyChanges,
   readBudgetStateRows,
   readRecentBudgetDecisions,
   readRunProxyUsage,
@@ -66,4 +67,4 @@ export {
   upsertUsageBuckets,
   writeBudgetPolicy,
 } from "./budget-store.js";
-export type { AccountEventInput, AccountTransitionInput, BobSessionInput, BudgetAccountInput, BudgetRetentionResult, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, PollerMeterSampleInput, RunProxyUsageRow, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";
+export type { AccountEventInput, AccountTransitionInput, BobSessionInput, BudgetAccountInput, BudgetPolicyChangeRow, BudgetRetentionResult, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, PollerMeterSampleInput, RunProxyUsageRow, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";

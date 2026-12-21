@@ -10,6 +10,7 @@ import { makePgliteDb } from "./client-pglite.js";
 import { applyMigrations, noop } from "./migrate.js";
 import {
   readBudgetPolicy,
+  readBudgetPolicyChanges,
   readBudgetStateRows,
   recordBudgetDecision,
   recordMeterSamples,
@@ -170,6 +171,13 @@ describe("budget telemetry store", () => {
       { before: {}, after: { reservePct: 15 }, note: null },
       { before: { reservePct: 15 }, after: { reservePct: 20 }, note: "more headroom" },
     ]);
+    // The audit trail reads them newest first, and pages back by id.
+    const log = await readBudgetPolicyChanges(handle.db, { limit: 5 });
+    expect(log.map((c) => [c.changedBy, c.before, c.after, c.note])).toEqual([
+      ["user-1", { reservePct: 15 }, { reservePct: 20 }, "more headroom"],
+      ["user-1", {}, { reservePct: 15 }, null],
+    ]);
+    expect((await readBudgetPolicyChanges(handle.db, { beforeId: log[0]!.id })).map((c) => c.note)).toEqual([null]);
   });
 
   it("records decisions and reads back the governor state window", async () => {

@@ -6,7 +6,7 @@
  * windows with history, usage by model and caller, tokens, failures and
  * latency, cooldowns and the token, what happened to it, the runs it served
  * and the models it serves, plus the governor's view. Owners also get every
- * control for it.
+ * control for it, each audited with a revert.
  */
 
 import { use, useMemo } from "react";
@@ -30,6 +30,7 @@ import {
 } from "~/components/accounts/account-page-model";
 import { CooldownsAndToken, EventTimeline, GovernorSummary, IdentityHeader, ModelsServed, QuotaWindows, RunsServed, Section, UsageSections } from "~/components/accounts/account-sections";
 import {
+  accountNamer,
   dedupeAccounts,
   liveAccount,
   RANGE_LABELS,
@@ -39,6 +40,8 @@ import {
   type AccountsListWire,
   type QuotaPointWire,
 } from "~/components/accounts/accounts-model";
+import { buildAuditTrail } from "~/components/accounts/audit-model";
+import { AuditTrail, makeReverter } from "~/components/accounts/audit-trail";
 import { describeEvent } from "~/components/accounts/events-model";
 import { GovernorCard } from "~/components/accounts/governor-card";
 import { poolAccountsFrom } from "~/components/accounts/pools-model";
@@ -122,6 +125,15 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
   const cooldowns = buildCooldowns(detail, live, now);
   const lifecycle = buildTokenLifecycle(detail, live, now);
   const timeline = events.map((event) => describeEvent(event, now, controls.viewerId));
+  const audit = buildAuditTrail({
+    events,
+    policyChanges: budget.data?.policyChanges ?? [],
+    accountName: accountNamer(allAccounts.length ? allAccounts : [detail.account]),
+    viewerId: controls.viewerId,
+    now,
+    ...(governor ? { accountId: governor.accountId } : live ? { accountId: live.id } : {}),
+  });
+  const revert = makeReverter(controls, budget.policy, budget.savePolicy);
 
   return (
     <main className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-8 sm:px-6">
@@ -181,6 +193,8 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
       <Section title="Models it can serve">
         <ModelsServed models={buildModels(modelIds, live)} source={modelSource} />
       </Section>
+
+      <AuditTrail entries={audit} revert={revert} canRevert={host.isOwner} title="Changes to this account" empty="No one has changed this account from Bob yet." />
     </main>
   );
 }

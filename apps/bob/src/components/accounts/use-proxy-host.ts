@@ -23,6 +23,7 @@ import { useSessionSocket } from "~/hooks/use-session-socket";
 import { useBobQueryClient } from "~/rpc/react";
 
 import { parseRange, pickProxyHost, type AccountRange, type HostMembership, type ProxyHostChoice } from "./accounts-model";
+import type { BudgetPolicyChangeWire } from "./audit-model";
 
 /** Ticks every 30s so countdowns stay current. */
 export function useClock(intervalMs = 30_000): Date {
@@ -196,6 +197,7 @@ export function useManageQuery<T extends ProxyManageData["kind"]>(
 export interface BudgetStateResponse {
   state: BudgetStateWire;
   verdict: BudgetVerdict;
+  policyChanges?: BudgetPolicyChangeWire[];
 }
 
 /** The governor's read model and policy (owner-only), and how to save the policy. */

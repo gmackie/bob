@@ -3,8 +3,8 @@
 /**
  * /providers: every provider the inference proxy holds accounts for
  * (2026-12-20 plan, Phases 3 and 4). One row per provider, then for owners
- * the pools editor (which accounts each caller may use) and proxy-wide
- * routing.
+ * the pools editor (which accounts each caller may use), proxy-wide routing,
+ * and the audit trail of every change with its revert.
  */
 
 import { useMemo } from "react";
@@ -12,7 +12,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ProxyClientPoolsWire } from "@bob/ws";
 
-import { dedupeAccounts, type AccountsListWire } from "~/components/accounts/accounts-model";
+import { accountNamer, dedupeAccounts, type AccountEventWire, type AccountsListWire } from "~/components/accounts/accounts-model";
+import { buildAuditTrail } from "~/components/accounts/audit-model";
+import { AuditTrail, makeReverter } from "~/components/accounts/audit-trail";
 import { PoolsEditor } from "~/components/accounts/pools-editor";
 import { poolAccountsFrom } from "~/components/accounts/pools-model";
 import { buildProvidersIndex } from "~/components/accounts/provider-model";
@@ -32,6 +34,8 @@ export default function ProvidersPage() {
 
   const listQuery = useQuery(bobQuery("accounts.list").queryOptions({}, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
   const accounts = useMemo(() => dedupeAccounts((listQuery.data as unknown as AccountsListWire | undefined)?.accounts ?? []), [listQuery.data]);
+  const eventsQuery = useQuery(bobQuery("accounts.events").queryOptions({ limit: 100 }, { refetchInterval: 60_000, staleTime: 20_000, retry: false }));
+  const events = ((eventsQuery.data as unknown as { events?: AccountEventWire[] } | undefined)?.events ?? []) as AccountEventWire[];
 
   const canManage = host.isOwner && Boolean(host.snapshot?.proxy?.accounts);
   const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
@@ -39,6 +43,14 @@ export default function ProvidersPage() {
 
   const rows = buildProvidersIndex(accounts, host.snapshot, now);
   const poolAccounts = useMemo(() => poolAccountsFrom(accounts), [accounts]);
+  const audit = buildAuditTrail({
+    events,
+    policyChanges: budget.data?.policyChanges ?? [],
+    accountName: accountNamer(accounts),
+    viewerId: controls.viewerId,
+    now,
+  });
+  const revert = makeReverter(controls, budget.policy, budget.savePolicy);
 
   const setPoolsDoc = (doc: ProxyClientPoolsWire, etag: string | null) =>
     queryClient.setQueryData(["proxyManage", "client_pools_get", host.workspaceId], { data: { kind: "client_pools", ...doc }, etag });
@@ -94,6 +106,8 @@ export default function ProvidersPage() {
           </p>
         )
       ) : null}
+
+      <AuditTrail entries={audit} revert={revert} canRevert={host.isOwner} />
     </main>
   );
 }
