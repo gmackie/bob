@@ -5,6 +5,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useQuery } from "@tanstack/react-query";
 
@@ -12,6 +13,7 @@ import { EmptyState } from "~/components/ui";
 import { colors } from "~/lib/colors";
 import { rpc } from "~/utils/api";
 import { buildRunRecordView } from "./run-record-model";
+import { buildServedBy, SERVED_BY_EMPTY } from "./served-by-model";
 
 /**
  * A run record, for runs with no session transcript to open.
@@ -58,6 +60,69 @@ function Action({
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+/**
+ * Which inference-proxy accounts served the run, and what each spent
+ * (budget.runUsage), as the web's run page shows it. Hidden while loading
+ * and when the API refuses (it is owner-only data).
+ */
+function ServedBy({ runId, running }: { runId: string; running: boolean }) {
+  const query = useQuery(
+    rpc("budget.runUsage").queryOptions(
+      { runId },
+      { enabled: Boolean(runId), retry: false, refetchInterval: running ? 30_000 : false },
+    ),
+  );
+  if (query.isLoading || query.isError || !query.data) return null;
+  const lines = buildServedBy(query.data.served);
+  return (
+    <View
+      className="mb-3 rounded-lg border p-4"
+      style={{ borderColor: colors.border, backgroundColor: colors.card }}
+      testID="run-served-by"
+    >
+      <Text className="text-muted text-xs font-semibold tracking-[0.16em] uppercase">
+        Served by
+      </Text>
+      {lines.length === 0 ? (
+        <Text className="text-muted mt-2 text-xs leading-5">{SERVED_BY_EMPTY}</Text>
+      ) : (
+        lines.map((line, index) => {
+          const href = line.href;
+          return (
+            <Pressable
+              key={line.key}
+              onPress={href ? () => router.push(href) : undefined}
+              disabled={!href}
+              accessibilityRole={href ? "link" : undefined}
+              accessibilityLabel={href ? `Open ${line.provider} account ${line.account}` : undefined}
+              className="py-2 active:opacity-70"
+              style={{ borderTopWidth: index === 0 ? 0 : 1, borderTopColor: colors.border }}
+            >
+              <View className="flex-row items-baseline gap-2">
+                <Text className="text-foreground text-sm font-semibold">{line.provider}</Text>
+                <Text
+                  className="min-w-0 flex-1 font-mono text-xs"
+                  style={{ color: href ? colors.primary : colors.muted }}
+                  numberOfLines={1}
+                >
+                  {line.account}
+                </Text>
+                <Text className="text-muted text-xs">{line.total}</Text>
+              </View>
+              <Text className="text-muted mt-0.5 font-mono text-[11px]" numberOfLines={1}>
+                {line.model}
+              </Text>
+              <Text className="text-muted text-[11px]">
+                {line.tokens} · {line.requests}
+              </Text>
+            </Pressable>
+          );
+        })
+      )}
+    </View>
   );
 }
 
@@ -169,6 +234,8 @@ export function RunRecordView({
           ))}
         </View>
       ) : null}
+
+      <ServedBy runId={runId} running={view.tone === "running"} />
 
       {view.artifacts.length > 0 ? (
         <View
