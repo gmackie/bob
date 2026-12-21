@@ -29,17 +29,41 @@ export type { HermesUsageEvent } from "./hermes-usage-store.js";
 export { registerSessionAgentRun } from "./session-agent-run.js";
 
 export {
+  ACCOUNT_RANGES,
+  rangeStart,
+  readAccountEvents,
+  readAccountQuotaHistory,
+  readAccountsOverview,
+  readAccountTopRuns,
+  readAccountUsage,
+} from "./budget-accounts-store.js";
+export type {
+  AccountEventRow,
+  AccountRange,
+  AccountRunRow,
+  AccountStateRow,
+  AccountUsageGroup,
+  AccountUsageRow,
+  LatestMeterRow,
+  QuotaPointRow,
+} from "./budget-accounts-store.js";
+
+export {
+  applyBudgetRetention,
   readBudgetPolicy,
   readBudgetStateRows,
   readRecentBudgetDecisions,
   readRunProxyUsage,
   readWorkItemCostRows,
   recordBudgetDecision,
+  recordAccountEvents,
+  recordAccountStates,
   recordMeterSamples,
+  recordPollerMeterSamples,
   upsertBobSessions,
   upsertBudgetAccounts,
   upsertSessionLinks,
   upsertUsageBuckets,
   writeBudgetPolicy,
 } from "./budget-store.js";
-export type { BobSessionInput, BudgetAccountInput, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, RunProxyUsageRow, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";
+export type { AccountEventInput, AccountTransitionInput, BobSessionInput, BudgetAccountInput, BudgetRetentionResult, BudgetDecisionSummary, BudgetStateRows, MeterAccountInput, PollerMeterSampleInput, RunProxyUsageRow, SessionLinkInput, UsageBucketInput, WorkItemCostRow } from "./budget-store.js";

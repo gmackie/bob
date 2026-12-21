@@ -49,7 +49,7 @@ describe("budget telemetry store", () => {
   beforeEach(async () => {
     handle = await makePgliteDb({ dataDir: ":memory:", bootstrap: false });
     dir = mkdtempSync(join(tmpdir(), "bob-budget-migration-"));
-    for (const filename of ["0038_budget_telemetry.sql", "0039_budget_governor.sql", "0040_budget_session_links.sql"]) {
+    for (const filename of ["0038_budget_telemetry.sql", "0039_budget_governor.sql", "0040_budget_session_links.sql", "0048_provider_accounts.sql"]) {
       writeFileSync(join(dir, filename), readFileSync(join(DRIZZLE_DIR, filename), "utf8"));
     }
     await applyMigrations({ client: handle.client, migrationsDir: dir, log: noop });
