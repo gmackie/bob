@@ -262,7 +262,9 @@ export function poolsFromGrid(grid: PoolGrid): { pools: ProxyClientPool[]; error
     if (pool.blocked || pool.sharesWith || pool.clients.length === 0) continue;
     if (followsEveryone(grid, key)) continue;
     const listed = Object.keys(pool.providers).length > 0;
-    const keep = key === "everyone" ? listed : listed || pool.exists || everyoneActive;
+    // An existing "*" pool that lists nothing is kept: a save never deletes a
+    // pool the owner did not remove (it restricts nothing either way).
+    const keep = key === "everyone" ? listed || pool.exists : listed || pool.exists || everyoneActive;
     if (!keep) continue;
     written.set(pool.name, { name: pool.name, clients: [...pool.clients], fallback: pool.fallback, providers: sortedProviders(pool.providers) });
   }

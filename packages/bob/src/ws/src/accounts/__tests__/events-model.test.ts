@@ -20,6 +20,12 @@ describe("timeline", () => {
     expect(actorLabel("user-2", "user-1")).toBe("an owner");
   });
 
+  it("names the pushes' events: a weekly threshold and an expiring token", () => {
+    expect(describeEvent(event({ kind: "quota_threshold", actor: null, after: { window: "weekly", band: 95, usedPercent: 96.4 } }), NOW)).toMatchObject({ title: "Passed 95% of the week", detail: "96% used", tone: "bad" });
+    expect(describeEvent(event({ kind: "quota_threshold", actor: null, after: { window: "claude-fable·weekly", band: 80, usedPercent: 81 } }), NOW).title).toBe("Passed 80% of the week (claude-fable)");
+    expect(describeEvent(event({ kind: "token_expiring", actor: null, after: { expiresAt: iso(5 * 3_600_000) } }), NOW)).toMatchObject({ title: "Token expires soon without a renewal", tone: "warn" });
+  });
+
   it("never renders a token or an address that slipped into an event", () => {
     const line = describeEvent(event({ kind: "refresh_failed", actor: null, after: { code: "invalid_grant" }, detail: `owner@example.com ${FAKE_TOKEN}` }), NOW);
     const text = JSON.stringify(line);

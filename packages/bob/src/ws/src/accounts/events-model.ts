@@ -118,6 +118,21 @@ export function describeEvent(event: AccountEventWire, now: Date, viewerId?: str
       title = "Signed in again";
       tone = "ok";
       break;
+    case "quota_threshold": {
+      // Written by the gateway when a weekly window passes 80% or 95% (a push goes with it).
+      const band = typeof after.band === "number" ? after.band : undefined;
+      const used = typeof after.usedPercent === "number" ? Math.round(after.usedPercent) : band;
+      const window = typeof after.window === "string" && after.window !== "weekly" ? ` (${safeText(after.window.split("·")[0], 40)})` : "";
+      title = band ? `Passed ${band}% of the week${window}` : "Weekly quota threshold";
+      detail = used !== undefined ? `${used}% used${typeof after.resetsAt === "string" ? `; resets ${formatClock(after.resetsAt, now)}` : ""}` : undefined;
+      tone = band && band >= 95 ? "bad" : "warn";
+      break;
+    }
+    case "token_expiring":
+      title = "Token expires soon without a renewal";
+      detail = typeof after.expiresAt === "string" ? `expires ${formatClock(after.expiresAt, now)}` : undefined;
+      tone = "warn";
+      break;
     case "control": {
       const action = typeof after.action === "string" ? after.action : "control";
       title = ACTION_LABELS[action] ?? `Ran ${safeText(action, 40)}`;

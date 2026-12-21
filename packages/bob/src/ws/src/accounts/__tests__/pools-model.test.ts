@@ -119,10 +119,19 @@ describe("editing", () => {
     const edited = toggleAllowed(grid, "everyone", A, ACCOUNTS);
     expect(edited.callers.everyone.providers).toEqual({});
     expect(followsEveryone(edited, "bob")).toBe(false);
+    // The * pool itself stays (now listing nothing): a save never deletes a pool.
     expect(poolsFromGrid(edited).pools.map((p) => [p.name, p.providers])).toEqual([
+      ["everyone", {}],
       ["bob-runs", { claude: [IDX_B] }],
       ["bob-server", { claude: [IDX_B] }],
     ]);
+  });
+
+  it("keeps an existing * pool that lists no provider instead of removing it on an unrelated save", () => {
+    const bare = { name: "everyone", clients: ["*"], fallback: "deny" as const, providers: {} };
+    const grid = buildPoolGrid(poolsDoc({ pools: [bare] }), CALLERS);
+    expect(poolsFromGrid(grid).pools).toEqual([bare]);
+    expect(describePoolChanges([bare], poolsFromGrid(grid).pools)).toEqual([]);
   });
 
   it("keeps the document's order and other pools when saving", () => {
