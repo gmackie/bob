@@ -16,7 +16,7 @@ client-ID metadata documents are not supported in this first version; clients
 must use dynamic registration and public-client PKCE.
 
 Use `bob:read` for project and work-item access. Request `bob:read bob:write`
-to also edit work-item titles/descriptions and add comments. Workspace viewers
+to create backlog tasks, edit work-item titles and descriptions, and add comments. Workspace viewers
 cannot authorize writes. Each call rechecks membership and write permissions.
 Tools accept UUIDs; `bob_list_projects` and `bob_list_work_items` discover them.
 Project lists paginate with `offset`, `limit`, and `nextOffset`. Work-item lists
@@ -28,6 +28,7 @@ return at most 100 recent entries, with optional `projectId` and `status` filter
 | `bob_get_project` | `bob:read` |
 | `bob_list_work_items` | `bob:read` |
 | `bob_get_work_item` | `bob:read` |
+| `bob_create_work_item` | `bob:write` |
 | `bob_update_work_item` | `bob:write` |
 | `bob_add_comment` | `bob:write` |
 | `bob_workspace` | `bob:read` |
@@ -39,6 +40,8 @@ return at most 100 recent entries, with optional `projectId` and `status` filter
 | `bob_planning_approve` (view only) | `bob:write` |
 | `bob_planning_dispatch` | `bob:write` |
 | `bob_sdlc_connect` (view only) | `bob:write` |
+
+`bob_create_work_item` accepts a title of up to 256 characters and an optional description and project UUID. Bob chooses the workspace from the grant and always starts the task in backlog. The result includes `workItemId`, `title` and `status`. If a response is lost, check recent work items before retrying to avoid creating a duplicate.
 
 ## Views (MCP Apps)
 
