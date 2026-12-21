@@ -28,7 +28,8 @@ vi.mock("./runtime-env", () => ({
 vi.mock("../src/lib/db-client-lazy", () => ({
   runWithDb: (_: unknown, __: unknown, run: () => Promise<void>) => run(),
 }));
-vi.mock("@bob/db", () => ({ and: vi.fn(), eq: vi.fn() }));
+const retention = vi.hoisted(() => vi.fn(async () => ({ days: [], hourlyRowsRolledUp: 0, dailyRowsWritten: 0, meterSamplesDeleted: 0 })));
+vi.mock("@bob/db", () => ({ and: vi.fn(), eq: vi.fn(), applyBudgetRetention: retention }));
 vi.mock("@bob/db/schema", () => ({ workspaceIntegrations: {} }));
 vi.mock("@bob/db/client", () => ({
   db: { query: { workspaceIntegrations: { findMany: calls.sync } } },
@@ -99,3 +100,15 @@ it.each(["paused", "coordinator", undefined, "legacy"])(
     }
   },
 );
+
+it("runs budget retention once an hour whatever the automation owner, unless switched off", async () => {
+  const at = (minute: number, flags: Record<string, string> = {}) =>
+    worker.scheduled({ scheduledTime: minute * 60_000 }, { BOB_AUTOMATION_OWNER: "paused", BOB_SESSION_REAP_ENABLED: "false", ...flags }, { waitUntil: vi.fn(), passThroughOnException: vi.fn() });
+  await at(1);
+  expect(retention).not.toHaveBeenCalled();
+  await at(15);
+  expect(retention).toHaveBeenCalledTimes(1);
+  expect(retention).toHaveBeenCalledWith(expect.anything(), { now: new Date(15 * 60_000) });
+  await at(75, { BOB_BUDGET_RETENTION_ENABLED: "false" });
+  expect(retention).toHaveBeenCalledTimes(1);
+});

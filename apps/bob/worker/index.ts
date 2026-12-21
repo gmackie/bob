@@ -154,7 +154,14 @@ export default Sentry.withSentry(
           ? (_event as any).scheduledTime
           : Date.now();
       const syncLinearDue = Math.floor(scheduledTime / 60_000) % 15 === 0;
-      if (!autoDrainOn && !autoMergeOn && !syncLinearOn && !advanceChecklistOn && !deployTrackingOn) {
+      // Budget retention (provider accounts): once an hour, roll hourly ledger
+      // rows older than 90 days into daily rows and drop raw meter samples
+      // older than 90 days. Data hygiene, not automation, so it does not wait
+      // for BOB_AUTOMATION_OWNER; BOB_BUDGET_RETENTION_ENABLED=false stops it.
+      const retentionDue =
+        String(runtimeEnv.BOB_BUDGET_RETENTION_ENABLED ?? "true") !== "false" &&
+        Math.floor(scheduledTime / 60_000) % 60 === 15;
+      if (!autoDrainOn && !autoMergeOn && !syncLinearOn && !advanceChecklistOn && !deployTrackingOn && !retentionDue) {
         return;
       }
       const concurrency = Number(runtimeEnv.BOB_AUTO_DRAIN_CONCURRENCY ?? 4);
@@ -167,6 +174,20 @@ export default Sentry.withSentry(
       const { connectionString, isHyperdrive } =
         getHyperdriveConnectionString(runtimeEnv);
       const work = runWithDb(connectionString, isHyperdrive, async () => {
+        if (retentionDue) {
+          try {
+            const { db } = await import("@bob/db/client");
+            const { applyBudgetRetention } = await import("@bob/db");
+            const r = await applyBudgetRetention(db, { now: new Date(scheduledTime) });
+            if (r.hourlyRowsRolledUp > 0 || r.meterSamplesDeleted > 0) {
+              console.log(
+                `[budget-retention] days=${r.days.join(",") || "-"} hourlyRolledUp=${r.hourlyRowsRolledUp} dailyRows=${r.dailyRowsWritten} meterSamplesDeleted=${r.meterSamplesDeleted}`,
+              );
+            }
+          } catch (err) {
+            console.error("[budget-retention] failed:", err);
+          }
+        }
         // 0. Keep the Linear backlog in sync (backfill + ongoing). Runs
         // server-side with full DB access — no user session needed, which is
         // why the cron is the right home for this (the RPC requires a browser
