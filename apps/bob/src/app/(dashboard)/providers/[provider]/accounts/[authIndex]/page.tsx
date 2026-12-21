@@ -41,6 +41,7 @@ import {
 import { describeEvent } from "~/components/accounts/events-model";
 import { GovernorCard } from "~/components/accounts/governor-card";
 import { poolAccountsFrom } from "~/components/accounts/pools-model";
+import { RoutingCard } from "~/components/accounts/routing-card";
 import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost, useRangeParam } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
 import { useBobQueryClient } from "~/rpc/react";
@@ -71,11 +72,12 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
 
   const live = liveAccount(host.snapshot, authIndex);
   const canManage = host.isOwner && Boolean(live);
+  const modelsQuery = useManageQuery(controls, [host.workspaceId, live?.id], "credential_models", "models", { enabled: canManage, ...(live ? { accountId: live.id } : {}), staleTime: 300_000 });
   const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
 
   const providerModels = host.snapshot?.proxy?.models?.[provider] ?? [];
-  const modelIds = providerModels;
-  const modelSource = providerModels.length ? `What the proxy serves for ${providerLabel(provider)}.` : "";
+  const modelIds = modelsQuery.data?.data.models.map((m) => m.id) ?? providerModels;
+  const modelSource = modelsQuery.data ? "As this account reports them to the proxy." : providerModels.length ? `What the proxy serves for ${providerLabel(provider)}; this account's own list loads for owners.` : "";
 
   const governor = useMemo(() => {
     if (!budget.data) return undefined;
@@ -155,6 +157,8 @@ export default function AccountPage({ params }: { params: Promise<{ provider: st
       <UsageSections usage={usage} />
 
       <CooldownsAndToken cooldowns={cooldowns} lifecycle={lifecycle} />
+
+      {canManage && live ? <RoutingCard live={live} models={modelIds} controls={controls} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="What happened" testId="account-history">

@@ -54,6 +54,7 @@ export function ProviderAccountsSection({ provider }: { provider: string }) {
 
   const canManage = host.isOwner && Boolean(host.snapshot?.proxy?.accounts);
   const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
+  const routingQuery = useManageQuery(controls, [host.workspaceId], "routing_get", "routing", { enabled: canManage });
   const grid: PoolGrid | undefined = useMemo(
     () => (poolsQuery.data ? buildPoolGrid(poolsQuery.data.data, host.snapshot?.proxy?.callers) : undefined),
     [poolsQuery.data, host.snapshot],
@@ -68,7 +69,8 @@ export function ProviderAccountsSection({ provider }: { provider: string }) {
   });
   const timeline = buildResetTimeline(accounts, provider, now);
   const compare = buildWeeklyComparison(accounts, provider, details, now);
-  const headline = providerHeadline(provider, cards, host.snapshot);
+  const routing = routingQuery.data?.data;
+  const headline = providerHeadline(provider, cards, host.snapshot, routing ? { strategy: routing.strategy, sessionAffinity: routing.sessionAffinity } : undefined);
 
   if (listQuery.isError) {
     return (

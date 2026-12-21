@@ -3,7 +3,8 @@
 /**
  * /providers: every provider the inference proxy holds accounts for
  * (2026-12-20 plan, Phases 3 and 4). One row per provider, then for owners
- * the pools editor: which accounts each caller may use.
+ * the pools editor (which accounts each caller may use) and proxy-wide
+ * routing.
  */
 
 import { useMemo } from "react";
@@ -16,6 +17,7 @@ import { PoolsEditor } from "~/components/accounts/pools-editor";
 import { poolAccountsFrom } from "~/components/accounts/pools-model";
 import { buildProvidersIndex } from "~/components/accounts/provider-model";
 import { ProvidersTable } from "~/components/accounts/providers-table";
+import { ProxyRoutingCard } from "~/components/accounts/proxy-routing-card";
 import { useBudgetPolicy, useClock, useManageQuery, useProxyControls, useProxyHost } from "~/components/accounts/use-proxy-host";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
 import { useBobQueryClient } from "~/rpc/react";
@@ -33,6 +35,7 @@ export default function ProvidersPage() {
 
   const canManage = host.isOwner && Boolean(host.snapshot?.proxy?.accounts);
   const poolsQuery = useManageQuery(controls, [host.workspaceId], "client_pools_get", "client_pools", { enabled: canManage });
+  const routingQuery = useManageQuery(controls, [host.workspaceId], "routing_get", "routing", { enabled: canManage });
 
   const rows = buildProvidersIndex(accounts, host.snapshot, now);
   const poolAccounts = useMemo(() => poolAccountsFrom(accounts), [accounts]);
@@ -79,10 +82,15 @@ export default function ProvidersPage() {
                 {poolsQuery.isError ? `Client pools are not available: ${(poolsQuery.error as Error).message}. The proxy needs the client-pools patch.` : "Reading the proxy's client pools…"}
               </p>
             )}
+            {routingQuery.data ? (
+              <ProxyRoutingCard routing={routingQuery.data.data} etag={routingQuery.data.etag} controls={controls} canEdit={canManage} onReload={() => void routingQuery.refetch()} />
+            ) : routingQuery.isError ? (
+              <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">Routing settings are not available: {(routingQuery.error as Error).message}</p>
+            ) : null}
           </>
         ) : (
           <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
-            {host.snapshot ? "This host reports no proxy accounts, so pools cannot be changed from here." : "Waiting for the runner's heartbeat before pools can be changed."}
+            {host.snapshot ? "This host reports no proxy accounts, so pools and routing cannot be changed from here." : "Waiting for the runner's heartbeat before pools and routing can be changed."}
           </p>
         )
       ) : null}
