@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { cn } from "@gmacko/core/ui";
 
 import { providerLabel, type GaugeModel } from "./budget-model";
@@ -42,78 +44,85 @@ export function BudgetGauge({ gauge, selected, onSelect }: { gauge: GaugeModel; 
   const description = `${providerLabel(gauge.provider)} ${gauge.label}: ${Math.round(used)}% of the weekly budget used, ${Math.round(gauge.interactivePct)}% forecast for your own use, ${Math.round(gauge.bobPct)}% planned for Bob, landing target ${gauge.landingTargetPct}%. ${gauge.resetLabel}.`;
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
-      aria-label={description}
-      className={cn(
-        "group relative flex w-[164px] shrink-0 flex-col items-center rounded-xl border px-3 pt-3 pb-3 text-left transition-all",
-        "bg-card hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        selected ? "border-primary shadow-md" : "border-border",
-      )}
-    >
-      <div className="flex w-full items-center justify-between gap-2">
-        <span className="font-display text-sm font-semibold text-foreground">{providerLabel(gauge.provider)}</span>
-        {gauge.estimated ? (
-          <span className="rounded-full border border-dashed border-muted-foreground/60 px-1.5 text-[10px] tracking-wide text-muted-foreground uppercase">est.</span>
-        ) : null}
-      </div>
-      <span className="w-full truncate font-mono text-[11px] text-muted-foreground">{gauge.label}</span>
+    <div className="flex w-[164px] shrink-0 flex-col items-stretch gap-1">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        aria-label={description}
+        className={cn(
+          "group relative flex w-[164px] shrink-0 flex-col items-center rounded-xl border px-3 pt-3 pb-3 text-left transition-all",
+          "bg-card hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          selected ? "border-primary shadow-md" : "border-border",
+        )}
+      >
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="font-display text-sm font-semibold text-foreground">{providerLabel(gauge.provider)}</span>
+          {gauge.estimated ? (
+            <span className="rounded-full border border-dashed border-muted-foreground/60 px-1.5 text-[10px] tracking-wide text-muted-foreground uppercase">est.</span>
+          ) : null}
+        </div>
+        <span className="w-full truncate font-mono text-[11px] text-muted-foreground">{gauge.label}</span>
 
-      <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="mt-1" aria-hidden>
-        <defs>
-          <pattern id={patternId} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="5" stroke="var(--muted-foreground)" strokeWidth="2" strokeOpacity="0.45" />
-          </pattern>
-        </defs>
-        <circle cx={C} cy={C} r={R_OUTER} fill="none" stroke="var(--muted)" strokeWidth={STROKE} />
-        {/* Reserve band: held back for you until the release window. */}
-        <path d={arc(R_OUTER, reserveFrom, gauge.landingTargetPct)} fill="none" stroke={`url(#${patternId})`} strokeWidth={STROKE} />
-        <path className="budget-arc" d={arc(R_OUTER, 0, used)} fill="none" stroke="var(--foreground)" strokeOpacity={0.82} strokeWidth={STROKE} strokeLinecap="butt" />
-        <path className="budget-arc" d={arc(R_OUTER, used, youEnd)} fill="none" stroke="var(--budget-you)" strokeWidth={STROKE} />
-        <path
-          className="budget-arc"
-          d={arc(R_OUTER, youEnd, bobEnd)}
-          fill="none"
-          stroke={TONE_RING[gauge.tone]}
-          strokeWidth={STROKE}
-          strokeDasharray={gauge.estimated ? "3 2" : undefined}
-        />
-        {/* Landing target tick. */}
-        <line x1={tx} y1={ty} x2={tx2} y2={ty2} stroke="var(--budget-target)" strokeWidth={2.5} strokeLinecap="round" />
-        {gauge.shortPct !== undefined ? (
-          <>
-            <circle cx={C} cy={C} r={R_INNER} fill="none" stroke="var(--muted)" strokeWidth={4} />
-            <path d={arc(R_INNER, 0, gauge.shortPct)} fill="none" stroke={gauge.shortPct >= 80 ? "var(--destructive)" : "var(--budget-short)"} strokeWidth={4} strokeLinecap="round" />
-          </>
-        ) : null}
-        <text x={C} y={C - 2} textAnchor="middle" className="fill-foreground font-display" fontSize="26" fontWeight={650}>
-          {Math.round(used)}
-          <tspan fontSize="13" dx="1">%</tspan>
-        </text>
-        <text x={C} y={C + 16} textAnchor="middle" className="fill-muted-foreground font-mono" fontSize="10">
-          {gauge.headline.toLowerCase()}
-        </text>
-      </svg>
+        <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="mt-1" aria-hidden>
+          <defs>
+            <pattern id={patternId} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="5" stroke="var(--muted-foreground)" strokeWidth="2" strokeOpacity="0.45" />
+            </pattern>
+          </defs>
+          <circle cx={C} cy={C} r={R_OUTER} fill="none" stroke="var(--muted)" strokeWidth={STROKE} />
+          {/* Reserve band: held back for you until the release window. */}
+          <path d={arc(R_OUTER, reserveFrom, gauge.landingTargetPct)} fill="none" stroke={`url(#${patternId})`} strokeWidth={STROKE} />
+          <path className="budget-arc" d={arc(R_OUTER, 0, used)} fill="none" stroke="var(--foreground)" strokeOpacity={0.82} strokeWidth={STROKE} strokeLinecap="butt" />
+          <path className="budget-arc" d={arc(R_OUTER, used, youEnd)} fill="none" stroke="var(--budget-you)" strokeWidth={STROKE} />
+          <path
+            className="budget-arc"
+            d={arc(R_OUTER, youEnd, bobEnd)}
+            fill="none"
+            stroke={TONE_RING[gauge.tone]}
+            strokeWidth={STROKE}
+            strokeDasharray={gauge.estimated ? "3 2" : undefined}
+          />
+          {/* Landing target tick. */}
+          <line x1={tx} y1={ty} x2={tx2} y2={ty2} stroke="var(--budget-target)" strokeWidth={2.5} strokeLinecap="round" />
+          {gauge.shortPct !== undefined ? (
+            <>
+              <circle cx={C} cy={C} r={R_INNER} fill="none" stroke="var(--muted)" strokeWidth={4} />
+              <path d={arc(R_INNER, 0, gauge.shortPct)} fill="none" stroke={gauge.shortPct >= 80 ? "var(--destructive)" : "var(--budget-short)"} strokeWidth={4} strokeLinecap="round" />
+            </>
+          ) : null}
+          <text x={C} y={C - 2} textAnchor="middle" className="fill-foreground font-display" fontSize="26" fontWeight={650}>
+            {Math.round(used)}
+            <tspan fontSize="13" dx="1">%</tspan>
+          </text>
+          <text x={C} y={C + 16} textAnchor="middle" className="fill-muted-foreground font-mono" fontSize="10">
+            {gauge.headline.toLowerCase()}
+          </text>
+        </svg>
 
-      <div className="mt-1 flex w-full items-center justify-between gap-1 font-mono text-[10.5px] text-muted-foreground">
-        <span className="truncate" title={gauge.resetLabel}>
-          {gauge.resetLabel.replace(/^resets /, "↻ ")}
-        </span>
-      </div>
-      <div className="mt-1.5 flex w-full items-center gap-1.5 text-[11px]">
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
-            gauge.tone === "down" ? "bg-destructive/12 text-destructive" : gauge.slots > 0 ? "bg-primary/14 text-primary" : "bg-muted text-muted-foreground",
-          )}
-        >
-          {gauge.tone === "down" ? gauge.headline : `+${gauge.slots} slot${gauge.slots === 1 ? "" : "s"}`}
-        </span>
-        {gauge.active > 0 ? <span className="text-muted-foreground">{gauge.active} running</span> : null}
-      </div>
-    </button>
+        <div className="mt-1 flex w-full items-center justify-between gap-1 font-mono text-[10.5px] text-muted-foreground">
+          <span className="truncate" title={gauge.resetLabel}>
+            {gauge.resetLabel.replace(/^resets /, "↻ ")}
+          </span>
+        </div>
+        <div className="mt-1.5 flex w-full items-center gap-1.5 text-[11px]">
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
+              gauge.tone === "down" ? "bg-destructive/12 text-destructive" : gauge.slots > 0 ? "bg-primary/14 text-primary" : "bg-muted text-muted-foreground",
+            )}
+          >
+            {gauge.tone === "down" ? gauge.headline : `+${gauge.slots} slot${gauge.slots === 1 ? "" : "s"}`}
+          </span>
+          {gauge.active > 0 ? <span className="text-muted-foreground">{gauge.active} running</span> : null}
+        </div>
+      </button>
+      {gauge.href ? (
+        <Link href={gauge.href} className="text-center text-[11px] text-muted-foreground hover:text-primary hover:underline" data-testid={`budget-gauge-link-${gauge.provider}`}>
+          Account page →
+        </Link>
+      ) : null}
+    </div>
   );
 }
 

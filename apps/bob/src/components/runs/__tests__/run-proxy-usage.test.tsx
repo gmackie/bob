@@ -46,4 +46,10 @@ describe("run proxy usage", () => {
     expect(html).toContain("claude-opus-5-5");
     expect(renderToStaticMarkup(<RunProxyUsageView rows={[]} />)).toContain("No inference-proxy usage recorded");
   });
+
+  it("links the serving account to its account page", () => {
+    const html = renderToStaticMarkup(<RunProxyUsageView rows={[{ ...row, authIndex: "0123456789abcdef" }]} />);
+    expect(html).toContain('href="/providers/claude/accounts/0123456789abcdef"');
+    expect(describeProxyUsage([row])[0]).not.toHaveProperty("href");
+  });
 });

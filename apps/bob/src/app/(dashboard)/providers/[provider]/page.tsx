@@ -10,6 +10,9 @@ import { cn } from "@gmacko/core/ui";
 import { Badge } from "@gmacko/core/ui/badge";
 import { Card } from "@gmacko/core/ui/card";
 
+import { providerLabel } from "@bob/ws";
+
+import { ProviderAccountsSection } from "~/components/accounts/provider-accounts";
 import { Breadcrumbs } from "~/components/layout/breadcrumbs";
 import { useBobRpcClient } from "~/rpc/react";
 import { useBobQueryClient } from "~/rpc/react";
@@ -104,6 +107,10 @@ export default function ProviderDetailPage({
   const workspaceId = searchParams?.get("workspace") ?? "";
 
   const def = getProvider(providerParam);
+  // Proxy accounts are keyed by Bob's provider id; providers the agent
+  // registry does not list (Kimi) still have accounts on the proxy.
+  const accountsProvider = def?.id ?? providerParam.toLowerCase();
+  const displayLabel = def?.label ?? providerLabel(accountsProvider);
 
   const { data: workItems } = useQuery({
     queryKey: ["rpc", "workItem.list", "provider-detail", workspaceId],
@@ -163,7 +170,7 @@ export default function ProviderDetailPage({
   return (
     <div className="flex flex-col gap-6 p-6">
       <Breadcrumbs
-        items={[{ label: "Providers" }, { label: def?.label ?? providerParam }]}
+        items={[{ label: "Providers", href: "/providers" }, { label: displayLabel }]}
       />
 
       <div className="flex items-start justify-between gap-4">
@@ -173,14 +180,14 @@ export default function ProviderDetailPage({
           </span>
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
-              {def?.label ?? providerParam}
+              {displayLabel}
             </h1>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {def
                 ? def.metered
                   ? "Metered API quota"
                   : "Subscription plan"
-                : "Unknown provider"}
+                : "Inference-proxy accounts"}
               {card ? <> · {getProviderCapacityStatusLine(card)}</> : null}
             </p>
           </div>
@@ -194,15 +201,13 @@ export default function ProviderDetailPage({
       </div>
 
       {!def ? (
-        <Card className="p-8">
-          <h2 className="font-display text-lg font-semibold">
-            Unknown provider
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            No provider named <span className="font-mono">{providerParam}</span>{" "}
-            is registered.
+        <>
+          <ProviderAccountsSection provider={accountsProvider} />
+          <p className="text-sm text-muted-foreground">
+            No agent named <span className="font-mono">{providerParam}</span>{" "}
+            is registered, so there are no runs to list here.
           </p>
-        </Card>
+        </>
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -245,6 +250,8 @@ export default function ProviderDetailPage({
               </div>
             </Card>
           </div>
+
+          <ProviderAccountsSection provider={accountsProvider} />
 
           <Card className="p-6">
             <h2 className="font-display text-base font-semibold text-foreground">

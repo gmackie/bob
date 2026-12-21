@@ -20,6 +20,7 @@
  */
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 
 import { Badge } from "@gmacko/core/ui/badge";
 import { cn } from "@gmacko/core/ui";
@@ -342,7 +343,18 @@ export function ProxyPanel({ snapshot, now, onAction, pending, lastResult, signI
                   <tr key={account.id} data-testid={`inference-proxy-account-${account.id}`}>
                     <td className="px-3 py-2">
                       <span className="font-medium">{account.providerLabel}</span>
-                      <span className="ml-2 font-mono text-xs text-muted-foreground">{account.label}</span>
+                      {account.authIndex ? (
+                        <Link
+                          href={`/providers/${encodeURIComponent(account.provider)}/accounts/${encodeURIComponent(account.authIndex)}`}
+                          className="ml-2 font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+                          data-testid={`proxy-account-link-${account.authIndex}`}
+                          title="Open the account page: quota history, usage, routing and every control"
+                        >
+                          {account.label}
+                        </Link>
+                      ) : (
+                        <span className="ml-2 font-mono text-xs text-muted-foreground">{account.label}</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <Badge className={cn("text-xs", TONE_BADGE[account.tone])}>{account.statusLabel}</Badge>

@@ -156,6 +156,23 @@ const UTILITY_ICON: Record<SidebarUtilityItem["key"], NavItem["icon"]> = {
       <path d="M10 4V2.5" stroke="currentColor" strokeWidth="1" />
     </svg>
   ),
+  providers: () => (
+    <svg
+      className="size-[15px]"
+      viewBox="0 0 15 15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.1"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <rect x="2" y="2.5" width="11" height="3" rx="0.75" />
+      <rect x="2" y="6" width="11" height="3" rx="0.75" />
+      <rect x="2" y="9.5" width="11" height="3" rx="0.75" />
+      <circle cx="4" cy="4" r="0.6" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="7.5" r="0.6" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="11" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  ),
   hermes: () => (
     <svg
       className="size-[15px]"

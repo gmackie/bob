@@ -37,6 +37,11 @@ describe("buildGauges", () => {
     expect(g.observedLabel).toBe("read 6m ago");
   });
 
+  it("links each ring to its account page when the account has an index", () => {
+    expect(gauges.find((x) => x.accountId === "claude-a")!.href).toBe("/providers/claude/accounts/a1");
+    expect(gauges.find((x) => x.accountId === "kimi")!.href).toBeUndefined();
+  });
+
   it("flags a broken account and an unmetered one distinctly", () => {
     expect(gauges.find((x) => x.accountId === "claude-b")).toMatchObject({ tone: "down", headline: "Needs attention" });
     expect(gauges.find((x) => x.accountId === "claude-b")!.reasons).toContain("invalid grant");
