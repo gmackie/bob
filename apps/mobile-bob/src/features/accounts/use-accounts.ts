@@ -4,9 +4,9 @@ import type { BudgetPolicy, BudgetStateWire, BudgetVerdict, ProxyManageAction, P
 import type { BudgetPolicyChangeWire, HostMembership } from "@bob/ws/accounts";
 
 import { proxyRequestId } from "~/features/nodes/use-proxy-actions";
-import { useGateway } from "~/hooks/use-gateway";
-import type { UseGatewayResult } from "~/hooks/use-gateway";
 import { useSelectedWorkspace } from "~/hooks/use-selected-workspace";
+import { useSharedGateway } from "~/hooks/use-shared-gateway";
+import type { SharedGateway } from "~/hooks/use-shared-gateway";
 import { rpc } from "~/utils/api";
 
 import { phoneProxyHost } from "./accounts-host-model";
@@ -54,10 +54,14 @@ export function useIsWorkspaceOwner(): boolean {
   return Boolean(selectedWorkspaceId) && rows.find((m) => m.workspace?.id === selectedWorkspaceId)?.role === "owner";
 }
 
-/** One gateway socket per screen: call this once and pass the result down. */
-export function useAccountsHost(): PhoneProxyHost & { gateway: UseGatewayResult } {
-  const gateway = useGateway();
+/**
+ * The proxy host and the gateway it reports through. The socket is shared
+ * with every other provider screen on the stack (and Nodes), so a pushed
+ * screen has the heartbeat the one below it already received.
+ */
+export function useAccountsHost(): PhoneProxyHost & { gateway: SharedGateway } {
   const { selectedWorkspaceId, memberships } = useSelectedWorkspace();
+  const gateway = useSharedGateway(selectedWorkspaceId);
   // SAFETY: projects.workspace.list rows carry the viewer's role, which the
   // selection type leaves out; phoneProxyHost reads only role and workspace.id.
   const host = phoneProxyHost(memberships as unknown as HostMembership[], selectedWorkspaceId, gateway.hostSnapshot);

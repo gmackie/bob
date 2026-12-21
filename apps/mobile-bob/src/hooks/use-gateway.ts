@@ -112,12 +112,23 @@ export interface UseGatewayResult {
   refresh: () => void;
 }
 
+/**
+ * A gateway socket for the selected workspace, owned by the calling
+ * component. Screens that need only the host-level state (host snapshot,
+ * sessions, proxy answers) should use useSharedGateway instead, which shares
+ * one socket among them.
+ */
 export function useGateway(): UseGatewayResult {
+  const { selectedWorkspaceId } = useSelectedWorkspace();
+  return useWorkspaceGateway(selectedWorkspaceId);
+}
+
+/** useGateway for a workspace the caller names (null: none selected yet). */
+export function useWorkspaceGateway(selectedWorkspaceId: string | null): UseGatewayResult {
   const clientRef = useRef<BobWsClient | null>(null);
   const clientIdRef = useRef(randomId());
   const queryClient = useQueryClient();
   const { data: session } = useSession();
-  const { selectedWorkspaceId } = useSelectedWorkspace();
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [sessions, setSessions] = useState<GatewaySession[]>([]);

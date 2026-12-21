@@ -7,7 +7,7 @@ import type { HostMembership } from "@bob/ws/accounts";
  *
  * The web picks among every workspace it holds a heartbeat for
  * (pickProxyHost). The phone holds one heartbeat, the selected workspace's
- * (useGateway subscribes to that workspace only), so it acts through that
+ * (useSharedGateway subscribes to that workspace only), so it acts through that
  * workspace or not at all. Controls are for its owners only, and need the
  * heartbeat to list proxy accounts; the RPCs refuse everyone else anyway.
  */
