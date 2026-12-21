@@ -186,6 +186,9 @@ export function useManageQuery<T extends ProxyManageData["kind"]>(
     enabled: options.enabled,
     staleTime: options.staleTime ?? 60_000,
     retry: false,
+    // A refetch replaces the document a draft (the pools grid) is built on;
+    // only an explicit reload, a save or a 412 should do that.
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const answer = await controls.manage(action, { ...(options.accountId ? { accountId: options.accountId } : {}), ...(options.params ? { params: options.params } : {}) });
       if (!answer.ok || answer.data?.kind !== kind) throw new Error(answer.detail ?? "the proxy did not answer");
