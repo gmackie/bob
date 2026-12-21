@@ -1,11 +1,13 @@
 const APP_ENV = process.env.APP_ENV ?? "development";
 const API_URL = process.env.API_URL ?? "http://localhost:3000";
 
+const standalone = process.env.POCKET_STANDALONE === "1" && APP_ENV === "development";
+
 const getAppName = () => {
   switch (APP_ENV) {
     case "production": return "Gmacko";
     case "staging": return "Gmacko (Beta)";
-    default: return "Gmacko (Dev)";
+    default: return standalone ? "Gmacko" : "Gmacko (Dev)";
   }
 };
 
@@ -43,7 +45,7 @@ module.exports = ({ config }) => ({
     adaptiveIcon: { backgroundColor: "#111113" },
     edgeToEdgeEnabled: true,
   },
-  extra: { APP_ENV, API_URL },
+  extra: { APP_ENV, API_URL, standalone },
   experiments: {
     tsconfigPaths: true,
     typedRoutes: true,
@@ -51,7 +53,7 @@ module.exports = ({ config }) => ({
     reactCompiler: true,
   },
   plugins: [
-    ["expo-dev-client", { launchMode: "most-recent" }],
+    ...(standalone ? [] : [["expo-dev-client", { launchMode: "most-recent" }]]),
     "expo-router",
     "expo-notifications",
     "expo-secure-store",

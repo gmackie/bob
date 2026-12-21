@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import Constants from "expo-constants";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -13,10 +15,12 @@ function NotificationSetup() {
 }
 
 export default function RootLayout() {
+  const standalone = Constants.expoConfig?.extra?.standalone === true;
+  const Provider = standalone ? Fragment : NotificationProvider;
   return (
     <QueryClientProvider client={queryClient}>
-      <NotificationProvider>
-        <NotificationSetup />
+      <Provider>
+        {!standalone && <NotificationSetup />}
         <Stack
           screenOptions={{
             headerShown: false,
@@ -24,7 +28,7 @@ export default function RootLayout() {
           }}
         />
         <StatusBar style="light" />
-      </NotificationProvider>
+      </Provider>
     </QueryClientProvider>
   );
 }
