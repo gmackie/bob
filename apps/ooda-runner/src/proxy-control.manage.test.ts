@@ -152,6 +152,20 @@ describe("proxy_manage", () => {
     expect(h.answer()).toMatchObject({ ok: true, etag: ETAG, data: { kind: "routing", strategy: "round-robin", sessionAffinity: null, sessionAffinityTtl: "1h" } });
   });
 
+  it("finds the config ETag when every routing field is unset, as on a proxy left at its defaults", async () => {
+    // An unset field answers 404 with no ETag; the routing section carries one.
+    const h = harness({
+      "GET /v8/management/config/routing/strategy": { status: 404, body: { error: "not_found" } },
+      "GET /v8/management/config/routing/session-affinity": { status: 404, body: { error: "not_found" } },
+      "GET /v8/management/config/routing/session-affinity-ttl": { status: 404, body: { error: "not_found" } },
+      "GET /v8/management/config/routing": { body: { "client-pools": [{ clients: ["a".repeat(64)] }] }, etag: ETAG },
+    });
+    await h.control.manage("r", { action: "routing_get" });
+    expect(h.answer()).toMatchObject({ ok: true, etag: ETAG, data: { kind: "routing", strategy: null, sessionAffinity: null, sessionAffinityTtl: null } });
+    // Only the header is used: the section's fingerprints never reach the answer.
+    expect(JSON.stringify(h.answer())).not.toContain("a".repeat(64));
+  });
+
   it("writes one routing field with If-Match and refuses fields and values outside the allowlist", async () => {
     const h = harness({
       "PUT /v8/management/config/routing/strategy": (call) => (call.ifMatch === ETAG ? { body: { status: "ok" }, etag: '"n"' } : { status: 412, body: { error: "precondition_failed" }, etag: ETAG }),

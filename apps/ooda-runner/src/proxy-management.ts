@@ -64,6 +64,14 @@ export const ROUTING_CONFIG_PATHS = Object.freeze({
 } as const);
 export type RoutingConfigField = keyof typeof ROUTING_CONFIG_PATHS;
 
+/**
+ * Where to read the config's ETag when every routing field is unset: an unset
+ * field answers 404 without one, and the ETag (a hash of the whole config
+ * file) is the same on every path. Only the header is used; the section's
+ * body (which lists client-pool fingerprints) is dropped on the runner.
+ */
+export const ROUTING_ETAG_PATHS = Object.freeze(["/config/routing", "/config"] as const);
+
 export function routingConfigPath(field: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(ROUTING_CONFIG_PATHS, field)
     ? ROUTING_CONFIG_PATHS[field as RoutingConfigField]

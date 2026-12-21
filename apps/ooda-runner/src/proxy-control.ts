@@ -51,6 +51,7 @@ import {
   ROUTING_CONFIG_PATHS,
   routingConfigPath,
   type CodexResetCreditEndpoint,
+  ROUTING_ETAG_PATHS,
 } from "./proxy-management";
 
 const CONTROL_TIMEOUT_MS = 15_000;
@@ -288,6 +289,13 @@ export class ProxyControl {
           routing.sessionAffinityTtl = typeof value === "string" && value.length <= 20 ? value : null;
           break;
       }
+    }
+    // Every field unset (the proxy's defaults): no answer carried an ETag, and
+    // without one Bob could never write the first setting.
+    for (const path of ROUTING_ETAG_PATHS) {
+      if (etag) break;
+      const answer = await this.managementJson("GET", path);
+      if (answer.ok && answer.status < 300) etag = answer.etag;
     }
     return { ok: true, ...(etag ? { etag } : {}), data: { kind: "routing", ...routing } };
   }
