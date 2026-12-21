@@ -26,6 +26,13 @@ describe("collectorConfigFromEnv", () => {
     });
   });
 
+  it("reads server-side inference keys, which win over the runner list", () => {
+    const config = collectorConfigFromEnv({ ...ENV, BOB_BUDGET_BOB_API_KEYS: "sk-bob-1,sk-server-1", BOB_BUDGET_SERVER_API_KEYS: " sk-server-1 ," });
+    expect(config.bobApiKeys).toEqual(["sk-bob-1"]);
+    expect(config.serverApiKeys).toEqual(["sk-server-1"]);
+    expect(collectorConfigFromEnv(ENV).serverApiKeys).toEqual([]);
+  });
+
   it("names every missing variable without echoing values", () => {
     expect(() => collectorConfigFromEnv({ CLIPROXY_MANAGEMENT_KEY: "secret-value" })).toThrow(
       "budget collector: missing BOB_BUDGET_BOB_API_KEYS, BOB_GATEWAY_INTERNAL_URL, BOB_BUDGET_COLLECTOR_TOKEN, BOB_WORKSPACE_ID",

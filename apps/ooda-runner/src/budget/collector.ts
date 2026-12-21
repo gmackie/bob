@@ -24,6 +24,8 @@ export interface CollectorConfig {
   proxyBaseUrl: string;
   managementKey: string;
   bobApiKeys: string[];
+  /** BOB_BUDGET_SERVER_API_KEYS: Bob's server-side inference keys, counted as `server`. Optional. */
+  serverApiKeys: string[];
   gatewayUrl: string;
   token: string;
   workspaceId: string;
@@ -39,14 +41,19 @@ export function collectorConfigFromEnv(env: Record<string, string | undefined>):
   const value = (name: string) => env[name]?.trim() ?? "";
   const missing = REQUIRED.filter((name) => !value(name));
   if (missing.length) throw new Error(`budget collector: missing ${missing.join(", ")}`);
-  const bobApiKeys = value("BOB_BUDGET_BOB_API_KEYS")
-    .split(",")
-    .map((key) => key.trim())
-    .filter(Boolean);
+  const keys = (name: string) =>
+    value(name)
+      .split(",")
+      .map((key) => key.trim())
+      .filter(Boolean);
+  const serverApiKeys = keys("BOB_BUDGET_SERVER_API_KEYS");
+  // A key listed in both is server-side inference.
+  const bobApiKeys = keys("BOB_BUDGET_BOB_API_KEYS").filter((key) => !serverApiKeys.includes(key));
   return {
     proxyBaseUrl: value("CLIPROXY_BASE_URL") || "http://127.0.0.1:8317",
     managementKey: value("CLIPROXY_MANAGEMENT_KEY"),
     bobApiKeys,
+    serverApiKeys,
     gatewayUrl: value("BOB_GATEWAY_INTERNAL_URL").replace(/\/+$/, ""),
     token: value("BOB_BUDGET_COLLECTOR_TOKEN"),
     workspaceId: value("BOB_WORKSPACE_ID"),
@@ -81,6 +88,7 @@ export function createCollector(config: CollectorConfig, deps: { fetch?: typeof 
     baseUrl: config.proxyBaseUrl,
     managementKey: config.managementKey,
     bobApiKeys: config.bobApiKeys,
+    serverApiKeys: config.serverApiKeys,
     spoolPath: config.spoolPath,
     send: gatewaySender(config, deps.fetch, log),
     isConnected: () => true,
@@ -102,6 +110,7 @@ async function main(): Promise<void> {
       proxy: config.proxyBaseUrl,
       gateway: config.gatewayUrl,
       bobKeys: config.bobApiKeys.length,
+      serverKeys: config.serverApiKeys.length,
     }),
   );
   poller.start();

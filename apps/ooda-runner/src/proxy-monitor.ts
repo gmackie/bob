@@ -19,7 +19,7 @@
  * only, so a proxy mounted under a path cannot leak that path either.
  */
 
-import type { ProxyRoute } from "@bob/execution/providers";
+import { redactDetail, type ProxyRoute } from "@bob/execution/providers";
 import {
   foldProxyAccounts,
   normalizeProxyProvider,
@@ -37,6 +37,8 @@ export interface ProxyMonitorOptions {
   /** Injectable for tests; defaults to the global fetch. */
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** Fingerprints of Bob's own client keys by caller (see budget/client-keys.ts); never the keys. */
+  callers?: { bob: string[]; server: string[] };
 }
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -162,6 +164,7 @@ export async function collectProxySnapshot(
     origin: originOf(options.route.baseUrl),
     reachable: false,
     checkedAt: now.toISOString(),
+    ...(options.callers && (options.callers.bob.length || options.callers.server.length) ? { callers: options.callers } : {}),
   };
 
   // Reachability and served models, with the inference key.
@@ -209,7 +212,7 @@ export async function collectProxySnapshot(
     }
     const body = (await response.json()) as { files?: ManagementAuthFile[] } | ManagementAuthFile[];
     const files = Array.isArray(body) ? body : (body.files ?? []);
-    const accounts = foldProxyAccounts(files, now);
+    const accounts = foldProxyAccounts(files, now, { redact: redactDetail });
     snapshot.accounts = accounts;
     snapshot.usage = summarizeProxyUsage(accounts);
   } catch (error) {
