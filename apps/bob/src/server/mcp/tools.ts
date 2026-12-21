@@ -7,6 +7,7 @@ import {
   workItems,
 } from "@bob/db/schema";
 import { wrapHandler } from "@bob/api/handlers/bridge";
+import { publicApiCreateWorkItem } from "@bob/api/handlers/publicApi";
 import {
   workItemsList,
   workItemsGet,
@@ -68,6 +69,16 @@ const definitions = {
     description: "Read a work item by UUID in the authorized workspace.",
     schema: z.strictObject({ id: uuid }),
     write: false,
+  },
+  bob_create_work_item: {
+    description:
+      "Create a backlog task in the authorized workspace, optionally in a project. Requires bob:write.",
+    schema: z.strictObject({
+      title: z.string().trim().min(1).max(256),
+      description: z.string().max(20_000).optional(),
+      projectId: uuid.optional(),
+    }),
+    write: true,
   },
   bob_update_work_item: {
     description:
@@ -253,6 +264,7 @@ export function makeTools(
             destructiveHint: name === "bob_linear_links" && mayWrite,
             idempotentHint: ![
               "bob_add_comment",
+              "bob_create_work_item",
               "bob_planning_dispatch",
               "bob_sdlc_connect",
             ].includes(name),
@@ -366,6 +378,16 @@ export function makeTools(
           );
           if (!item) throw new Error("Work item not found");
           return itemView(item.workItem);
+        }
+        case "bob_create_work_item": {
+          const input = definitions.bob_create_work_item.schema.parse(args);
+          return Effect.runPromise(
+            wrapHandler(publicApiCreateWorkItem, ctx, {
+              ...input,
+              workspaceId: grant.workspaceId,
+              status: "backlog",
+            }),
+          );
         }
         case "bob_update_work_item": {
           const input = definitions.bob_update_work_item.schema.parse(args);
