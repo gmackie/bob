@@ -26,6 +26,7 @@ describe("More sheet destinations", () => {
       "/sessions",
       "/planning",
       "/pull-requests",
+      "/providers",
       "/notifications",
       "/settings",
     ]);

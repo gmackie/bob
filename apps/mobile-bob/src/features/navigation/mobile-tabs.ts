@@ -57,7 +57,6 @@ const ROUTE_OWNERS: readonly [prefix: string, tab: MobileTabKey][] = [
   ["/work-items", "tasks"],
   ["/sessions", "tasks"],
   ["/runs", "tasks"],
-  ["/providers", "tasks"],
   ["/chat", "chat"],
   ["/nodes", "nodes"],
   ["/more", "more"],
@@ -66,6 +65,8 @@ const ROUTE_OWNERS: readonly [prefix: string, tab: MobileTabKey][] = [
   ["/pull-requests", "more"],
   ["/notifications", "more"],
   ["/projects", "more"],
+  // Providers and their accounts live behind More now that the phone lists them.
+  ["/providers", "more"],
 ];
 
 /**
