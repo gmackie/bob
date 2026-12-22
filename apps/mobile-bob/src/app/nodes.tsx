@@ -2,8 +2,8 @@ import { Platform, ScrollView, Text, View } from "react-native";
 import { router, Stack } from "expo-router";
 import type { Href } from "expo-router";
 
-import { useGateway } from "~/hooks/use-gateway";
 import { useSelectedWorkspace } from "~/hooks/use-selected-workspace";
+import { useSharedGateway } from "~/hooks/use-shared-gateway";
 import { RelatedAppsCard } from "~/features/links/RelatedAppsCard";
 import { buildNodeLights } from "~/features/nodes/node-lights-model";
 import type { LightTone } from "~/features/nodes/node-lights-model";
@@ -30,8 +30,10 @@ const DOT: Record<LightTone, string> = {
 };
 
 export default function NodesScreen() {
-  const { hostSnapshot, sessions, connectionState, lastProxyResult } = useGateway();
   const { selectedWorkspaceId } = useSelectedWorkspace();
+  // Shared with the provider screens: an account opened from the proxy card
+  // has this heartbeat at once.
+  const { hostSnapshot, sessions, connectionState, lastProxyResult } = useSharedGateway(selectedWorkspaceId);
 
   const activeRunCount = sessions.filter((s) => s.status === "running").length;
   const model = buildNodeLights(hostSnapshot, { activeRunCount });

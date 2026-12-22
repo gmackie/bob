@@ -79,6 +79,7 @@ import { TodayView } from "~/features/today/TodayView";
 import { useDailyPlan } from "~/features/today/use-daily-plan";
 import { getLiveDashboardSessions } from "~/hooks/gateway-sessions";
 import { useGateway } from "~/hooks/use-gateway";
+import { SharedGatewayProvider } from "~/hooks/use-shared-gateway";
 import { useTabletShortcuts } from "~/hooks/use-keyboard-shortcuts";
 import { useSelectedWorkspace } from "~/hooks/use-selected-workspace";
 import { colors } from "~/lib/colors";
@@ -1070,9 +1071,14 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <Providers>
-        <AuthGate>
-          <Shell />
-        </AuthGate>
+        {/* One gateway socket per workspace for the screens that share it
+            (Providers, provider, account, Nodes); opened only while one of
+            them is mounted. */}
+        <SharedGatewayProvider>
+          <AuthGate>
+            <Shell />
+          </AuthGate>
+        </SharedGatewayProvider>
         <StatusBar style="light" />
       </Providers>
     </QueryClientProvider>
