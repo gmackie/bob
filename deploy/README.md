@@ -67,6 +67,27 @@ if canonical identity coverage is incomplete. The existing code-only Forgejo
 job does not apply schema migrations; use the guarded ForgeGraph target for
 schema releases.
 
+**Known issue (2026-12-21): the `production-cf` migrate step cannot get its
+database URL.** ForgeGraph's agent secret broker (`/api/agent/secrets`) answers
+`503 Stage secret bundle unavailable` for Bob's production stage, both to the
+stage node (hetzner-master) and to the build node (hetzner-build, while it
+holds a deploying deployment). The bundle read is in ForgeGraph's stage-secret
+custody path (`apps/web/src/lib/stage-secret-bundle.ts`), not in this repo. With
+the build now printing each failing step, a release shows npm-ci, pnpm-install,
+app-build and prepare-worker passing and `migrate` failing with "Guarded
+production migration failed". Until the broker serves the stage again, apply a
+schema migration from a checkout of the commit with the same guard, then let CI
+deploy the code:
+
+```bash
+DATABASE_URL="$(fg db url --app bob)" PGOPTIONS="-c lock_timeout=10s" \
+  pnpm -F @bob/db migrate:production
+```
+
+Run it before opening the PR that needs the migration: a green PR merges and
+deploys on its own. A new migration must also be added to the guard's roster in
+`packages/bob/src/db/src/production-migrate.ts` (and its test).
+
 Required repo secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
 
 The Hermes console proxy additionally requires the Worker secret
