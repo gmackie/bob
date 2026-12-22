@@ -1,4 +1,4 @@
-import { currentPolicy, resolveRun } from './agent-sdlc.mjs';
+import { currentPolicy, implementationHandoff, resolveRun } from './agent-sdlc.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -311,6 +311,7 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
     const target = (policy.targets ?? []).find(t => t.repository?.integrationId === 'forgegraph');
     const repo = target && (dispatch.repository ?? repositories[target.repository.repositoryId] ?? (target.repository.repositoryId.includes('/') ? target.repository.repositoryId : null));
     if (!target || !repo) return failure(commandId, 'NotSupported', 'No ForgeGraph target with a known repository in the coordinator policy', false);
+    const { description, acceptanceCriteria } = await kanbanger.dispatchBrief(node);
     const issueSnapshotRef = `kanbanger:${node.identifier}:${h.slice(0, 12)}`;
     const admit = (name, body, key) => (principal.admit ?? principal.call).call(principal, name, { contractVersion: '1', ...body }, { idempotencyKey: key, actor });
     const created = await admit('CreatePlan', { commandId: `dispatch-${h}-create`, plan: { items: [{ itemId, issue: issueRef, target, issueSnapshotRef, completionTarget: 'production' }], dependencies: [], concurrencyLimit: 1 } }, `dispatch-${h}-create`);
@@ -318,14 +319,13 @@ export function edgeExporter({ coordinator, endpoint, token, checkpoint, fetch: 
     await admit('ControlPlan', { commandId: `dispatch-${h}-start`, planId, expectedVersion: 1, action: 'start' }, `dispatch-${h}-start`);
     const baseRevision = await forge.branchHead(repo, await forge.defaultBranch(repo));
     if (!baseRevision) return failure(commandId, 'BaseRevisionUnavailable', `No head commit for ${repo}'s default branch`, false);
-    const description = (await kanbanger.issueDescription(issueId)).trim();
-    const title = typeof node.title === 'string' && node.title.trim() ? node.title.trim() : node.identifier;
+    const title = node.title?.trim() || node.identifier;
     const request = {
       requestId: `dispatch-${h}-request`, attemptId: `dispatch-${h}-attempt`, itemId, planId, planVersion: 2, issueSnapshotRef, target,
       work: {
         title: `${node.identifier}: ${title}`.slice(0, 240),
-        instructions: (description || `Implement Kanbanger issue ${node.identifier}: ${title}.`).slice(0, 16000),
-        acceptanceCriteria: [`Meet the acceptance criteria of Kanbanger issue ${node.identifier}${typeof node.url === 'string' && node.url.startsWith('https://') ? ` (${node.url})` : ''}.`.slice(0, 2000)],
+        instructions: [implementationHandoff, description || `Implement Kanbanger issue ${node.identifier}: ${title}.`].join('\n').slice(0, 16000),
+        acceptanceCriteria,
       },
       workspace: { baseRevision, branch: dispatchBranch(node.identifier, title) },
       executionProfileId: dispatch.executionProfileId,

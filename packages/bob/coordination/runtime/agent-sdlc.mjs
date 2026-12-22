@@ -41,7 +41,9 @@ export function offeredRuntimes(policy, node) {
 
 // A managed turn may run in a different repository without Bob's installed skills.
 // Bind the portable instructions to workDigest before admission, never at transport time.
-function turnInstructions(runtime, grant, criteria, original) {
+export const implementationHandoff = 'Finish the implementation run with markIssueDone: false. Report the tested revision, evidence and gaps per criterion. Leave acceptance and issue closure to independent verification in Kanbanger.';
+
+function turnInstructions(runtime, grant, criteria, original, version) {
   const header = JSON.stringify({ documentId: grant.documentId, revision: grant.revision,
     criterionIds: criteria.map(c => c.id) });
   const common = 'Use $bob-intent-turn if installed. Match criterionIds to acceptanceCriteria in order. ' +
@@ -52,8 +54,11 @@ function turnInstructions(runtime, grant, criteria, original) {
     ? 'File-only sandbox. Write relevant tests for host verification. Leave execution, capture and delivery checks to the host. Identify outstanding checks.'
     : 'Use $bob-monitor-delivery if installed. Once a candidate is published, follow its Runway flight, build attempts and Verify output read-only. ' +
       'Match repository, SHA, scope and run ID. Confirm terminal receipts separately. If publication follows this turn, hand off monitoring without waiting on yourself.';
+
   // Keep space for the complete approved text even for legacy documents near the wire limit.
-  for (const prefix of [[header, common, execution], [header, 'Use $bob-intent-turn for the ordered acceptance criteria.']]) {
+  const handoff = version === 2 ? [implementationHandoff] : [];
+
+  for (const prefix of [[header, common, execution, ...handoff], [header, 'Use $bob-intent-turn for the ordered acceptance criteria.', ...handoff]]) {
     const combined = [...prefix, original].join('\n');
     if (combined.length <= 16000) return combined;
   }
@@ -61,7 +66,7 @@ function turnInstructions(runtime, grant, criteria, original) {
 }
 
 export function resolveRun(options) {
-  return buildRun(options, 1);
+  return buildRun(options, 2);
 }
 
 async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbanger, forge, repositories = {} }, guideVersion) {
@@ -100,16 +105,17 @@ async function buildRun({ policy, node, runtime, expectedVersion, actor, kanbang
     nonGoals, permittedActions: ['source.read', 'sandbox.write', 'verify.preview'], approvalRefs,
   };
   const work = { title: (node.identifier + ': ' + node.title).slice(0, 240),
-    instructions: guideVersion === 1 ? turnInstructions(runtime, grant, criteria, instructions) : instructions,
+    instructions: guideVersion ? turnInstructions(runtime, grant, criteria, instructions, guideVersion) : instructions,
     acceptanceCriteria: criteria.map(c => c.text) };
   const manifest = {
     intent, runtime, target, executionProfileId, profileRevision, expiresAt,
-    ...(guideVersion === 1 ? { turnGuideVersion: guideVersion } : {}),
     actor: { ...scope, provider: 'bob', kind: 'principal', id: actor },
     source: { subject: { ...scope, provider: 'forgegraph', kind: 'repository', id: target.repository.repositoryId },
       revision: grant.baseRevision },
     repository: repo, projectId: grant.projectId, teamId: grant.teamId, workDigest: sha(work),
   };
+
+  if (guideVersion) manifest.turnGuideVersion = guideVersion;
   intent.contextManifestDigest = sha(manifest);
   return { manifest, work };
 }
@@ -133,7 +139,9 @@ export async function verifyBeforeSubmit(coordinator, request, manifest, service
   const node = await services.kanbanger.mirrorIssue(task.id);
   if (!node || node.id !== task.id) fail('Forbidden', 'The approved issue is unavailable', 403);
   const policy = currentPolicy(coordinator, services.readPolicy);
-  // Pre-guide queued requests must still revalidate against their original work digest.
+
+  // Queued requests still revalidate against their original instructions.
+  if (![undefined, 1, 2].includes(manifest.turnGuideVersion)) fail('VersionConflict', 'Unknown turn guide');
   const current = await buildRun({ ...services, policy, node, runtime: manifest.runtime,
     expectedVersion: Number(task.expectedVersion), actor: manifest.actor.id }, manifest.turnGuideVersion);
   if (Date.parse(manifest.expiresAt) <= Date.now() || sha(current.manifest) !== sha(manifest) || sha(request.work) !== manifest.workDigest ||

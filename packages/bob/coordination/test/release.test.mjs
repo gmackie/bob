@@ -319,7 +319,7 @@ test('forgePort sends tokens only to configured hosts, never follows redirects, 
   assert.deepEqual(seen.find(s => s.url.endsWith('/merge')).body, { Do: 'merge', head_commit_id: sha('d'), delete_branch_after_merge: true });
 });
 
-test('release facts move Kanbanger to review and done, never regressing a closed issue', async t => {
+test('healthy production completes Bob delivery but leaves the Kanbanger issue in review', async t => {
   const f = setup(t), forge = fakeForge();
   forge.state.deployments = [{ id: 'dep-1', status: 'active', historyStatus: 'active', commitSha: sha('e'), createdAt: '2026-11-15T12:05:00Z', versionId: 'v1' }];
   await succeed(f);
@@ -338,7 +338,15 @@ test('release facts move Kanbanger to review and done, never regressing a closed
   const results = [];
   for (let i = 0; i < 6; i++) results.push(await deliverIssueEffect(f.service, client, { now: T0 + 3_600_000 }));
   assert.deepEqual(results.map(r => r.fact), ['admitted', 'execution-succeeded', 'pr-open', 'review-ready', 'merged', 'production-verified']);
-  assert.deepEqual(moves, ['review', 'done']);
+  assert.deepEqual(moves, ['review']);
+  assert.equal(issue.state.type, 'started');
+  assert.equal(getItem(f).state, 'completed');
+  assert.match(comments.at(-1), /Kanbanger.*acceptance/);
+  // A crash after the delivery comment must never turn the retry into a Done write.
+  f.service.db.prepare("UPDATE coordination_issue_effect SET status='pending', next_attempt_at=0 WHERE fact='production-verified'").run();
+  const replay = await deliverIssueEffect(f.service, client, { now: T0 + 3_600_100 });
+  assert.equal(replay.action, 'comment-present');
+  assert.deepEqual(moves, ['review']);
   assert.match(comments.at(-1), /verified in production/);
   assert.match(releaseCommentFor('x', { fact: 'review-ready', attemptId: 'a', pullRequest: { number: 7, url: 'https://git.example/p/7' }, headSha: sha('d') }, issue), /\[#7\]\(https:\/\/git\.example\/p\/7\)/);
 });
@@ -628,7 +636,7 @@ test('rollback during the health read cannot certify the former deployment', asy
   assert.equal(f.service.db.prepare("SELECT COUNT(*) AS n FROM coordination_issue_effect WHERE fact='production-verified'").get().n, 0);
 });
 
-test('rollback revokes production readiness and skips a delayed issue closure', async t => {
+test('rollback revokes production readiness and skips a delayed delivery comment', async t => {
   const f = setup(t, { items: [item(), item('item-2')], dependencies: [{ upstreamItemId: 'item-1', downstreamItemId: 'item-2', requiredMilestone: 'production-verified' }] }), forge = fakeForge();
   forge.state.deployments = [{ id: 'dep-1', status: 'active', commitSha: sha('e'), createdAt: '2026-11-15T12:05:00Z', versionId: 'v1' }];
   await succeed(f);
@@ -639,27 +647,27 @@ test('rollback revokes production readiness and skips a delayed issue closure', 
   assert.equal(getItem(f).state, 'failed');
   assert(!getItem(f).achievedMilestones.includes('production-verified'));
   assert.equal(getItem(f, 'item-2').state, 'pending');
-  // Isolate the already queued closure. No network write may occur for it.
+  // Isolate the already queued delivery. No network write may occur for it.
   f.service.db.prepare("UPDATE coordination_issue_effect SET status='delivered' WHERE fact != 'production-verified'").run();
   const database = f.service.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
   const restarted = new ExecutionCoordinator({ database, context: baseContext });
   let result;
   try {
-    result = await deliverIssueEffect(restarted, { integrationId: 'kanbanger', resolveIssue() { assert.fail('stale closure must not contact Kanbanger'); } });
+    result = await deliverIssueEffect(restarted, { integrationId: 'kanbanger', resolveIssue() { assert.fail('stale delivery must not contact Kanbanger'); } });
   } finally { restarted.close(); }
   assert.equal(result.outcome, 'skipped');
   assert.equal(result.fact, 'production-verified');
 
 });
 
-for (const expired of [false, true]) test(`in-flight closure is repaired after rollback (expired lease: ${expired})`, async t => {
+for (const expired of [false, true]) test(`in-flight delivery never closes the issue during rollback (expired lease: ${expired})`, async t => {
   const f = setup(t), forge = fakeForge();
   forge.state.deployments = [{ id: 'dep-1', status: 'active', commitSha: sha('e'), createdAt: '2026-11-15T12:05:00Z', versionId: 'v1' }];
   await succeed(f);
   for (let i = 0; i < 5; i++) await pass(f, forge);
   f.service.db.prepare("UPDATE coordination_issue_effect SET status='delivered' WHERE fact != 'production-verified'").run();
   const states = [{ id: 'started', name: 'In Progress', type: 'started' }, { id: 'done', name: 'Done', type: 'completed' }];
-  const issue = { id: 'item-1', identifier: 'BOB-1', team: { id: 'GMA', key: 'GMA' }, project: { id: 'bob' }, state: states[0] };
+  const issue = { id: 'item-1', identifier: 'BOB-1', team: { id: 'GMA', key: 'GMA' }, project: { id: 'bob' }, state: states[1] };
   let resume, entered;
   const waiting = new Promise(resolve => { entered = resolve; });
   const paused = new Promise(resolve => { resume = resolve; });
@@ -670,24 +678,28 @@ for (const expired of [false, true]) test(`in-flight closure is repaired after r
     async resolveIssue() { return structuredClone(issue); },
     async workflowStates() { return states; },
     async updateIssueState(id, stateId) {
-      if (stateId === 'done' && pause) { pause = false; entered(); await paused; }
+      assert.equal(stateId, 'started', 'rollback is the only permitted state write');
       issue.state = states.find(s => s.id === stateId);
       return { state: issue.state };
     },
     async issueComments() { return comments.map(body => ({ body })); },
-    async createComment(id, body) { comments.push(body); },
+    async createComment(id, body) {
+      if (pause) { pause = false; entered(); await paused; }
+
+      comments.push(body);
+    },
   };
   const database = f.service.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file;
   const other = new ExecutionCoordinator({ database, context: baseContext });
   t.after(() => other.close());
   const now = T0 + 10_000_000;
-  const closure = deliverIssueEffect(f.service, client, { now, leaseMs: 1000 });
+  const delivery = deliverIssueEffect(f.service, client, { now, leaseMs: 1000 });
   await waiting;
   call(other, 'RequestDeployment', { contractVersion: '1', commandId: 'rollback', itemId: 'item-1', action: 'rollback', artifactRef: 'dep-1', stageRef: 'production' });
   await advanceReleases(other, forge, { now });
   const later = now + (expired ? 2000 : 1);
   if (expired) {
-    // Recovery takes the expired closure lease and delivers rollback before the
+    // Recovery takes the expired comment lease and delivers rollback before the
     // original HTTP write returns. The original worker must still compensate.
     for (let i = 0; i < 3; i++) await deliverIssueEffect(other, client, { now: later });
     assert.equal(issue.state.id, 'started');
@@ -695,9 +707,9 @@ for (const expired of [false, true]) test(`in-flight closure is repaired after r
     assert.deepEqual(await deliverIssueEffect(other, client, { now: later }), { delivered: false });
   }
   resume();
-  const result = await closure;
+  const result = await delivery;
   assert.equal(result.outcome, expired ? 'lease-lost' : 'skipped');
-  assert.equal(issue.state.id, 'done', 'the remote write really did arrive late');
+  assert.equal(issue.state.id, expired ? 'started' : 'done', 'a late comment cannot undo a rollback');
   const repairs = [];
   for (let i = 0; i < 4; i++) repairs.push(await deliverIssueEffect(other, client, { now: later + 1 }));
   assert.equal(issue.state.id, 'started', JSON.stringify(repairs));

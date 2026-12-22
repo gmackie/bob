@@ -262,11 +262,12 @@ close keeps the release retired and retries with back-off.
 Cancellation alone never closes a PR. PR titles carry the issue key once: a
 work title that already starts with it is used as is.
 
-Release facts become Kanbanger effects: `pr-open`,
-`merged`, `checks-failed`, `blocked` and `rolled-back` comment; `review-ready`
-also moves the issue to "In Review" (by name, no fallback) and
-`production-verified` to "Done" (by name, else the first `completed` state). A
-closed issue is never moved.
+Bob comments on release facts. `review-ready` can move an open issue to the
+team's active "In Review" state. A current rollback reopens completed work
+in the team's active "In Progress" state and leaves canceled issues alone.
+`production-verified` completes Bob's delivery work and posts a comment.
+Kanbanger checks signed delivery evidence and the remaining Path to done
+requirements before closing the issue.
 
 ## Authenticated HTTP host
 
@@ -326,6 +327,66 @@ Operator-owned `kanbanger.json` (keep it private; prefer `tokenEnv`):
 `endpoint` defaults to `https://tasks.gmac.io/graphql`; `token` may replace
 `tokenEnv`. `integrationId` names which IssueRef integration this client serves.
 
+### Independent acceptance
+
+Roll out Kanbanger's completion policy, rule queries and evidence checks before
+enabling the updated planner, dispatch worker or verifier. Keep the verifier
+outside the implementation runner and release worker. Use a separate, authorized
+Kanbanger member's read/write credential for the intended workspace. The
+verifier client checks the workspace, project, team and account against the
+private configuration and exposes only the single-criterion operation.
+
+```json
+{
+  "integrationId": "kanbanger",
+  "tokenEnv": "KANBANGER_VERIFIER_TOKEN",
+  "verifier": {
+    "workspaceId": "<workspace UUID>",
+    "projectId": "<project UUID>",
+    "teamId": "<team UUID>",
+    "actorId": "<verifier UUID>"
+  }
+}
+```
+
+Before measuring, read the current requirement and pin its rule ID,
+`verificationKey` and candidate revision. Keep the response private.
+
+```sh
+kanbanger api 'query($id:String!){issue(id:$id){id completionPolicy} issueCompletionRules(id:$id)}' --variable id="$ISSUE_ID"
+```
+
+Independently verify the outcome against that candidate. For `device`, record
+the hardware, OS and result. For `journey`, include the live steps and observed
+outcome. For `observation`, wait for the full interval and record its bounds,
+threshold and measured value. Use `other` for another reproducible check.
+Submit one passing result per requirement with a durable, access-controlled
+HTTPS link. Keep credentials and signed URLs out of evidence. An incomplete or
+failed check stays open.
+
+```json
+{
+  "issueId": "<issue UUID>",
+  "ruleId": "<rule UUID>",
+  "verificationKey": "<key recorded before measurement>",
+  "result": "passed",
+  "reason": "Revision abc123 served 1,800 requests from 12:00 to 12:30 UTC on 2026-12-21 with no errors. Limit was 0.1%.",
+  "evidenceKind": "observation",
+  "evidenceUrl": "https://reports.example.org/checks/42"
+}
+```
+
+```sh
+node runtime/verify-acceptance.mjs /private/verifier.json < /private/observation.json
+```
+
+The command returns the confirmed issue ID, rule ID and satisfaction time.
+Retry an interrupted request with the identical input. If the key changed,
+repeat verification against the new revision. Never attach an old report to
+a new key. To roll back, pause the affected Bob workers, retain the Kanbanger
+gates and leave queued effects intact. Keep earlier workers that write Done on
+delivery disabled.
+
 ### Issue resolution on admission
 
 `ExecutionCoordinator` accepts an optional `issueResolver`. Without one, admission
@@ -355,7 +416,7 @@ replayed command or receipt adds none.
 | `admitted` | Set the team's "In Progress" state (by name, else the first `started` state). An issue already started, in review, done or cancelled is left unchanged. |
 | `execution-succeeded` | Comment with request/attempt IDs, environment, execution, thread, checkpoint commit and tree digest. The state is never set to Done. |
 | `execution-failed`, `execution-cancelled` | Comment with the same receipt summary. No state change. |
-| release facts (BOB-82) | See "Releases": review-ready → In Review, production-verified → Done, the others comment only. |
+| release facts (BOB-82) | Comment. Review-ready can move to In Review and a current rollback can reopen work. Production verification leaves issue closure to Kanbanger. |
 
 `drainIssueEffects()` claims one row at a time under a lease, writes outside any
 transaction, reads the result back and only then marks the row `delivered`.
