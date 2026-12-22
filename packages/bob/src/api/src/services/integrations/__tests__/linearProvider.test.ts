@@ -435,21 +435,47 @@ describe("LinearPlanningProvider", () => {
   });
 
   describe("Kanbanger completion", () => {
-    const kanbanger = () =>
+    const forEndpoint = (apiUrl = "https://tasks.gmac.io/graphql") =>
       new LinearPlanningProvider(
         mockDb as unknown as Db,
         "lc_test_key",
         "team-1",
         "project-1",
         "https://tasks.gmac.io",
-        "https://tasks.gmac.io/graphql",
+        apiUrl,
       );
+
+    it("sends requirements atomically only to Kanbanger and never infers a delivery exception", async () => {
+      const task = {
+        title: "Search",
+        providerProjectId: "project-1",
+        description: "Delivery only",
+        completionPolicy: "operational" as const,
+        acceptanceCriteria: ["A finds two rows", "B finds none"],
+      };
+
+      mockCreateIssue.mockResolvedValue({ issue: { id: "issue-1", title: "Search" } });
+      await forEndpoint().createTask(task);
+      expect(mockCreateIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        completionPolicy: task.completionPolicy,
+        acceptanceCriteria: task.acceptanceCriteria,
+      }));
+      await provider.createTask(task);
+      expect(mockCreateIssue.mock.calls[1]?.[0]).not.toHaveProperty("acceptanceCriteria");
+      expect(mockCreateIssue.mock.calls[1]?.[0]).not.toHaveProperty("completionPolicy");
+      await forEndpoint().createTask({ title: task.title, providerProjectId: "project-1", description: task.description });
+      expect(mockCreateIssue.mock.calls[2]?.[0]).not.toHaveProperty("completionPolicy");
+
+      await forEndpoint("https://api.linear.app/graphql").createTask(task);
+      expect(mockCreateIssue.mock.calls[3]?.[0]).not.toHaveProperty("acceptanceCriteria");
+      expect(mockCreateIssue.mock.calls[3]?.[0]).not.toHaveProperty("completionPolicy");
+    });
 
     it("never forces Done via issueUpdate — completion comes from Kanbanger gates", async () => {
       mockCreateComment.mockResolvedValue({ id: "comment-1" });
 
-      await kanbanger().completeTask("issue-1", "run-1", { outcome: "success", summary: "Merged." });
-      await kanbanger().setStatus("issue-1", "run-1", "completed");
+      await forEndpoint().completeTask("issue-1", "run-1", { outcome: "success", summary: "Merged." });
+      await forEndpoint().setStatus("issue-1", "run-1", "completed");
 
       expect(mockTeam).not.toHaveBeenCalled();
       expect(mockUpdateIssue).not.toHaveBeenCalled();

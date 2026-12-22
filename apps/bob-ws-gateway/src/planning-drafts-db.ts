@@ -55,18 +55,19 @@ export async function syncSessionPlanningDrafts(
       return EMPTY;
     }
 
-    const existing = (await tx.query.planDrafts.findMany({
+    const existing: ExistingPlanDraft[] = await tx.query.planDrafts.findMany({
       where: eq(planDrafts.sessionId, sessionId),
       columns: {
         id: true,
         title: true,
         description: true,
+        acceptanceCriteria: true,
         kind: true,
         priority: true,
         sortOrder: true,
         status: true,
       },
-    })) as ExistingPlanDraft[];
+    });
 
     const plan = planDraftSync(existing, tasks);
     const inserted: Array<{ key: string; id: string }> = [];
@@ -79,6 +80,7 @@ export async function syncSessionPlanningDrafts(
           projectId,
           title: task.title,
           description: task.description,
+          acceptanceCriteria: task.acceptanceCriteria,
           kind: task.kind,
           priority: task.priority,
           sortOrder: task.sortOrder,
@@ -92,6 +94,7 @@ export async function syncSessionPlanningDrafts(
         .update(planDrafts)
         .set({
           description: update.description,
+          acceptanceCriteria: update.acceptanceCriteria,
           kind: update.kind,
           priority: update.priority,
           sortOrder: update.sortOrder,

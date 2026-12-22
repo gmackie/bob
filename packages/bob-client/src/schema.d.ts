@@ -8622,6 +8622,8 @@ export interface operations {
                     projectId: string;
                     title: string;
                     description?: string | null;
+                    completionPolicy?: ("implementation" | "production" | "publication" | "operational") | null;
+                    acceptanceCriteria?: string[] | null;
                     kind?: ("issue" | "epic" | "task") | null;
                     status?: ("backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled") | null;
                     priority?: ("no_priority" | "urgent" | "high" | "medium" | "low") | null;
@@ -9820,6 +9822,7 @@ export interface operations {
                             projectId?: string | null;
                             title: string;
                             description?: (string | null) | null;
+                            acceptanceCriteria?: string | null;
                             kind?: string | null;
                             priority?: string | null;
                             sortOrder?: (number | "NaN" | "Infinity" | "-Infinity") | null;
@@ -10219,6 +10222,7 @@ export interface operations {
                     projectId: string;
                     title: string;
                     description?: string | null;
+                    acceptanceCriteria?: string | null;
                     kind?: ("issue" | "epic" | "task") | null;
                     priority?: ("no_priority" | "urgent" | "high" | "medium" | "low") | null;
                     sortOrder?: (number | "NaN" | "Infinity" | "-Infinity") | null;
@@ -10239,6 +10243,7 @@ export interface operations {
                         projectId?: string | null;
                         title: string;
                         description?: (string | null) | null;
+                        acceptanceCriteria?: string | null;
                         kind?: string | null;
                         priority?: string | null;
                         sortOrder?: (number | "NaN" | "Infinity" | "-Infinity") | null;
@@ -10290,6 +10295,7 @@ export interface operations {
                     id: string;
                     title?: string | null;
                     description?: string | null;
+                    acceptanceCriteria?: string | null;
                     kind?: ("issue" | "epic" | "task") | null;
                     priority?: ("no_priority" | "urgent" | "high" | "medium" | "low") | null;
                     sortOrder?: (number | "NaN" | "Infinity" | "-Infinity") | null;
@@ -10310,6 +10316,7 @@ export interface operations {
                         projectId?: string | null;
                         title: string;
                         description?: (string | null) | null;
+                        acceptanceCriteria?: string | null;
                         kind?: string | null;
                         priority?: string | null;
                         sortOrder?: (number | "NaN" | "Infinity" | "-Infinity") | null;

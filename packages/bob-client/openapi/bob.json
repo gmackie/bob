@@ -9648,6 +9648,35 @@
                       }
                     ]
                   },
+                  "completionPolicy": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "implementation",
+                          "production",
+                          "publication",
+                          "operational"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "acceptanceCriteria": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "kind": {
                     "anyOf": [
                       {
@@ -12385,6 +12414,19 @@
                                   }
                                 ]
                               },
+                              "acceptanceCriteria": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "kind": {
                                 "anyOf": [
                                   {
@@ -13728,6 +13770,19 @@
                         }
                       ]
                     },
+                    "acceptanceCriteria": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "kind": {
                       "anyOf": [
                         {
@@ -13847,6 +13902,19 @@
                     "anyOf": [
                       {
                         "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "acceptanceCriteria": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
                       },
                       {
                         "type": "null"
@@ -14000,6 +14068,19 @@
                         }
                       ]
                     },
+                    "acceptanceCriteria": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "kind": {
                       "anyOf": [
                         {
@@ -14120,6 +14201,19 @@
                     "anyOf": [
                       {
                         "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "acceptanceCriteria": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
                       },
                       {
                         "type": "null"

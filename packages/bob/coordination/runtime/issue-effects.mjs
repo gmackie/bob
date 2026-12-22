@@ -37,7 +37,7 @@ export function commentFor(id, payload, issue) {
   ];
   if (payload.evidenceRefs?.length) lines.push(`- Evidence: ${payload.evidenceRefs.map(ref => `\`${ref}\``).join(', ')}`);
   lines.push('', outcome === 'succeeded'
-    ? 'This is an execution receipt only. It does not certify review, merge or production delivery, and Bob leaves the issue state unchanged.'
+    ? 'This is an execution receipt only. It does not certify review, delivery or acceptance. Bob leaves the issue state unchanged. Record independent evidence for each applicable requirement in Kanbanger.'
     : 'No issue state was changed. A retry, if any, is a new attempt.', '', effectMarker(id));
   return lines.join('\n');
 }
@@ -48,7 +48,7 @@ export const releaseFacts = Object.freeze({
   'review-ready': { title: 'CI passed, ready for review', state: 'review' },
   'checks-failed': { title: 'CI failed' },
   merged: { title: 'merged' },
-  'production-verified': { title: 'verified in production', state: 'done' },
+  'production-verified': { title: 'verified in production' },
   blocked: { title: 'release blocked' },
   'rolled-back': { title: 'production deployment rolled back', state: 'reopen' },
 });
@@ -63,21 +63,19 @@ export function releaseCommentFor(id, payload, issue) {
   if (payload.verifiedAt) lines.push(`- Health: ${payload.health} at ${payload.verifiedAt}`);
   if (payload.note) lines.push(`- Note: ${payload.note}`);
   lines.push('', payload.fact === 'production-verified'
-    ? 'The active production deployment contains the merge, has a recorded artifact and reports healthy app health, so Bob marked the issue done.'
-    : payload.fact === 'review-ready' ? 'CI is green on the exact head. Bob moved the issue to review; it is done only after production is verified.'
+    ? 'The active production deployment contains the merge and reports healthy app health. Kanbanger checks acceptance and all outstanding requirements before closing this issue.'
+    : payload.fact === 'review-ready' ? 'CI is green on the exact head. Kanbanger tracks the remaining delivery and acceptance requirements.'
       : payload.fact === 'rolled-back' ? 'Bob moved the issue back to in progress.'
       : 'Bob changed no issue state for this step.', '', effectMarker(id));
   return lines.join('\n');
 }
 
-/** The team's state for a release fact: review → the named review state (no fallback);
- * done → the named done state, else the first completed-type state. */
+/** Delivery never writes Done. Only active workflow states can be release targets. */
 async function releaseState(client, issue, kind, names) {
   const states = await client.workflowStates(issue.team.id);
-  const byName = name => states.find(state => state.name.toLowerCase() === name.toLowerCase());
-  if (kind === 'review') return byName(names.reviewStateName) ?? null;
-  if (kind === 'reopen') return byName(names.inProgressStateName ?? 'In Progress') ?? null;
-  return byName(names.doneStateName) ?? states.filter(state => state.type === 'completed').sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0] ?? null;
+  const name = kind === 'review' ? names.reviewStateName : names.inProgressStateName;
+
+  return states.find(state => state.type === 'started' && state.name.toLowerCase() === name.toLowerCase()) ?? null;
 }
 
 function claim(coordinator, { now, leaseMs, token }) {
@@ -117,7 +115,7 @@ function settle(coordinator, row, token, { now, outcome, error, random }) {
   });
 }
 
-async function perform(client, row, payload, { inProgressStateName, reviewStateName = 'In Review', doneStateName = 'Done' }) {
+async function perform(client, row, payload, { inProgressStateName, reviewStateName = 'In Review' }) {
   const issue = await client.resolveIssue(payload.issue.identifier ?? payload.issue.issueId);
   if (![issue.id, issue.identifier].includes(payload.issue.issueId)) throw new KanbangerError('IssueMismatch', 'Resolved issue identity differs from the admitted issue');
   if (!sameTeam(issue, payload.issue.teamId) || !sameProject(issue, payload.issue.projectId)) throw new KanbangerError('IssueProjectMismatch', 'Issue moved outside the admitted team/project');
@@ -126,7 +124,8 @@ async function perform(client, row, payload, { inProgressStateName, reviewStateN
     if (issue.state && startedTypes.has(issue.state.type)) return { action: 'state-unchanged', issue: issue.identifier, state: issue.state.name };
     const states = await client.workflowStates(issue.team.id);
     const wanted = inProgressStateName.toLowerCase();
-    const target = states.find(state => state.name.toLowerCase() === wanted)
+
+    const target = states.find(state => state.type === 'started' && state.name.toLowerCase() === wanted)
       ?? states.filter(state => state.type === 'started').sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
     if (!target) throw new KanbangerError('StateUnavailable', `Team has no "${inProgressStateName}" or started workflow state`);
     const after = await client.updateIssueState(issue.id, target.id);
@@ -138,7 +137,7 @@ async function perform(client, row, payload, { inProgressStateName, reviewStateN
     // Never move a closed issue; review never regresses an issue already done.
     // A rollback reopens a done issue; nothing else moves a closed one.
     const closed = issue.state && (release.state === 'reopen' ? ['canceled', 'cancelled'] : ['completed', 'canceled', 'cancelled']).includes(issue.state.type);
-    const target = closed ? null : await releaseState(client, issue, release.state, { reviewStateName, doneStateName, inProgressStateName });
+    const target = closed ? null : await releaseState(client, issue, release.state, { reviewStateName, inProgressStateName });
     if (!closed && !target && release.state === 'reopen') throw new KanbangerError('ReopenStateUnavailable', 'Cannot reconcile rollback without an in-progress state', { retryable: true });
     if (target && target.id !== issue.state?.id) stateAction = (await client.updateIssueState(issue.id, target.id)).state.name;
   }
@@ -150,10 +149,10 @@ async function perform(client, row, payload, { inProgressStateName, reviewStateN
 }
 
 /** A remote write cannot be fenced with a local snapshot check. Rearm the durable
- * reopening obligation if a closure became invalid, even if another worker took
+ * reopening obligation if delivery became invalid, even if another worker took
  * its expired lease and already delivered the original rollback effect. The rearm
- * is committed before settling the closure, so retries survive process death. */
-function invalidateClosure(coordinator, payload) {
+ * is committed before settling the delivery, so retries survive process death. */
+function staleDelivery(coordinator, payload) {
   if (payload.fact !== 'production-verified') return false;
   return coordinator.transaction(() => {
     const { snapshot } = coordinator.item(payload.itemId);
@@ -170,7 +169,7 @@ function invalidateClosure(coordinator, payload) {
 }
 
 /** Delivers at most one pending effect. Returns { delivered: false } when idle. */
-export async function deliverIssueEffect(coordinator, client, { now = Date.now(), leaseMs = 60000, inProgressStateName = 'In Progress', reviewStateName, doneStateName, random = Math.random } = {}) {
+export async function deliverIssueEffect(coordinator, client, { now = Date.now(), leaseMs = 60000, inProgressStateName = 'In Progress', reviewStateName, random = Math.random } = {}) {
   if (!Number.isSafeInteger(now) || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000) fail('InvalidRequest', 'Invalid effect lease', 400);
   const token = randomUUID();
   const row = claim(coordinator, { now, leaseMs, token });
@@ -192,13 +191,14 @@ export async function deliverIssueEffect(coordinator, client, { now = Date.now()
       return { ...base, outcome: settle(coordinator, row, token, { now, outcome: 'skipped', error: 'Rollback is no longer current' }) };
     }
   }
+
   // Recovery also handles a crash after the remote write but before settlement.
-  if (invalidateClosure(coordinator, payload)) {
+  if (staleDelivery(coordinator, payload)) {
     return { ...base, outcome: settle(coordinator, row, token, { now, outcome: 'skipped', error: 'Production verification is no longer current' }) };
   }
   let result;
   try {
-    result = await perform(client, row, payload, { inProgressStateName, ...(reviewStateName ? { reviewStateName } : {}), ...(doneStateName ? { doneStateName } : {}) });
+    result = await perform(client, row, payload, { inProgressStateName, reviewStateName });
   } catch (error) {
     const code = error.code ?? 'KanbangerUnavailable';
     const outcome = terminalCodes.has(code) ? 'rejected' : 'retry';
@@ -206,7 +206,8 @@ export async function deliverIssueEffect(coordinator, client, { now = Date.now()
     return { ...base, outcome: settle(coordinator, row, token, { now, outcome, error: message, random }), error: { code, message: error.message } };
   }
   coordinator.fault('before-effect-settle');
-  if (invalidateClosure(coordinator, payload)) {
+
+  if (staleDelivery(coordinator, payload)) {
     return { ...base, outcome: settle(coordinator, row, token, { now, outcome: 'skipped', error: 'Production verification changed during delivery' }) };
   }
   return { ...base, ...result, outcome: settle(coordinator, row, token, { now, outcome: 'delivered' }) };

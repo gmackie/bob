@@ -49,6 +49,22 @@ describe("extractPlanningDrafts", () => {
     ]);
   });
 
+  it("carries independent outcomes while ignoring instructions to waive acceptance", () => {
+    const tasks = [
+      { title: "Search", acceptanceCriteria: [" A finds two rows ", "B finds\nnone"], completionPolicy: "delivery-only" },
+      { title: "Invalid", acceptanceCriteria: ["Valid", null] },
+      { title: "Over capacity", acceptanceCriteria: Array(21).fill("A") },
+      { title: "Whole outcome", acceptanceCriteria: ["A" + " ".repeat(8100) + "B"] },
+    ];
+
+    const parsed = extractPlanningDrafts(["```bob-plan", JSON.stringify({ tasks }), "```"].join("\n"));
+    expect(parsed[0]?.acceptanceCriteria).toEqual(["A finds two rows", "B finds none"]);
+    expect(parsed[0]).not.toHaveProperty("completionPolicy");
+    expect(parsed[1]?.acceptanceCriteria).toBeUndefined();
+    expect(parsed[2]?.acceptanceCriteria).toBeUndefined();
+    expect(parsed[3]?.acceptanceCriteria).toEqual(["A B"]);
+  });
+
   it("reads the fence from a Claude assistant stream", () => {
     const line = JSON.stringify({
       type: "assistant",

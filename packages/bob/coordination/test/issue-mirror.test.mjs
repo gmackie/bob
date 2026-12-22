@@ -324,7 +324,7 @@ test('a refused post throws and is retried: nothing is marked sent', async t => 
   assert.deepEqual(f.posts.at(-2).upserts.map(i => i.key), ['BOB-1']);
 });
 
-test('the mirror refuses an endpoint or token it should not post to', t => {
+test('the mirror refuses an endpoint or token it should not post to', () => {
   const base = { kanbanger: fakeKanbanger([]), policy, token: TOKEN, checkpoint: join(tmpdir(), 'unused.sqlite') };
   assert.throws(() => issueMirror({ ...base, endpoint: 'http://bob.test/api/sdlc/ingest' }));
   assert.throws(() => issueMirror({ ...base, endpoint: 'https://bob.test/api/sdlc/other' }));
@@ -397,7 +397,11 @@ function fakeIssueKanbanger({ stateId = 's-prog', fail } = {}) {
     async updateIssueState(id, stateId) { calls.push(['update', id, stateId]); issue.state = { id: stateId }; return issue; },
     async createComment(id, body) { calls.push(['comment', id, body]); return { id: 'c1' }; },
     async mirrorIssue(id) { calls.push(['mirror', id]); return { ...node(1, { title: 'Fix the floor', team: TEAM, project: BOB }), id }; },
-    async issueDescription(id) { calls.push(['description', id]); return 'Collapse empty stations.'; },
+    async dispatchBrief(node) {
+      calls.push(['brief', node.id]);
+
+      return { description: 'Collapse empty stations.', acceptanceCriteria: ['The floor hides empty stations.', 'The station count remains accurate.'] };
+    },
   };
   return k;
 }
@@ -477,8 +481,11 @@ test('DispatchIssue creates a one-item plan, starts it and requests the executio
   assert.deepEqual(item.issue, { integrationId: 'kanbanger', workspaceId: 'gmacko', teamId: 'GMA', projectId: 'proj-bob', issueId: uuid(1), identifier: 'BOB-1' });
   assert.equal(item.completionTarget, 'production');
   const attempt = JSON.parse(f.coordinator.db.prepare('SELECT request FROM coordination_attempt').get().request);
-  assert.deepEqual({ branch: attempt.workspace.branch, base: attempt.workspace.baseRevision, profile: attempt.executionProfileId, title: attempt.work.title, instructions: attempt.work.instructions },
-    { branch: 'bob/BOB-1-fix-the-floor', base: 'f'.repeat(40), profile: 'bob-claude', title: 'BOB-1: Fix the floor', instructions: 'Collapse empty stations.' });
+  assert.deepEqual({ branch: attempt.workspace.branch, base: attempt.workspace.baseRevision, profile: attempt.executionProfileId, title: attempt.work.title },
+    { branch: 'bob/BOB-1-fix-the-floor', base: 'f'.repeat(40), profile: 'bob-claude', title: 'BOB-1: Fix the floor' });
+  assert.match(attempt.work.instructions, /markIssueDone: false/);
+  assert.match(attempt.work.instructions, /Collapse empty stations\.$/);
+  assert.deepEqual(attempt.work.acceptanceCriteria, ['The floor hides empty stations.', 'The station count remains accurate.']);
   assert.equal(f.coordinator.db.prepare('SELECT COUNT(*) AS n FROM coordination_attempt').get().n, 1);
   assert.ok(refreshed.includes(uuid(1)));
 });
@@ -812,6 +819,7 @@ test('managed turns bind an ordered criterion map and runtime-specific proof ins
     assert.ok(body.join('\n').includes('$bob-intent-turn'));
     assert.equal(body.join('\n').includes('$bob-monitor-delivery'), runtime === 't3');
     assert.ok(!work.instructions.includes(grant.approvalRefs[0]));
+    assert.match(work.instructions, /markIssueDone: false/);
   }
 });
 
@@ -828,16 +836,22 @@ test('a near-limit intent retains every approved character and criterion', async
   assert.deepEqual(work.acceptanceCriteria,['Preserve this']);
 });
 
-test('a previously queued unversioned intent revalidates unchanged and still rejects tampering', async t => {
+for (const version of [undefined, 1]) test(`queued guide ${version} revalidates unchanged and still rejects tampering`, async t => {
   const { verifyBeforeSubmit } = await import('../runtime/agent-sdlc.mjs');
   const f = managed(t);
   const result = await f.dispatch('queued', {runtime:'t3'});
   const { snapshot } = f.coordinator.item(result.operation.resourceId);
   const request = JSON.parse(f.coordinator.attempt(snapshot.currentAttemptId).request);
   const manifest = f.coordinator.runManifest(request.attemptId);
-  delete manifest.turnGuideVersion;
   delete manifest.intent.contextManifestDigest;
-  request.work.instructions = instructions + '\nOut of scope: Release to production';
+
+  if (version === 1) {
+    manifest.turnGuideVersion = version;
+    request.work.instructions = request.work.instructions.split('\n').filter(line => !line.includes('markIssueDone')).join('\n');
+  } else {
+    delete manifest.turnGuideVersion;
+    request.work.instructions = instructions + '\nOut of scope: Release to production';
+  }
   manifest.workDigest = sha256(canonical(request.work));
   request.issueSnapshotRef = manifest.intent.contextManifestDigest = sha256(canonical(manifest));
   const recheck = () => verifyBeforeSubmit(f.coordinator,request,manifest,{kanbanger:f.kanbanger,forge:f.forge});

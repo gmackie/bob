@@ -104,6 +104,8 @@ export const planningRouter = {
         title: z.string().min(1),
         description: z.string().optional(),
         kind: z.enum(["issue", "epic", "task"]).default("task"),
+        completionPolicy: z.enum(["implementation", "production", "publication", "operational"]).optional(),
+        acceptanceCriteria: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
         status: z
           .enum(["backlog", "todo", "in_progress", "in_review", "done"])
           .default("todo"),
@@ -232,7 +234,7 @@ export const planningRouter = {
             }),
           )
           .optional(),
-        markIssueDone: z.boolean().default(true),
+        markIssueDone: z.boolean().default(false),
       }),
     )
     .mutation(({ ctx, input }) =>

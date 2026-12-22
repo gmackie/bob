@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import Ajv from 'ajv/dist/2020.js';
 import { CoordinationError } from './coordinator.mjs';
 
 /** Kanbanger's Linear-compatible GraphQL API. Reads accept an identifier such as
@@ -8,6 +9,20 @@ import { CoordinationError } from './coordinator.mjs';
  * coordination payloads or the database. */
 export const defaultKanbangerEndpoint = 'https://tasks.gmac.io/graphql';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const validator = new Ajv();
+const criterionTitle = validator.compile({ type: 'string', pattern: '\\S', maxLength: 200 });
+
+const proof = validator.compile({
+  type: 'object', additionalProperties: false,
+  required: ['issueId', 'ruleId', 'verificationKey', 'result', 'reason', 'evidenceKind', 'evidenceUrl'],
+  properties: {
+    issueId: { type: 'string' }, ruleId: { type: 'string' }, result: { const: 'passed' },
+    verificationKey: { type: 'string', minLength: 1, maxLength: 512 },
+    reason: { type: 'string', pattern: '\\S', maxLength: 1000 },
+    evidenceKind: { enum: ['device', 'journey', 'observation', 'other'] },
+    evidenceUrl: { type: 'string', maxLength: 2048 },
+  },
+});
 const issueFields = 'id identifier title url state { id name type } team { id key name } project { id name }';
 export const issueQuery = `query BobCoordinationIssue($id: String!) { issue(id: $id) { ${issueFields} } }`;
 // BOB-99 mirror: what a board needs, plus PR attachments. No description, comments or assignee.
@@ -27,7 +42,7 @@ export function loadKanbangerConfig(path, env = process.env) {
   return { ...config, token };
 }
 
-export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, integrationId, timeoutMs = 10000, fetch: transport = fetch } = {}) {
+export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, integrationId, verifier, timeoutMs = 10000, fetch: transport = fetch } = {}) {
   let url;
   try { url = new URL(endpoint); } catch { throw new KanbangerError('InvalidRequest', 'Invalid Kanbanger endpoint', { status: 400 }); }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -66,6 +81,65 @@ export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, in
       project: issue.project ? { id: issue.project.id, name: issue.project.name ?? null } : null };
   };
   const requireUuid = id => { if (typeof id !== 'string' || !uuid.test(id)) throw new KanbangerError('InvalidRequest', 'Kanbanger mutations require an issue UUID', { status: 400 }); };
+
+  // A verifier config must never be used for a worker, dispatch or issue
+  // mutation. Its sole operation resolves one previously pinned criterion.
+  if (verifier !== undefined) {
+    const { workspaceId, projectId, teamId, actorId } = verifier ?? {};
+
+    for (const id of [workspaceId, projectId, teamId, actorId]) requireUuid(id);
+
+    if (integrationId !== 'kanbanger') {
+      throw new KanbangerError('InvalidRequest', 'A verifier requires an exact workspace, project, team and account');
+    }
+
+    return { async verifyAcceptance(record) {
+      if (!proof(record))
+        throw new KanbangerError('InvalidRequest', 'A passing observation, evidence link and verification key are required');
+      const { issueId, ruleId, verificationKey, reason, evidenceKind, evidenceUrl } = record;
+
+      requireUuid(issueId);
+      requireUuid(ruleId);
+      const url = URL.canParse(evidenceUrl) ? new URL(evidenceUrl) : null;
+
+      if (!url || url.protocol !== 'https:' || url.username || url.password)
+        throw new KanbangerError('InvalidRequest', 'A credential-free HTTPS evidence link is required');
+
+      const current = await request(`query BobAcceptance($id: String!) {
+        organization { id } viewer { id }
+        issue(id: $id) { id project { id } team { id } }
+        issueCompletionRules(id: $id)
+      }`, { id: issueId });
+
+      if (current.organization?.id !== workspaceId || current.viewer?.id !== actorId || current.issue?.id !== issueId ||
+          current.issue.project?.id !== projectId || current.issue.team?.id !== teamId)
+        throw new KanbangerError('Forbidden', 'Verifier or issue outside the configured scope', { status: 403 });
+
+      const findRule = rows => Array.isArray(rows) && rows.find(row => row?.issueId === issueId &&
+        row.id === ruleId && row.verificationKey === verificationKey && row.phase === 'closing' &&
+        row.event === 'acceptance.verified' && row.source === 'manual' && !row.skippedAt && !row.skippable);
+
+      const rule = findRule(current.issueCompletionRules);
+
+      if (!rule || (rule.subject === 'operational-observation' && evidenceKind !== 'observation'))
+        throw new KanbangerError('VersionConflict', 'Stale or incompatible acceptance requirement', { status: 409 });
+      // Always replay the same proof. Kanbanger rechecks the verifier, policy,
+      // version and evidence atomically and can resume interrupted reconciliation.
+      const input = { resolution: 'passed', verificationKey, reason: reason.trim(), evidenceKind, evidenceUrl: url.href };
+
+      const response = await request(`mutation BobVerifyAcceptance($id: String!, $rule: String!, $input: JSON!) {
+        issueCompletionRuleResolve(id: $id, ruleId: $rule, input: $input)
+      }`, { id: issueId, rule: ruleId, input });
+
+      const recorded = findRule(response.issueCompletionRuleResolve);
+
+      if (!recorded?.satisfiedAt || recorded.approvedBy !== actorId || recorded.approvalNote !== input.reason ||
+          recorded.evidenceKind !== evidenceKind || recorded.evidenceUrl !== url.href)
+        throw new KanbangerError('KanbangerReadBackMismatch', 'Kanbanger did not confirm the submitted evidence');
+
+      return { issueId, ruleId, satisfiedAt: recorded.satisfiedAt };
+    } };
+  }
 
   const client = {
     integrationId,
@@ -143,12 +217,37 @@ export function kanbangerClient({ endpoint = defaultKanbangerEndpoint, token, in
         return data.issue ?? null;
       } catch (error) { if (error.code === 'IssueNotFound') return null; throw error; }
     },
-    /** BOB-99 DispatchIssue: the issue's description (agent instructions), or ''. */
-    async issueDescription(issueId) {
-      requireUuid(issueId);
-      const data = await request('query BobDispatchIssue($id: String!) { issue(id: $id) { id description } }', { id: issueId });
-      if (!data.issue) throw new KanbangerError('IssueNotFound', 'Kanbanger issue not found', { status: 404 });
-      return typeof data.issue.description === 'string' ? data.issue.description : '';
+    /** Never pass verification keys, previous evidence or reviewer identity to a runner. */
+    async dispatchBrief(node) {
+      requireUuid(node.id);
+
+      const data = await request(`query BobDispatchIssue($id: String!) {
+        issue(id: $id) { id description completionPolicy updatedAt team { id } project { id } }
+        issueCompletionRules(id: $id)
+      }`, { id: node.id });
+
+      const issue = data.issue;
+
+      if (!issue || issue.id !== node.id || issue.team?.id !== node.team?.id ||
+          issue.project?.id !== node.project?.id || issue.updatedAt !== node.updatedAt)
+        throw new KanbangerError('VersionConflict', 'The issue changed during dispatch', { status: 409 });
+
+      if (!Array.isArray(data.issueCompletionRules) || !data.issueCompletionRules.every(rule => rule?.issueId === issue.id))
+        throw new KanbangerError('KanbangerRejected', 'Invalid completion requirements');
+
+      const acceptance = data.issueCompletionRules.filter(rule => rule.source === 'manual' &&
+        rule.event === 'acceptance.verified' && rule.phase === 'closing' && !rule.skippedAt);
+
+      if (acceptance.length > 50 || acceptance.some(rule => !uuid.test(rule.id) || !criterionTitle(rule.title)))
+        throw new KanbangerError('KanbangerRejected', 'Acceptance requirements exceed the execution contract');
+      // Retain every criterion even when a previous implementation passed.
+      const acceptanceCriteria = acceptance.map(rule => `[${rule.id}] ${rule.title}`);
+
+      if (!acceptanceCriteria.length) acceptanceCriteria.push(issue.completionPolicy === 'delivery-only'
+        ? 'Report delivery evidence for the declared target. Kanbanger verifies delivery.'
+        : 'Acceptance review outstanding. Identify measurable outcomes with the planner before claiming success.');
+
+      return { description: issue.description?.trim() ?? '', acceptanceCriteria };
     },
     async issueComments(issueId) {
       requireUuid(issueId);

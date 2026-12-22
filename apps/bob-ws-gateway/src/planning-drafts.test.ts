@@ -45,6 +45,18 @@ describe("planning draft sync", () => {
     expect(planDraftSync([], tasks).dependencies).toEqual([]);
   });
 
+  it("keeps criteria through delivery and retries without changing committed work", () => {
+    const tasks = normalizePlanningTasks([{ title: "Search", acceptanceCriteria: ["A finds two rows", "B finds none"] }]);
+    const acceptanceCriteria = "A finds two rows\nB finds none";
+    expect(planDraftSync([], tasks).inserts[0]?.acceptanceCriteria).toBe(acceptanceCriteria);
+    const row = draft({ id: "open", title: "Search", status: "draft" });
+    expect(planDraftSync([row], tasks).updates[0]?.acceptanceCriteria).toBe(acceptanceCriteria);
+    expect(planDraftSync([{ ...row, acceptanceCriteria }], tasks).updates).toEqual([]);
+    expect(planDraftSync([{ ...row, status: "committed" }], tasks).updates).toEqual([]);
+    const malformed = normalizePlanningTasks([{ title: "Search", acceptanceCriteria: ["A", 1] }]);
+    expect(planDraftSync([{ ...row, acceptanceCriteria }], malformed).updates).toEqual([]);
+  });
+
   it("inserts new drafts and links them by title", () => {
     const tasks = normalizePlanningTasks({
       tasks: [

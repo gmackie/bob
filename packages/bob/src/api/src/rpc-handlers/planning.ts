@@ -89,6 +89,8 @@ export const makePlanningRpcHandlers = (ctx: HandlerContext) => ({
       title: string;
       description?: string;
       kind?: string;
+      completionPolicy?: "implementation" | "production" | "publication" | "operational";
+      acceptanceCriteria?: readonly string[];
       status?: string;
       priority?: string;
       assigneeId?: string;

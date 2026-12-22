@@ -293,6 +293,7 @@ export async function completeTaskRun(input: CompleteTaskRunInput) {
 
   await provider.completeTask(context.issueId, context.taskRunId, {
     outcome: "success",
+    markIssueDone: false,
     summary: input.summary,
   });
 

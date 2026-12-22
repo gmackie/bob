@@ -147,13 +147,14 @@ describe("planningWriteService (provider delegation)", () => {
       userId: "user-123",
       sessionId: "session-123",
       summary: "All done",
+      markIssueDone: true,
       prUrl: "https://github.com/org/repo/pull/42",
     });
 
     expect(mockProvider.completeTask).toHaveBeenCalledWith(
       "issue-123",
       "run-123",
-      { outcome: "success", summary: "All done" },
+      { outcome: "success", summary: "All done", markIssueDone: false },
     );
     expect(mockProvider.attachArtifact).toHaveBeenCalledWith(
       "issue-123",

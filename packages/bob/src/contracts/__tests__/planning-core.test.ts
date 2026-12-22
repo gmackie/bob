@@ -28,3 +28,11 @@ it("preserves the canonical work item identity in the create response", () => {
   const result = { id: "provider-id", workItemId: "local-id", identifier: "TASK-1", title: "Work", status: "backlog", priority: "no_priority" };
   expect(Schema.decodeUnknownSync(PlanningCreateTaskRpc.successSchema)(result)).toEqual(result);
 });
+
+it("carries measurable criteria to intake without granting a delivery-only exception", () => {
+  const create = Schema.decodeUnknownSync(PlanningCreateTaskRpc.payloadSchema);
+  const task = { projectId: "p", title: "Run the journey", completionPolicy: "production", acceptanceCriteria: ["The first sync imports all five rows"] };
+
+  expect(create(task)).toEqual(task);
+  expect(() => create({ ...task, completionPolicy: "delivery-only" })).toThrow();
+});

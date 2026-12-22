@@ -42,6 +42,7 @@ export const PlanDraftRecordSchema = Schema.Struct({
   projectId: Schema.String,
   title: Schema.String,
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  acceptanceCriteria: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.String,
   priority: Schema.String,
   sortOrder: Schema.Number,
