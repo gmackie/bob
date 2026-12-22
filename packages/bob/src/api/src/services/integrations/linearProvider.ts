@@ -84,6 +84,10 @@ export class LinearPlanningProvider implements PlanningProvider {
   async createTask(input: CreateTaskInput): Promise<ProviderTask> {
     try {
       const payload: Parameters<LinearClient["createIssue"]>[0] = {
+        // The SDK sends input as a GraphQL variable. Keep these Kanbanger
+        // extensions in the same mutation so a receipt cannot beat intake.
+        ...(this.kanbanger && input.acceptanceCriteria && { acceptanceCriteria: input.acceptanceCriteria }),
+        ...(this.kanbanger && input.completionPolicy && { completionPolicy: input.completionPolicy }),
         teamId: this.teamId,
         title: input.title,
         description: input.description ?? undefined,
@@ -265,15 +269,20 @@ export class LinearPlanningProvider implements PlanningProvider {
 
   async completeTask(externalId: string, taskRunId: string, outcome: CompletionPayload): Promise<void> {
     await this.lifecycleWithFallback(externalId, taskRunId, "completeTask", async () => {
-      // Kanbanger: completion follows its gates and the merge, never a forced
-      // `completed` state from Bob.
+      // Kanbanger owns acceptance. Even old callers that omit markIssueDone
+      // can report a successful run without changing the issue state.
       if (outcome.outcome === "success" && !this.kanbanger) {
         const stateId = await this.resolveLinearState("completed");
         if (stateId) {
           await this.client.updateIssue(externalId, { stateId });
         }
       }
-      const prefix = outcome.outcome === "success" ? "Completed" : outcome.outcome === "failure" ? "Failed" : "Cancelled";
+
+      const prefix = {
+        success: this.kanbanger ? "Implementation run completed" : "Completed",
+        failure: "Failed",
+        cancelled: "Cancelled",
+      }[outcome.outcome];
       await this.postComment(externalId, taskRunId, prefix, outcome.summary);
     });
   }

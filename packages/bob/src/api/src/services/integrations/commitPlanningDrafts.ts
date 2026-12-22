@@ -71,7 +71,12 @@ export async function commitOpenPlanningDrafts(
           project.workspaceId,
           session.userId,
         );
+
+        // A draft stores one outcome per line. Only this field supplies rules,
+        // never prose from a task description or a checked Markdown box.
+        const criteria = draft.acceptanceCriteria?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
         const created = await provider.createTask({
+          ...(criteria?.length && { acceptanceCriteria: criteria }),
           title: draft.title,
           description: draft.description ?? null,
           providerProjectId: project.linearProjectId ?? project.id,

@@ -15,6 +15,22 @@ Bob uses the workspace integration account for changes and discussion. It expose
 3. Use **Edit details** to choose an editorial owner and stage. **Edit content** creates a revision. **Discussion** anchors comments to that revision. Restoring an older version adds a new revision.
 4. Use **Links** to reference another document or an imported issue. To prepare a managed run, create an Intent in the issue’s project, fill in the JSON instructions and acceptance criteria, then use its document ID, current revision and SHA-256 digest in the reviewed grant below. Saving, linking and changing a stage never approve or dispatch an agent.
 
+### From plan to Path to done
+
+Give each `bob-plan` task a separate, measurable outcome per entry in
+`acceptanceCriteria` (up to 20 entries of 1–200 characters). For example,
+
+```bob-plan
+{"tasks":[{"title":"Save a station filter","acceptanceCriteria":["An iOS user sees the same filter after relaunch.","An Android user sees the same filter after relaunch."]}]}
+```
+
+Bob saves one outcome per draft line and sends the list in the Kanbanger issue
+creation request. Missing criteria leave an acceptance review outstanding.
+The planning API can declare implementation, production, publication or
+operational work. Only an authorized Kanbanger operator can deliberately opt
+into delivery-only work. Check the issue's Path to done against the approved
+intent before dispatch. An intent document alone never satisfies a rule.
+
 ## Authority and limits
 
 - The current decision source is a reviewed, operator-owned grant in the worker context. Its approval references are audit identifiers. There is no live OpenApproval lookup. The authenticated Bob actor is recorded. Only enable the command channel for a principal whose users may dispatch the reviewed work.
@@ -27,7 +43,11 @@ Bob uses the workspace integration account for changes and discussion. It expose
 
 [Bob Intent Turn](../../../.agents/skills/bob-intent-turn/SKILL.md) guides implementation against the reviewed criteria. [Bob Delivery Monitor](../../../.agents/skills/bob-monitor-delivery/SKILL.md) follows one published candidate. Both live in the repository's agent skill directory. For another execution repository, provision both trusted directories together in the agent's skill search path to enable the full references.
 
-New managed work includes a JSON line with the approved document ID, revision and criterion IDs in acceptance text order. It also includes portable guidance for environments without the skills. Bob binds this guidance in the work digest and checks it again at submission. Unversioned queued requests retain their original digest. If the 16,000-character instruction limit leaves too little room, Bob shortens the guide first and ultimately preserves the approved instructions alone. The coordinator manifest retains the IDs. Legacy dispatch is unchanged.
+New managed work includes a JSON line with the approved document ID, revision and criterion IDs in acceptance text order. It also includes portable guidance for environments without the skills. Bob binds this guidance in the work digest and checks it again at submission. Unversioned and version 1 queued requests retain their original digest. If the 16,000-character instruction limit leaves too little room, Bob shortens the guide first and ultimately preserves the approved instructions alone. The coordinator manifest retains the IDs. Legacy dispatch reads the current issue's acceptance rule IDs and titles and leaves verification keys and evidence out of the runner prompt.
+
+Finish implementation with `markIssueDone: false`. Hand the candidate revision,
+observations and outstanding checks to an [independent verifier](README.md#independent-acceptance).
+Kanbanger reconciles completion after each applicable requirement has evidence.
 
 For every criterion record the observed result, source identity, relevant test or visual artifact and any unresolved checks. Use temporary probes for one-off validation. Keep regression tests in normal discovery. For UI changes inspect actual screenshots and review video of interaction or motion. A file-only Pi turn leaves execution and visual proof to a capable host. These are instructions for agents. They do not add acceptance authority or turn an execution receipt into a review decision.
 

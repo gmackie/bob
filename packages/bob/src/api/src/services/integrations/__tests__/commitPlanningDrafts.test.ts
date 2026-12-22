@@ -89,6 +89,7 @@ describe("commitOpenPlanningDrafts", () => {
           projectId: "project-1",
           title: "Add the panel",
           description: "Show the tasks.",
+          acceptanceCriteria: "A finds two rows\nB finds none",
           priority: "high",
           planningTaskId: null,
           planningTaskIdentifier: null,
@@ -102,6 +103,7 @@ describe("commitOpenPlanningDrafts", () => {
       title: "Add the panel",
       description: "Show the tasks.",
       providerProjectId: "kanban-project",
+      acceptanceCriteria: ["A finds two rows", "B finds none"],
       priority: "high",
     });
     expect(inserts).toEqual([

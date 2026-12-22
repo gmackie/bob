@@ -250,3 +250,127 @@ test('reads the current intent revision in the authorized workspace and project 
   meta.headRevisionId = 'r'; meta.location.projectId = 'other';
   await assert.rejects(client.readIntent('w', grant), code('VersionConflict'));
 });
+
+const ruleId = '77777777-7777-4777-8777-777777777777';
+const verifier = { teamId, projectId, workspaceId: '88888888-8888-4888-8888-888888888888', actorId: '99999999-9999-4999-8999-999999999999' };
+
+const observation = {
+  issueId: issueUuid, ruleId, verificationKey: ruleId + ':3', reason: 'No dropped tasks for seven days',
+  evidenceKind: 'observation', evidenceUrl: 'https://reports.example/runs/42', result: 'passed',
+};
+
+const acceptanceRule = {
+  id: ruleId, issueId: issueUuid, title: 'All tasks arrive for seven consecutive days', source: 'manual',
+  event: 'acceptance.verified', subject: 'operational-observation', verificationKey: observation.verificationKey,
+  phase: 'closing', skippable: false, skippedAt: null, satisfiedAt: null,
+};
+
+const planned = {
+  id: issueUuid, team: { id: teamId }, project: { id: projectId }, updatedAt: '2026-12-20T15:20:01Z',
+  description: 'Release the change.', completionPolicy: 'operational',
+};
+
+test('dispatch uses every acceptance rule, never exposes verification keys and distinguishes ambiguous work', async () => {
+  const data = {
+    issue: planned,
+    issueCompletionRules: [
+      { ...acceptanceRule, approvedBy: verifier.actorId, evidenceUrl: observation.evidenceUrl },
+      { ...acceptanceRule, id: otherProjectId, title: 'Five records arrive on Android', satisfiedAt: planned.updatedAt },
+      { issueId: issueUuid, source: 'forgegraph', event: 'production.healthy', title: 'Delivered' },
+    ],
+  };
+
+  const client = kanbangerClient({ token: 'worker-token', integrationId: 'kanbanger', fetch: async () => Response.json({ data }) });
+
+  assert.equal(client.verifyAcceptance, undefined);
+  assert.deepEqual(await client.dispatchBrief(planned), {
+    description: planned.description,
+    acceptanceCriteria: ['[' + ruleId + '] ' + acceptanceRule.title, '[' + otherProjectId + '] Five records arrive on Android'],
+  });
+  data.issueCompletionRules = [];
+  assert.match((await client.dispatchBrief(planned)).acceptanceCriteria[0], /review outstanding/);
+  data.issue = { ...planned, completionPolicy: 'delivery-only' };
+  assert.match((await client.dispatchBrief(planned)).acceptanceCriteria[0], /verifies delivery/);
+  data.issue = { ...planned, updatedAt: '2026-12-20T15:20:02Z' };
+
+  await assert.rejects(client.dispatchBrief(planned), code('VersionConflict'));
+});
+
+function verificationFixture() {
+  const mutations = [];
+
+  const data = {
+    organization: { id: verifier.workspaceId }, viewer: { id: verifier.actorId },
+    issue: planned, issueCompletionRules: [acceptanceRule],
+  };
+
+  const recorded = {
+    ...acceptanceRule, approvedBy: verifier.actorId, approvalNote: observation.reason, satisfiedAt: planned.updatedAt,
+    evidenceKind: observation.evidenceKind, evidenceUrl: observation.evidenceUrl,
+  };
+
+  const client = kanbangerClient({
+    token: 'verifier-token', integrationId: 'kanbanger', verifier,
+    async fetch(_url, init) {
+      const { query, variables } = JSON.parse(init.body);
+
+      assert.equal(init.headers.Authorization, 'verifier-token');
+      assert.equal(variables.id, issueUuid);
+
+      if (query.includes('issueCompletionRules(')) return Response.json({ data });
+
+      assert.match(query, /issueCompletionRuleResolve\(/);
+      assert(!query.includes(observation.reason));
+      mutations.push(variables);
+
+      return Response.json({ data: { issueCompletionRuleResolve: [recorded] } });
+    },
+  });
+
+  return { client, data, recorded, mutations };
+}
+
+test('independent verifier records one observed criterion with a stable pin across retries', async () => {
+  const { client, data, recorded, mutations } = verificationFixture();
+
+  assert.equal(client.updateIssueState, undefined);
+  const first = await client.verifyAcceptance(observation);
+
+  assert.deepEqual(first, { issueId: issueUuid, ruleId, satisfiedAt: planned.updatedAt });
+  data.issueCompletionRules = [recorded];
+  assert.deepEqual(await client.verifyAcceptance(observation), first);
+
+  const payload = {
+    id: issueUuid, rule: ruleId,
+    input: { resolution: 'passed', reason: observation.reason, evidenceKind: 'observation', evidenceUrl: observation.evidenceUrl, verificationKey: observation.verificationKey },
+  };
+
+  assert.deepEqual(mutations, [payload, payload]);
+  recorded.evidenceUrl = 'https://reports.example/other';
+  await assert.rejects(client.verifyAcceptance(observation), code('KanbangerReadBackMismatch'));
+});
+
+test('failed, stale, foreign or ambiguous observations stay pending', async () => {
+  const { client, data, mutations } = verificationFixture();
+  const submit = patch => client.verifyAcceptance({ ...observation, ...patch });
+
+  for (const patch of [{ result: 'failed' }, { reason: ' ' }, { evidenceUrl: 'http://reports.example/42' },
+    { evidenceUrl: 'https://user@reports.example/42' }, { verificationKey: undefined }, { markIssueDone: true }]) {
+    await assert.rejects(submit(patch), code('InvalidRequest'));
+  }
+
+  await assert.rejects(submit({ verificationKey: ruleId + ':2' }), code('VersionConflict'));
+  await assert.rejects(submit({ evidenceKind: 'device' }), code('VersionConflict'));
+  data.issueCompletionRules = [{ ...acceptanceRule, source: 'forgegraph' }];
+  await assert.rejects(submit({}), code('VersionConflict'));
+  data.issueCompletionRules = [acceptanceRule];
+  data.issue = { ...planned, project: { id: otherProjectId } };
+  await assert.rejects(submit({}), code('Forbidden'));
+  data.issue = planned;
+  data.viewer = { id: teamId };
+  await assert.rejects(submit({}), code('Forbidden'));
+  data.viewer = { id: verifier.actorId };
+  data.organization = { id: otherProjectId };
+  await assert.rejects(submit({}), code('Forbidden'));
+  assert.deepEqual(mutations, []);
+});

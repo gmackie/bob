@@ -12,9 +12,11 @@ export const PLANNING_DRAFT_INSTRUCTION = [
   "Analyze the codebase and write a plan.",
   "When the tasks are ready, end your reply with one fenced block tagged bob-plan. Bob creates a task from each entry in that block.",
   "```bob-plan",
-  '{"tasks":[{"title":"Name the real task","description":"What done looks like","kind":"task","priority":"medium","dependsOn":[]}]}',
+  '{"tasks":[{"title":"Name the real task","description":"What to implement","acceptanceCriteria":["An offline search returns exactly the matching saved rows."],"kind":"task","priority":"medium","dependsOn":[]}]}',
   "```",
   "kind is task, issue, or epic. priority is no_priority, low, medium, high, or urgent.",
+  "List independent, measurable outcomes in acceptanceCriteria, one per entry (up to 20, each 1–200 characters). Specify the device, live journey, or observation period when relevant.",
+  "Leave unclear outcomes for acceptance review. Never pre-approve a requirement or infer acceptance from a merge or deployment.",
   "dependsOn lists titles of other tasks in the same block.",
   "Keep each task small enough for one coding session.",
   "Write the analysis in prose before the block. Do not copy the example title into the block.",
@@ -32,6 +34,7 @@ export type PlanningDraftPriority = (typeof PRIORITIES)[number];
 export interface ExtractedPlanningTask {
   title: string;
   description: string | null;
+  acceptanceCriteria?: string[];
   kind: PlanningDraftKind;
   priority: PlanningDraftPriority;
   dependsOn: string[];
@@ -66,9 +69,8 @@ function normalizePriority(value: unknown): PlanningDraftPriority {
 
 function normalizeDescription(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text) return null;
-  return text.length > MAX_DESCRIPTION ? text.slice(0, MAX_DESCRIPTION) : text;
+
+  return value.trim() || null;
 }
 
 function dependencyTitles(value: unknown): string[] {
@@ -96,9 +98,20 @@ export function normalizePlanningTaskList(value: unknown): ExtractedPlanningTask
     const title = task.title.trim().replace(/\s+/g, " ").slice(0, MAX_TITLE);
     const key = titleKey(title);
     if (!key || key === titleKey(PLANNING_DRAFT_EXAMPLE_TITLE)) continue;
+    // Forward only a complete, bounded list. A malformed entry leaves the
+    // issue for acceptance review instead of silently shrinking its scope.
+    const rawCriteria = task.acceptanceCriteria;
+
+    const criteria = Array.isArray(rawCriteria) && rawCriteria.length <= 20
+      ? rawCriteria.map((entry) => normalizeDescription(entry)?.replace(/\s+/g, " "))
+      : [];
+
+    const valid = criteria.length > 0 && criteria.every((entry): entry is string =>
+      entry !== undefined && entry.length <= 200);
     byKey.set(key, {
+      ...(valid && { acceptanceCriteria: criteria }),
       title,
-      description: normalizeDescription(task.description),
+      description: normalizeDescription(task.description)?.slice(0, MAX_DESCRIPTION) ?? null,
       kind: normalizeKind(task.kind),
       priority: normalizePriority(task.priority),
       dependsOn: dependencyTitles(task.dependsOn ?? task.dependencies),

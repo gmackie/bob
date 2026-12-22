@@ -413,6 +413,8 @@ export async function planningCreateTask(
     title: string;
     description?: string;
     kind?: string;
+    completionPolicy?: "implementation" | "production" | "publication" | "operational";
+    acceptanceCriteria?: readonly string[];
     status?: string;
     priority?: string;
     assigneeId?: string;
@@ -430,6 +432,8 @@ export async function planningCreateTask(
   const result = await provider.createTask({
     title: input.title,
     description: input.description ?? null,
+    completionPolicy: input.completionPolicy,
+    acceptanceCriteria: input.acceptanceCriteria,
     providerProjectId: project.linearProjectId ?? project.id,
     priority: input.priority,
     assigneeId: input.assigneeId,

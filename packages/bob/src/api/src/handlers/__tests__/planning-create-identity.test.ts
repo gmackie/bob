@@ -73,13 +73,22 @@ describe("created task identity", () => {
   });
   it("persists a local mirror before returning a remote task so planning can link immediately", async () => {
     const { ctx, values } = fixture("linear");
+    const acceptanceCriteria = ["iOS restores the filter", "Android restores the filter"];
+
     expect(
       await planningCreateTask(ctx, {
         projectId: "project",
         title: "New work",
         status: "backlog",
+        completionPolicy: "production",
+        acceptanceCriteria,
       }),
     ).toMatchObject({ id: "provider-id", workItemId: "local-id" });
+    expect(createTask).toHaveBeenLastCalledWith(expect.objectContaining({
+      providerProjectId: "remote-project",
+      completionPolicy: "production",
+      acceptanceCriteria,
+    }));
     expect(values).toHaveBeenCalledWith(
       expect.objectContaining({
         externalId: "provider-id",

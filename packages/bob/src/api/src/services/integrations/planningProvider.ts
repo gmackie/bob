@@ -23,6 +23,8 @@ export interface CreateTaskInput {
   title: string;
   description: string | null;
   providerProjectId: string;
+  acceptanceCriteria?: readonly string[];
+  completionPolicy?: "implementation" | "production" | "publication" | "operational";
   priority?: string;
   assigneeId?: string;
   labels?: string[];
@@ -71,6 +73,7 @@ export interface ArtifactPayload {
 }
 
 export interface CompletionPayload {
+  markIssueDone?: false;
   outcome: "success" | "failure" | "cancelled";
   summary: string;
 }

@@ -35,7 +35,7 @@ export function buildSmolAgentTaskExecutionProfile(
     "- Use mark_blocked if you cannot continue.",
     "- Use create_pr when implementation is ready for review.",
     "- Use submit_for_review after creating a PR.",
-    "- Use complete_task when the task is done.",
+    "- Finish the implementation run with complete_task and markIssueDone: false. Report evidence and gaps per criterion for independent verification. Leave acceptance to Kanbanger.",
   ]
     .filter(Boolean)
     .join("\n");

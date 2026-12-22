@@ -18,6 +18,7 @@ export interface PlannedTask {
   key: string;
   title: string;
   description: string | null;
+  acceptanceCriteria?: string;
   kind: PlanningDraftKind;
   priority: PlanningDraftPriority;
   sortOrder: number;
@@ -25,6 +26,7 @@ export interface PlannedTask {
 }
 
 export interface ExistingPlanDraft {
+  acceptanceCriteria?: string | null;
   id: string;
   title: string;
   description: string | null;
@@ -37,6 +39,7 @@ export interface ExistingPlanDraft {
 export interface PlanDraftSyncPlan {
   inserts: PlannedTask[];
   updates: Array<{
+    acceptanceCriteria?: string;
     id: string;
     description: string | null;
     kind: PlanningDraftKind;
@@ -73,9 +76,8 @@ function normalizePriority(value: unknown): PlanningDraftPriority {
 
 function normalizeDescription(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text) return null;
-  return text.length > MAX_DESCRIPTION ? text.slice(0, MAX_DESCRIPTION) : text;
+
+  return value.trim() || null;
 }
 
 export function normalizePlanningTasks(payload: unknown): PlannedTask[] {
@@ -97,10 +99,22 @@ export function normalizePlanningTasks(payload: unknown): PlannedTask[] {
           .map((entry) => planningDraftTitleKey(entry))
           .filter(Boolean)
       : [];
+
+    // This event also arrives from older runners. Missing criteria must
+    // leave a planner's existing draft intact, even if its title is replayed.
+    const rawCriteria = task.acceptanceCriteria;
+
+    const criteria = Array.isArray(rawCriteria) && rawCriteria.length <= 20
+      ? rawCriteria.map((entry) => normalizeDescription(entry)?.replace(/\s+/g, " "))
+      : [];
+
+    const valid = criteria.length > 0 && criteria.every((entry): entry is string =>
+      entry !== undefined && entry.length <= 200);
     byKey.set(key, {
+      ...(valid && { acceptanceCriteria: criteria.join("\n") }),
       key,
       title,
-      description: normalizeDescription(task.description),
+      description: normalizeDescription(task.description)?.slice(0, MAX_DESCRIPTION) ?? null,
       kind: normalizeKind(task.kind),
       priority: normalizePriority(task.priority),
       sortOrder: index,
@@ -151,12 +165,14 @@ export function planDraftSync(
       targetKeys.add(task.key);
       if (
         (draft.description ?? null) !== task.description ||
+        (task.acceptanceCriteria !== undefined && draft.acceptanceCriteria !== task.acceptanceCriteria) ||
         draft.kind !== task.kind ||
         draft.priority !== task.priority ||
         draft.sortOrder !== task.sortOrder
       ) {
         updates.push({
           id: draft.id,
+          ...(task.acceptanceCriteria !== undefined && { acceptanceCriteria: task.acceptanceCriteria }),
           description: task.description,
           kind: task.kind,
           priority: task.priority,
