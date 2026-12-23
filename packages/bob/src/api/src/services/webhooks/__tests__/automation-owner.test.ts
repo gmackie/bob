@@ -37,7 +37,8 @@ vi.mock("../processWebhook", () => ({
   markDeliveryProcessed: calls.processed,
   markDeliveryFailed: vi.fn(),
 }));
-vi.mock("../../linear/ensureLinearProject", () => ({
+vi.mock("../../linear/ensureLinearProject", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   ensureLinearProject: async () => ({
     project: { id: "project", key: "BOB", workspaceId: "workspace", automationSettings: { autoDispatch: true } },
   }),

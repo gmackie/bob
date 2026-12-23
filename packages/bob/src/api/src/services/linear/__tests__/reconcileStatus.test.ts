@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { reconcileImportedStatus } from "../reconcileStatus";
+import { reconcileImportedStatus, statusForTrackerChange } from "../reconcileStatus";
 
 /**
  * Kanbanger/Linear owns the queue; Bob mirrors it. The sync used to be
@@ -56,5 +56,23 @@ describe("reconcileImportedStatus", () => {
   it("ignores unknown tracker state types", () => {
     expect(reconcileImportedStatus("todo", "triage")).toBeNull();
     expect(reconcileImportedStatus("backlog", "")).toBeNull();
+  });
+});
+
+describe("statusForTrackerChange", () => {
+  it("never puts an item in progress because the tracker says started", () => {
+    for (const held of ["in_progress", "in_review"]) {
+      expect(statusForTrackerChange(held, "started")).toBeNull();
+    }
+    for (const queued of ["backlog", "todo", "ready", "done"]) {
+      expect(statusForTrackerChange(queued, "started")).toBe("backlog");
+    }
+  });
+
+  it("follows every other tracker change", () => {
+    expect(statusForTrackerChange("in_progress", "completed")).toBe("done");
+    expect(statusForTrackerChange("in_review", "canceled")).toBe("cancelled");
+    expect(statusForTrackerChange("backlog", "unstarted")).toBe("todo");
+    expect(statusForTrackerChange("todo", "backlog")).toBe("backlog");
   });
 });
