@@ -73,3 +73,24 @@ it.each(["paused", "coordinator", undefined, "legacy"])(
     expect(calls.execute).toHaveBeenCalledTimes(owner === "legacy" ? 1 : 0);
   },
 );
+
+it.each(["create", "update"])(
+  "tracks an unseen issue someone else started as backlog, without running it (%s)",
+  async (action) => {
+    // Everything that would let the webhook start an agent is on.
+    vi.stubEnv("BOB_AUTOMATION_OWNER", "legacy");
+    await processLinearWebhook("Issue", {
+      action, type: "Issue", updatedFrom: { stateId: "todo" },
+      data: {
+        id: "issue", identifier: "BOB-168", team: { id: "team" },
+        state: { type: "started" }, title: "Test", labels: [],
+      },
+    }, "delivery");
+    expect(calls.tracked).toHaveBeenCalledWith(
+      expect.objectContaining({ externalId: "issue", status: "backlog" }),
+    );
+    expect(calls.queued).not.toHaveBeenCalled();
+    expect(calls.execute).not.toHaveBeenCalled();
+    expect(calls.processed).toHaveBeenCalledWith("delivery");
+  },
+);
