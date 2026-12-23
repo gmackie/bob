@@ -1,3 +1,5 @@
+import { mapLinearStatusToBob } from "./ensureLinearProject.js";
+
 /**
  * Status reconciliation for work items imported from Linear/Kanbanger.
  *
@@ -45,4 +47,16 @@ export function reconcileImportedStatus(
       // "started", "triage", unknown: never claim or demote on the tracker's behalf.
       return null;
   }
+}
+
+/**
+ * Status for an open issue the sync has never seen before.
+ *
+ * A tracker "started" issue is someone else's work: Bob has no run for it, so
+ * importing it as in_progress makes an orphaned claim. The orphan sweep would
+ * then move it to todo, push that to the tracker card, and auto-drain would
+ * start an agent on it. Backlog is the human gate, so it waits there.
+ */
+export function importedStatus(linearStateType: string): string {
+  return linearStateType === "started" ? "backlog" : mapLinearStatusToBob(linearStateType);
 }

@@ -19,21 +19,22 @@ import { LinearClient } from "@linear/sdk";
 import {
   ensureLinearProject,
   isOpenLinearState,
-  mapLinearStatusToBob,
 } from "../services/linear/ensureLinearProject.js";
 import { agentOverrideFromLabels } from "../services/linear/agentLabel.js";
 import { queueOrderForPriority } from "../services/linear/priority.js";
-import { reconcileImportedStatus } from "../services/linear/reconcileStatus.js";
+import { importedStatus, reconcileImportedStatus } from "../services/linear/reconcileStatus.js";
+import type { TrackerIssue } from "../services/linear/trackerSnapshot.js";
+import {
+  readTrackerComments,
+  readTrackerIssues,
+  readTrackerProjects,
+} from "../services/linear/trackerSnapshot.js";
 import {
   applyChangesRequested,
   findChangesRequestComment,
 } from "../services/tracker/changesRequested.js";
 
 import type { HandlerContext } from "./context.js";
-
-/** Max Linear projects / issues-per-project pulled in a single sync pass. */
-const PROJECT_PAGE = 100;
-const ISSUE_PAGE = 100;
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -168,9 +169,49 @@ export async function connectLinearProject(
   return { projectId: input.projectId, linearProjectId, planningProvider: "linear" as const };
 }
 
+/** Bob rows looked up / inserted per statement. */
+const DB_BATCH = 200;
+
 /**
- * Create a Bob project for every Linear project in the workspace's team, and
- * import each project's existing open issues as work items.
+ * Give up well before Cloudflare's 15-minute cron limit. A killed invocation
+ * runs no `catch`, so without this the integration keeps showing whatever
+ * result an older pass left behind.
+ */
+const SYNC_BUDGET_MS = 10 * 60 * 1000;
+
+const EXISTING_COLUMNS = {
+  id: workItems.id,
+  externalId: workItems.externalId,
+  status: workItems.status,
+  agentTypeOverride: workItems.agentTypeOverride,
+  sourceMetadata: workItems.sourceMetadata,
+  queueSortOrder: workItems.queueSortOrder,
+};
+
+async function loadExistingItems(db: Db, issues: TrackerIssue[]) {
+  // Match BOTH external-id formats. Older rows were keyed by the Linear
+  // identifier ("GMA-5"); this importer keys by the issue UUID. Checking only
+  // the UUID never matches an identifier-keyed row, so every such issue was
+  // re-imported and re-worked, producing duplicate PRs (the "GMA-64" /
+  // "458f83a2-…" twins).
+  const keys = [...new Set(issues.flatMap((i) => [i.id, i.identifier]).filter(Boolean))];
+  const load = (batch: string[]) =>
+    db
+      .select(EXISTING_COLUMNS)
+      .from(workItems)
+      .where(and(inArray(workItems.externalId, batch), eq(workItems.externalProvider, "linear")));
+  const byKey = new Map<string, Awaited<ReturnType<typeof load>>[number]>();
+  for (let i = 0; i < keys.length; i += DB_BATCH) {
+    for (const row of await load(keys.slice(i, i + DB_BATCH))) {
+      if (row.externalId) byKey.set(row.externalId, row);
+    }
+  }
+  return byKey;
+}
+
+/**
+ * Create a Bob project for every Linear project in the workspace, and import
+ * each project's existing open issues as work items.
  *
  * Idempotent: re-running only creates what's missing (matched on
  * linearProjectId / externalId). Synced projects default to autoDispatch=false
@@ -179,9 +220,22 @@ export async function connectLinearProject(
 export async function syncLinearProjects(
   ctx: HandlerContext,
   input: { workspaceId: string; importIssues?: boolean },
+  opts: { budgetMs?: number } = {},
 ) {
   await assertWorkspaceAccess(ctx.db, ctx.userId, input.workspaceId);
   const client = await getLinearClient(ctx.db, input.workspaceId);
+  const tracker = client.client;
+
+  const budgetMs = opts.budgetMs ?? SYNC_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
+  let stage = "reading projects";
+  const checkpoint = () => {
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `tracker sync stopped after ${Math.round(budgetMs / 1000)}s while ${stage}`,
+      );
+    }
+  };
 
   // Owner used as the work-item owner for imported issues.
   const owner = await ctx.db.query.workspaceMembers.findFirst({
@@ -199,139 +253,71 @@ export async function syncLinearProjects(
   let projectsExisting = 0;
   let issuesImported = 0;
   let issuesUpdated = 0;
-  let issuesTruncated = false;
+  let failures = 0;
 
-  // One label lookup per pass: issues carry labelIds, and an `agent:<name>`
-  // label pins the agent auto-drain uses for that card (see agentLabel.ts).
-  const labelNameById = new Map<string, string>();
-  try {
-    const labels = await client.issueLabels({ first: 250 });
-    for (const l of labels.nodes) labelNameById.set(l.id, l.name);
-  } catch (err) {
-    console.warn("[linear-sync] label lookup failed; agent overrides skipped this pass:", err);
-  }
-  const overrideFor = (issue: { labelIds?: string[] }) =>
-    agentOverrideFromLabels((issue.labelIds ?? []).map((id) => labelNameById.get(id) ?? ""));
-
-  const projectResult = await client.projects({ first: PROJECT_PAGE });
-  const linearProjects = projectResult.nodes;
-  const projectsTruncated = projectResult.pageInfo.hasNextPage;
-
-  for (const lp of linearProjects) {
-    const { project, created } = await ensureLinearProject(ctx.db, {
-      workspaceId: input.workspaceId,
-      linearProjectId: lp.id,
-      name: lp.name,
-      autoDispatch: false,
-    });
-    if (created) projectsCreated++;
-    else projectsExisting++;
-
-    if (!importIssues) continue;
-
+  const projectIdByTrackerId = new Map<string, string>();
+  for (const lp of await readTrackerProjects(tracker, { checkpoint })) {
+    checkpoint();
     try {
-      const issuesConn = await lp.issues({ first: ISSUE_PAGE });
-      if (issuesConn.pageInfo.hasNextPage) issuesTruncated = true;
+      const { project, created } = await ensureLinearProject(ctx.db, {
+        workspaceId: input.workspaceId,
+        linearProjectId: lp.id,
+        name: lp.name,
+        autoDispatch: false,
+      });
+      projectIdByTrackerId.set(lp.id, project.id);
+      if (created) projectsCreated++;
+      else projectsExisting++;
+    } catch (err) {
+      failures++;
+      console.error(`[linear-sync] Failed to sync project ${lp.name}:`, err);
+    }
+  }
 
-      for (const issue of issuesConn.nodes) {
-        if (issue.title === PINNED_TITLE || issue.description?.includes(REPORT_MARKER)) continue;
-        const state = await issue.state;
-        const stateType = state?.type ?? "backlog";
+  if (importIssues) {
+    // One label lookup per pass: issues carry labelIds, and an `agent:<name>`
+    // label pins the agent auto-drain uses for that card (see agentLabel.ts).
+    // null = lookup failed: leave overrides alone, rather than reading every
+    // card as unlabelled and clearing them.
+    let labelNameById: Map<string, string> | null = null;
+    try {
+      const labels = await client.issueLabels({ first: 250 });
+      labelNameById = new Map(labels.nodes.map((l) => [l.id, l.name]));
+    } catch (err) {
+      console.warn("[linear-sync] label lookup failed; agent overrides skipped this pass:", err);
+    }
 
-        // Match BOTH external-id formats. Older rows were keyed by the Linear
-        // identifier ("GMA-5"); this importer keys by the issue UUID. Checking
-        // only the UUID never matches an identifier-keyed row, so every such
-        // issue was re-imported and re-worked, producing duplicate PRs (the
-        // "GMA-64" / "458f83a2-…" twins).
-        const existing = await ctx.db.query.workItems.findFirst({
-          where: and(
-            inArray(
-              workItems.externalId,
-              [issue.id, issue.identifier].filter(
-                (v): v is string => typeof v === "string" && v.length > 0,
-              ),
-            ),
-            eq(workItems.externalProvider, "linear"),
-          ),
-          columns: { id: true, status: true, agentTypeOverride: true, sourceMetadata: true, queueSortOrder: true },
-        });
-        const labelOverride = overrideFor(issue);
+    stage = "reading issues";
+    const issues = (await readTrackerIssues(tracker, { checkpoint })).filter(
+      (issue) =>
+        issue.project !== null &&
+        projectIdByTrackerId.has(issue.project.id) &&
+        issue.title !== PINNED_TITLE &&
+        !issue.description?.includes(REPORT_MARKER),
+    );
+    const existingByKey = await loadExistingItems(ctx.db, issues);
 
-        if (existing) {
-          // Already imported: mirror the tracker's queue/closure state so a
-          // card promoted Backlog→Todo (or closed) in Kanbanger reaches Bob.
-          // The sync was insert-only before this, which left the tracker full
-          // of Todo while Bob's dispatchable queue sat empty.
-          const patch: Partial<typeof workItems.$inferInsert> = {};
-          const next = reconcileImportedStatus(existing.status, stateType);
-          if (next) patch.status = next;
+    stage = "updating work items";
+    const inserts: (typeof workItems.$inferInsert)[] = [];
+    for (const issue of issues) {
+      checkpoint();
+      const stateType = issue.state?.type ?? "backlog";
+      const labelOverride = labelNameById
+        ? agentOverrideFromLabels((issue.labelIds ?? []).map((id) => labelNameById.get(id) ?? ""))
+        : null;
+      const existing = existingByKey.get(issue.id) ?? existingByKey.get(issue.identifier);
 
-          // Keep dispatch order in step with the tracker's priority so raising
-          // a card to Urgent actually moves it up Bob's queue.
-          const queueOrder = queueOrderForPriority(issue.priority);
-          if (existing.queueSortOrder !== queueOrder) patch.queueSortOrder = queueOrder;
-
-          // Keep the label-driven agent override in sync. Only overrides Bob
-          // set FROM a label are cleared when the label goes away — a manual
-          // override set in Bob's UI is left alone.
-          const meta = { ...existing.sourceMetadata } as Record<string, unknown>;
-          const fromLabel = meta.agentOverrideSource === "label";
-          if (labelOverride && existing.agentTypeOverride !== labelOverride) {
-            patch.agentTypeOverride = labelOverride;
-            patch.sourceMetadata = { ...meta, agentOverrideSource: "label" };
-          } else if (!labelOverride && fromLabel && existing.agentTypeOverride) {
-            patch.agentTypeOverride = null;
-            const { agentOverrideSource: _dropped, ...rest } = meta;
-            patch.sourceMetadata = rest;
-          }
-
-          if (Object.keys(patch).length) {
-            await ctx.db.update(workItems).set(patch).where(eq(workItems.id, existing.id));
-            issuesUpdated++;
-          }
-
-          // Backstop for a missed Comment webhook: Bob handed this over for
-          // review, but the tracker moved it back to a non-review "started"
-          // state — the reviewer requested changes. Find their note and resume.
-          if (
-            existing.status === "in_review" &&
-            stateType === "started" &&
-            !/review/i.test(state?.name ?? "")
-          ) {
-            try {
-              const comments = await issue.comments({ first: 25 });
-              const lastReady = (existing.sourceMetadata as Record<string, unknown> | null)
-                ?.lastReviewRequestAt;
-              const request = findChangesRequestComment(
-                comments.nodes.map((c) => ({ id: c.id, body: c.body, createdAt: c.createdAt })),
-                typeof lastReady === "string" ? lastReady : null,
-              );
-              if (request) {
-                const applied = await applyChangesRequested(ctx.db, {
-                  issueKeys: [issue.id, issue.identifier],
-                  commentId: request.id,
-                  body: request.body,
-                  source: "sync",
-                });
-                if (applied.applied) issuesUpdated++;
-              }
-            } catch (err) {
-              console.warn(`[linear-sync] change-request check failed for ${issue.identifier}:`, err);
-            }
-          }
-          continue;
-        }
-
-        if (!isOpenLinearState(stateType)) continue;
-
-        await ctx.db.insert(workItems).values({
+      if (!existing) {
+        const projectId = issue.project && projectIdByTrackerId.get(issue.project.id);
+        if (!projectId || !isOpenLinearState(stateType)) continue;
+        inserts.push({
           ownerUserId: owner.userId,
           workspaceId: input.workspaceId,
-          projectId: project.id,
+          projectId,
           kind: "task",
           title: (issue.title || "Untitled").slice(0, 256),
           description: issue.description ?? null,
-          status: mapLinearStatusToBob(stateType),
+          status: importedStatus(stateType),
           queueSortOrder: queueOrderForPriority(issue.priority),
           externalId: issue.id,
           externalProvider: "linear",
@@ -344,38 +330,162 @@ export async function syncLinearProjects(
           },
           ...(labelOverride ? { agentTypeOverride: labelOverride } : {}),
         });
-        issuesImported++;
+        continue;
       }
-    } catch (err) {
-      console.error(
-        `[linear-sync] Failed to import issues for project ${lp.name}:`,
-        err,
-      );
+
+      try {
+        // Already imported: mirror the tracker's queue/closure state so a
+        // card promoted Backlog→Todo (or closed) in Kanbanger reaches Bob.
+        // The sync was insert-only before this, which left the tracker full
+        // of Todo while Bob's dispatchable queue sat empty.
+        const patch: Partial<typeof workItems.$inferInsert> = {};
+        const next = reconcileImportedStatus(existing.status, stateType);
+        if (next) patch.status = next;
+
+        // Keep dispatch order in step with the tracker's priority so raising
+        // a card to Urgent actually moves it up Bob's queue.
+        const queueOrder = queueOrderForPriority(issue.priority);
+        if (existing.queueSortOrder !== queueOrder) patch.queueSortOrder = queueOrder;
+
+        // Keep the label-driven agent override in sync. Only overrides Bob
+        // set FROM a label are cleared when the label goes away — a manual
+        // override set in Bob's UI is left alone.
+        const meta = { ...existing.sourceMetadata } as Record<string, unknown>;
+        const fromLabel = meta.agentOverrideSource === "label";
+        if (labelOverride && existing.agentTypeOverride !== labelOverride) {
+          patch.agentTypeOverride = labelOverride;
+          patch.sourceMetadata = { ...meta, agentOverrideSource: "label" };
+        } else if (labelNameById && !labelOverride && fromLabel && existing.agentTypeOverride) {
+          patch.agentTypeOverride = null;
+          const { agentOverrideSource: _dropped, ...rest } = meta;
+          patch.sourceMetadata = rest;
+        }
+
+        if (Object.keys(patch).length) {
+          // Rows were read in bulk, so Bob may have claimed this one since.
+          // Only write over the status the decision was based on; the next
+          // pass picks up anything skipped here.
+          const written = await ctx.db
+            .update(workItems)
+            .set(patch)
+            .where(and(eq(workItems.id, existing.id), eq(workItems.status, existing.status)))
+            .returning({ id: workItems.id });
+          issuesUpdated += written.length;
+        }
+
+        // Backstop for a missed Comment webhook: Bob handed this over for
+        // review, but the tracker moved it back to a non-review "started"
+        // state — the reviewer requested changes. Find their note and resume.
+        if (
+          existing.status === "in_review" &&
+          stateType === "started" &&
+          !/review/i.test(issue.state?.name ?? "")
+        ) {
+          const lastReady = meta.lastReviewRequestAt;
+          const request = findChangesRequestComment(
+            await readTrackerComments(tracker, issue.id, { checkpoint }),
+            typeof lastReady === "string" ? lastReady : null,
+          );
+          if (request) {
+            const applied = await applyChangesRequested(ctx.db, {
+              issueKeys: [issue.id, issue.identifier],
+              commentId: request.id,
+              body: request.body,
+              source: "sync",
+            });
+            if (applied.applied) issuesUpdated++;
+          }
+        }
+      } catch (err) {
+        failures++;
+        console.error(`[linear-sync] Failed to update ${issue.identifier}:`, err);
+      }
+    }
+
+    stage = "importing issues";
+    for (let i = 0; i < inserts.length; i += DB_BATCH) {
+      checkpoint();
+      // The webhook can import the same issue while this pass runs.
+      const created = await ctx.db
+        .insert(workItems)
+        .values(inserts.slice(i, i + DB_BATCH))
+        .onConflictDoNothing()
+        .returning({ id: workItems.id });
+      issuesImported += created.length;
     }
   }
 
   // Record sync-health on the integration so it's visible in-app, not just in
   // cron console logs.
-  const syncResult = `${projectsCreated} created · ${projectsExisting} existing · ${issuesImported} issues imported · ${issuesUpdated} updated`;
+  const syncResult =
+    `${projectsCreated} created · ${projectsExisting} existing · ${issuesImported} issues imported · ${issuesUpdated} updated` +
+    (failures ? ` · ${failures} failed` : "");
   await ctx.db
     .update(workspaceIntegrations)
     .set({
       lastSyncedAt: new Date().toISOString(),
       lastSyncResult: syncResult,
     })
-    .where(
-      and(
-        eq(workspaceIntegrations.workspaceId, input.workspaceId),
-        eq(workspaceIntegrations.provider, "linear"),
-      ),
-    );
+    .where(linearIntegrationOf(input.workspaceId));
 
   return {
     projectsCreated,
     projectsExisting,
     issuesImported,
     issuesUpdated,
-    projectsTruncated,
-    issuesTruncated,
+    // Every page is read now. Kept for clients that still read these fields.
+    projectsTruncated: false,
+    issuesTruncated: false,
   };
+}
+
+function linearIntegrationOf(workspaceId: string) {
+  return and(
+    eq(workspaceIntegrations.workspaceId, workspaceId),
+    eq(workspaceIntegrations.provider, "linear"),
+  );
+}
+
+/**
+ * Cron entry point: sync every enabled integration. One workspace's failure is
+ * recorded on that workspace and does not stop the others.
+ */
+export async function syncAllLinearIntegrations(db: Db): Promise<void> {
+  const integrations = await db
+    .select({ workspaceId: workspaceIntegrations.workspaceId })
+    .from(workspaceIntegrations)
+    .where(
+      and(eq(workspaceIntegrations.provider, "linear"), eq(workspaceIntegrations.enabled, true)),
+    );
+  // The integrations share one cron invocation, so they share its budget.
+  const budgetMs = Math.floor(SYNC_BUDGET_MS / Math.max(1, integrations.length));
+
+  for (const { workspaceId } of integrations) {
+    try {
+      const owner = await db.query.workspaceMembers.findFirst({
+        where: eq(workspaceMembers.workspaceId, workspaceId),
+        columns: { userId: true },
+        orderBy: (m, { asc }) => [asc(m.joinedAt)],
+      });
+      if (!owner) continue;
+      const r = await syncLinearProjects(
+        { db, userId: owner.userId },
+        { workspaceId, importIssues: true },
+        { budgetMs },
+      );
+      console.log(
+        `[linear-sync] ws=${workspaceId} projectsCreated=${r.projectsCreated} projectsExisting=${r.projectsExisting} issuesImported=${r.issuesImported} issuesUpdated=${r.issuesUpdated}`,
+      );
+    } catch (err) {
+      console.error(`[linear-sync] failed: ws=${workspaceId}`, err);
+      // Persist the failure where the Settings UI can show it. Leave
+      // lastSyncedAt alone — its age is what the staleness alert measures.
+      const msg = err instanceof Error ? err.message : String(err);
+      await db
+        .update(workspaceIntegrations)
+        .set({ lastSyncResult: `error: ${msg.trim()}`.slice(0, 500) })
+        .where(linearIntegrationOf(workspaceId))
+        .catch(() => undefined);
+    }
+  }
 }
