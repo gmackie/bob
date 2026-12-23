@@ -287,6 +287,14 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
     owner.userId,
   );
 
+  // Someone else is already working on it: track it, never run it.
+  if (payload.data.state.type === "started") {
+    console.log(
+      `[linear-webhook] ${payload.data.identifier} tracked for project ${project.key} (already started in the tracker)`,
+    );
+    return;
+  }
+
   // Preserve tracker intake during the handoff, but never enqueue a second
   // executor alongside the coordinator. This value comes from the runtime.
   if (process.env.BOB_AUTOMATION_OWNER !== "legacy" || !project.automationSettings.autoDispatch) {
