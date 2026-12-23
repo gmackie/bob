@@ -197,52 +197,13 @@ export default Sentry.withSentry(
         if (syncLinearOn && syncLinearDue) {
           try {
             const { db } = await import("@bob/db/client");
-            const { syncLinearProjects } = await import(
+            const { syncAllLinearIntegrations } = await import(
               "@bob/api/handlers/linearSetup"
             );
-            const { workspaceIntegrations, workspaceMembers } = await import(
-              "@bob/db/schema"
-            );
-            const { eq, and, asc } = await import("@bob/db");
-            const integrations = await db.query.workspaceIntegrations.findMany({
-              where: and(
-                eq(workspaceIntegrations.provider, "linear"),
-                eq(workspaceIntegrations.enabled, true),
-              ),
-            });
-            for (const integ of integrations) {
-              const owner = await db.query.workspaceMembers.findFirst({
-                where: eq(workspaceMembers.workspaceId, integ.workspaceId),
-                columns: { userId: true },
-                orderBy: [asc(workspaceMembers.joinedAt)],
-              });
-              if (!owner) continue;
-              const r = await syncLinearProjects(
-                { db, userId: owner.userId },
-                { workspaceId: integ.workspaceId, importIssues: true },
-              );
-              console.log(
-                `[linear-sync] ws=${integ.workspaceId} projectsCreated=${r.projectsCreated} projectsExisting=${r.projectsExisting} issuesImported=${r.issuesImported} issuesUpdated=${r.issuesUpdated}` +
-                  (r.issuesTruncated ? " (issues truncated)" : ""),
-              );
-            }
+            await syncAllLinearIntegrations(db);
           } catch (err) {
+            // Per-workspace failures are recorded by the handler itself.
             console.error("[linear-sync] failed:", err);
-            // Persist the failure where the Settings UI can show it. Leave
-            // lastSyncedAt alone — its age is what the staleness alert below
-            // measures.
-            try {
-              const { db } = await import("@bob/db/client");
-              const { workspaceIntegrations } = await import("@bob/db/schema");
-              const { eq } = await import("@bob/db");
-              const msg = err instanceof Error ? err.message : String(err);
-              await db
-                .update(workspaceIntegrations)
-                .set({ lastSyncResult: `error: ${msg}`.slice(0, 500) })
-                .where(eq(workspaceIntegrations.provider, "linear"));
-            } catch {
-              /* best-effort */
-            }
           }
         }
         // 0b. Staleness guard: the sync above fails silently from the queue's
