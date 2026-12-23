@@ -60,3 +60,21 @@ export function reconcileImportedStatus(
 export function importedStatus(linearStateType: string): string {
   return linearStateType === "started" ? "backlog" : mapLinearStatusToBob(linearStateType);
 }
+
+/**
+ * Status for a known item whose tracker card just changed state (webhook), or
+ * `null` to leave it alone.
+ *
+ * "Started" never claims work for Bob. An item Bob holds is left alone: that
+ * includes one handed over for review, which the reviewer bounces back to
+ * "started" — the `Changes requested:` comment that accompanies the move is
+ * what resumes it (handleCommentCreate). Anything else was started by someone
+ * other than Bob, so it leaves the queue instead of being dispatched twice.
+ */
+export function statusForTrackerChange(
+  current: string,
+  linearStateType: string,
+): string | null {
+  if (linearStateType === "started" && BOB_IN_FLIGHT.has(current)) return null;
+  return importedStatus(linearStateType);
+}

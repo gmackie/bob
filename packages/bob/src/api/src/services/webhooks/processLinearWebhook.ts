@@ -15,6 +15,7 @@ import {
   markDeliveryProcessed,
 } from "./processWebhook";
 import { ensureLinearProject } from "../linear/ensureLinearProject";
+import { importedStatus, statusForTrackerChange } from "../linear/reconcileStatus";
 import {
   CLOSED_STATUSES,
   appendRecurrence,
@@ -75,24 +76,6 @@ function isBobOriginated(payload: LinearIssuePayload): boolean {
   if (payload.data.creatorId === LINEAR_BOB_ACTOR) return true;
   const labels = payload.data.labels ?? [];
   return labels.some((l) => l.name === "bob-managed");
-}
-
-function mapLinearStatusToBob(stateType: string): string {
-  switch (stateType) {
-    case "backlog":
-      return "backlog";
-    case "unstarted":
-      return "todo";
-    case "started":
-      return "in_progress";
-    case "completed":
-      return "done";
-    case "canceled": // Linear/Kanbanger spell the state type with one L
-    case "cancelled":
-      return "cancelled";
-    default:
-      return "draft";
-  }
 }
 
 /**
@@ -178,7 +161,7 @@ async function findOrCreateWorkItem(
       kind: "task",
       title: payload.data.title,
       description: payload.data.description,
-      status: mapLinearStatusToBob(payload.data.state.type),
+      status: importedStatus(payload.data.state.type),
       externalId: payload.data.id,
       externalProvider: "linear",
       // The row is keyed by the issue UUID; keep the human identifier so
@@ -434,13 +417,8 @@ async function handleIssueUpdate(payload: LinearIssuePayload): Promise<void> {
     updates.description = payload.data.description;
   }
   if (payload.updatedFrom?.stateId !== undefined) {
-    const status = mapLinearStatusToBob(payload.data.state.type);
-    // An item Bob has handed over for review moves back to "started" when the
-    // reviewer requests changes. Mapping that to in_progress here would strand
-    // it with no session behind it; the `Changes requested:` comment that
-    // accompanies the move is what resumes the work (handleCommentCreate).
-    const reviewBounce = existing.status === "in_review" && status === "in_progress";
-    if (!reviewBounce) updates.status = status;
+    const status = statusForTrackerChange(existing.status, payload.data.state.type);
+    if (status) updates.status = status;
   }
 
   if (Object.keys(updates).length > 0) {

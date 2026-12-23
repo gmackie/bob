@@ -200,7 +200,7 @@ describe("processLinearWebhook", () => {
     expect(mockExecuteTask).not.toHaveBeenCalled();
   });
 
-  it("updates existing work item on issue.update with status change", async () => {
+  it("takes a queued item out of the queue when someone else starts it", async () => {
     const payload = makeIssuePayload({
       action: "update",
       updatedFrom: { stateId: "old-state" },
@@ -209,6 +209,7 @@ describe("processLinearWebhook", () => {
 
     dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({
       id: "work-item-1",
+      status: "todo",
       externalId: "linear-issue-1",
       externalProvider: "linear",
     });
@@ -216,7 +217,7 @@ describe("processLinearWebhook", () => {
     await processLinearWebhook("Issue", payload, "delivery-4");
 
     expect(dbUpdateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "in_progress" }),
+      expect.objectContaining({ status: "backlog" }),
     );
     expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-4");
   });
@@ -287,6 +288,26 @@ describe("processLinearWebhook", () => {
       source: "webhook",
     });
     expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-8");
+  });
+
+  it("leaves an item Bob is running alone when the tracker reports it started", async () => {
+    const payload = makeIssuePayload({ action: "update", updatedFrom: { stateId: "todo-state" } });
+    payload.data.state = { id: "state-2", name: "In Progress", type: "started" };
+    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({ id: "work-item-1", status: "in_progress" });
+
+    await processLinearWebhook("Issue", payload, "delivery-10");
+
+    expect(dbUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("still closes an item Bob is running when the tracker completes it", async () => {
+    const payload = makeIssuePayload({ action: "update", updatedFrom: { stateId: "state-2" } });
+    payload.data.state = { id: "state-3", name: "Done", type: "completed" };
+    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({ id: "work-item-1", status: "in_progress" });
+
+    await processLinearWebhook("Issue", payload, "delivery-11");
+
+    expect(dbUpdateSetMock).toHaveBeenCalledWith(expect.objectContaining({ status: "done" }));
   });
 
   it("does not strand an in_review item as in_progress when the reviewer bounces it", async () => {
