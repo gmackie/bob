@@ -14,9 +14,10 @@ import { mapLinearStatusToBob } from "./ensureLinearProject.js";
  *  - Bob owns the *in-flight* statuses (in_progress / in_review): they are set
  *    by dispatch and the runner relay, and only Bob may move an item in or out
  *    of them — except an external close, which always wins.
- *  - The tracker's `started` is informational only. Following it would create
- *    in_progress items with no session behind them, which the reaper cannot
- *    recover (the orphan pattern seen in prod).
+ *  - The tracker's `started` never claims work for Bob. Following it would
+ *    create in_progress items with no session behind them, which the reaper
+ *    cannot recover (the orphan pattern seen in prod). It does take a queued
+ *    item off the queue, because someone else is already on it.
  */
 
 const BOB_IN_FLIGHT = new Set(["in_progress", "in_review"]);
@@ -29,8 +30,14 @@ const BOB_QUEUE = new Set(["backlog", "todo", "ready", "draft", "done", "cancell
 export function reconcileImportedStatus(
   current: string,
   linearStateType: string,
+  opts: { resumesReview?: boolean } = {},
 ): string | null {
   switch (linearStateType) {
+    case "started":
+      // A reviewer who requests changes moves the card back to "started" and
+      // Bob requeues the item itself: that one is Bob's to run. "ready" is an
+      // explicit promotion in Bob, so it stands.
+      return current === "todo" && !opts.resumesReview ? "backlog" : null;
     case "completed":
       return current === "done" ? null : "done";
     case "canceled":
@@ -44,7 +51,7 @@ export function reconcileImportedStatus(
       return current === target ? null : target;
     }
     default:
-      // "started", "triage", unknown: never claim or demote on the tracker's behalf.
+      // "triage", unknown: never claim or demote on the tracker's behalf.
       return null;
   }
 }

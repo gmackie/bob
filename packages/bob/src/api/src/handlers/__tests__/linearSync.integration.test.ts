@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { eq } from "@bob/db";
 import type { PgliteDbHandle } from "@bob/db/client-pglite";
 import { makePgliteDb } from "@bob/db/client-pglite";
 import {
@@ -191,6 +192,20 @@ describe("tracker sync", () => {
     issues = [issue(1, "completed"), issue(2, "completed"), issue(3, "completed")];
     expect(await sync()).toMatchObject({ issuesImported: 0, issuesUpdated: 2 });
     expect(await statuses()).toEqual({ [uuid(1)]: "done", "GMA-2": "done", [uuid(3)]: "done" });
+  });
+
+  it("dequeues work someone else started, but not work a reviewer sent back to Bob", async () => {
+    await seed(uuid(1), "todo");
+    await seed(uuid(2), "todo");
+    await handle.db
+      .update(workItems)
+      .set({ sourceMetadata: { changesRequested: { pending: true, commentId: "comment-1", note: "Add a test" } } })
+      .where(eq(workItems.externalId, uuid(2)));
+    issues = [issue(1, "started"), issue(2, "started")];
+
+    expect(await sync()).toMatchObject({ issuesUpdated: 1 });
+    expect(await statuses()).toEqual({ [uuid(1)]: "backlog", [uuid(2)]: "todo" });
+    expect(await sync()).toMatchObject({ issuesUpdated: 0 });
   });
 
   it("tolerates two passes importing the same issues at once", async () => {
