@@ -32,6 +32,7 @@ import {
 import {
   applyChangesRequested,
   findChangesRequestComment,
+  readChangesRequested,
 } from "../services/tracker/changesRequested.js";
 
 import type { HandlerContext } from "./context.js";
@@ -339,7 +340,9 @@ export async function syncLinearProjects(
         // The sync was insert-only before this, which left the tracker full
         // of Todo while Bob's dispatchable queue sat empty.
         const patch: Partial<typeof workItems.$inferInsert> = {};
-        const next = reconcileImportedStatus(existing.status, stateType);
+        const next = reconcileImportedStatus(existing.status, stateType, {
+          resumesReview: readChangesRequested(existing.sourceMetadata)?.pending === true,
+        });
         if (next) patch.status = next;
 
         // Keep dispatch order in step with the tracker's priority so raising

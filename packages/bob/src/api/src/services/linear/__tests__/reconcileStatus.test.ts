@@ -30,8 +30,18 @@ describe("reconcileImportedStatus", () => {
     // A human (or the legacy task-runner) flipping a card to In Progress must
     // not create a Bob in_progress item with no session behind it — that is
     // exactly the orphan pattern the reaper can't recover.
-    expect(reconcileImportedStatus("todo", "started")).toBeNull();
     expect(reconcileImportedStatus("backlog", "started")).toBeNull();
+  });
+
+  it("takes a queued item off the queue once someone else has started it", () => {
+    expect(reconcileImportedStatus("todo", "started")).toBe("backlog");
+    // Explicitly promoted in Bob, or already finished: not the sync's call.
+    expect(reconcileImportedStatus("ready", "started")).toBeNull();
+    expect(reconcileImportedStatus("done", "started")).toBeNull();
+  });
+
+  it("keeps an item queued when Bob is resuming it after a review", () => {
+    expect(reconcileImportedStatus("todo", "started", { resumesReview: true })).toBeNull();
   });
 
   it("leaves Bob-owned in-flight statuses alone while the card is open", () => {
