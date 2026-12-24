@@ -307,6 +307,11 @@ describe("tracker sync", () => {
         WS,
       );
     };
+    const requestChanges = (n: number) =>
+      deliver("create", n, {
+        type: "Comment",
+        data: { id: "c1", body: "Changes requested: add a test", issueId: uuid(n) },
+      });
     const moved = { updatedFrom: { stateId: "old" } };
 
     it("files a new issue from any team under its own project", async () => {
@@ -357,6 +362,45 @@ describe("tracker sync", () => {
       expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
       // Its card is still In Progress, and more events follow.
       await deliver("update", 1, { updatedFrom: { priority: 1 } });
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+    });
+
+    it.each([
+      ["backlog", "backlog", "Backlog"],
+      ["backlog", "started", "In Progress"],
+      ["todo", "started", "In Progress"],
+      ["done", "completed", "Done"],
+      ["in_review", "started", "In Review"],
+      ["in_progress", "started", "In Progress"],
+    ])("a change request never queues a card Bob did not hand over (%s item, %s card %s)", async (from, type, name) => {
+      await seed(uuid(1), from);
+      issues = [{ ...issue(1, type), state: { name, type } }];
+      trackerComments = [
+        { id: "c1", body: "Changes requested: add a test", createdAt: "2026-12-24T00:00:00Z" },
+      ];
+      await sync();
+      const bySync = await statuses();
+      expect(bySync[uuid(1)]).not.toBe("todo");
+
+      await handle.db.update(workItems).set({ status: from });
+      await requestChanges(1);
+      expect(await statuses()).toEqual(bySync);
+    });
+
+    it.each(["comment first", "card first"])("resumes Bob's reviewed work, %s", async (order) => {
+      await seed(uuid(1), "in_review");
+      const comment = { id: "c1", body: "Changes requested: add a test", createdAt: "2026-12-24T00:00:00Z" };
+      const inReview = { ...issue(1, "started"), state: { name: "In Review", type: "started" } };
+      const sentBack = { ...issue(1, "started"), state: { name: "In Progress", type: "started" } };
+
+      issues = [order === "comment first" ? inReview : sentBack];
+      trackerComments = order === "comment first" ? [comment] : [];
+      await (order === "comment first" ? requestChanges(1) : deliver("update", 1, moved));
+      expect(await statuses()).toEqual({ [uuid(1)]: "in_review" });
+
+      issues = [sentBack];
+      trackerComments = [comment];
+      await (order === "comment first" ? deliver("update", 1, moved) : requestChanges(1));
       expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
     });
 

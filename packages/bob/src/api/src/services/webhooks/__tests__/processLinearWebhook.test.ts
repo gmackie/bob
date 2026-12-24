@@ -93,11 +93,6 @@ vi.mock("@bob/execution/runtime/taskExecutor", () => ({
   executeTask: (...args: Parameters<typeof ExecuteTaskFn>) => mockExecuteTask(...args),
 }));
 
-const mockApplyChangesRequested = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-vi.mock("../../tracker/changesRequested", () => ({
-  applyChangesRequested: (...args: unknown[]) => mockApplyChangesRequested(...args),
-}));
-
 const mockSyncTrackerIssue = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 vi.mock("../../../handlers/linearSetup", () => ({
   syncTrackerIssue: (...args: unknown[]) => mockSyncTrackerIssue(...args),
@@ -211,23 +206,22 @@ describe("processLinearWebhook", () => {
     );
   });
 
-  it("routes a Kanbanger `Changes requested:` comment to the work item", async () => {
-    mockApplyChangesRequested.mockResolvedValueOnce({ applied: true, workItemId: "wi-1", route: "repair" });
-    const payload = {
+  it("checks the issue on a `Changes requested:` comment, and on no other", async () => {
+    const comment = (body: string) => ({
       action: "create",
       type: "Comment",
-      data: { id: "comment-1", body: "Changes requested: add a test", issueId: "linear-issue-1", issue: { id: "linear-issue-1", identifier: "BOB-42" } },
-    };
-
-    await processLinearWebhook("Comment", payload, "delivery-8", "workspace-1");
-
-    expect(mockApplyChangesRequested).toHaveBeenCalledWith(mockDb, {
-      issueKeys: ["linear-issue-1", "linear-issue-1", "BOB-42"],
-      commentId: "comment-1",
-      body: "Changes requested: add a test",
-      source: "webhook",
+      data: { id: "comment-1", body, issueId: "linear-issue-1" },
     });
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-8");
+    await processLinearWebhook("Comment", comment("Looks good"), "delivery-8", "workspace-1");
+    expect(mockSyncTrackerIssue).not.toHaveBeenCalled();
+
+    await processLinearWebhook("Comment", comment("Changes requested: add a test"), "delivery-9", "workspace-1");
+    expect(mockSyncTrackerIssue).toHaveBeenCalledWith(
+      mockDb,
+      { workspaceId: "workspace-1", issueId: "linear-issue-1" },
+      expect.anything(),
+    );
+    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-9");
   });
 
 });
