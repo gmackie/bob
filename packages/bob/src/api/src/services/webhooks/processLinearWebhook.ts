@@ -17,7 +17,7 @@ import {
   appendRecurrence,
   resolveRecurrence,
 } from "../integrations/title-recurrence";
-import { applyChangesRequested } from "../tracker/changesRequested";
+import { parseChangesRequested } from "../tracker/kanbangerDelivery";
 import { traceWebhook } from "@bob/telemetry";
 
 const LINEAR_BOB_ACTOR = "bob-automation";
@@ -166,7 +166,7 @@ async function handleIssueCreate(
   // Always track the issue as a work item so it shows on the Board — this is
   // decoupled from autoDispatch, which only controls whether we ALSO run an
   // agent.
-  const synced = await syncIssue(payload, workspaceId);
+  const synced = await syncIssue(payload.data.id, workspaceId);
   if (!synced?.created || !synced.project) return;
   const { issue, project, workItemId, ownerUserId } = synced;
 
@@ -271,7 +271,7 @@ async function handleIssueUpdate(
   workspaceId: string,
 ): Promise<void> {
   // An issue updated before Bob ever saw it is imported here, never run.
-  const synced = await syncIssue(payload, workspaceId);
+  const synced = await syncIssue(payload.data.id, workspaceId);
   if (!synced || synced.created) return;
 
   const updates: Partial<typeof workItems.$inferInsert> = {};
@@ -286,10 +286,10 @@ async function handleIssueUpdate(
   }
 }
 
-function syncIssue(payload: LinearIssuePayload, workspaceId: string) {
+function syncIssue(issueId: string, workspaceId: string) {
   return syncTrackerIssue(
     db,
-    { workspaceId, issueId: payload.data.id },
+    { workspaceId, issueId },
     {
       // The upstream job mints a NEW issue id for the same title every week, so
       // matching on the id never finds the last copy and the board collected
@@ -313,24 +313,18 @@ interface LinearCommentPayload {
 
 /**
  * Kanbanger's "Request changes" adds a comment starting `Changes requested:`.
- * Route it to the work item so Bob resumes with the reviewer's note. Every
- * other comment is ignored here, as before.
+ * Anyone's card can get one, so the comment alone never queues work: it only
+ * prompts the sync's own check, which resumes Bob when Bob had handed the item
+ * over for review and its card was sent back. The card's move is a separate
+ * event; whichever of the two arrives last finds both in place.
  */
-async function handleCommentCreate(payload: LinearCommentPayload): Promise<void> {
-  const data = payload.data;
-  if (!data?.id || typeof data.body !== "string") return;
-  const keys = [data.issueId, data.issue?.id, data.issue?.identifier].filter(
-    (v): v is string => typeof v === "string" && v.length > 0,
-  );
-  const result = await applyChangesRequested(db, {
-    issueKeys: keys,
-    commentId: data.id,
-    body: data.body,
-    source: "webhook",
-  });
-  if (result.applied) {
-    console.log(`[linear-webhook] changes requested on ${keys[0]} → ${result.route}`);
-  }
+async function handleCommentCreate(
+  payload: LinearCommentPayload,
+  workspaceId: string,
+): Promise<void> {
+  const issueId = payload.data?.issueId ?? payload.data?.issue?.id;
+  if (!issueId || parseChangesRequested(payload.data?.body) === null) return;
+  await syncIssue(issueId, workspaceId);
 }
 
 async function handleIssueRemove(payload: LinearIssuePayload): Promise<void> {
@@ -354,7 +348,7 @@ export async function processLinearWebhook(
       const type = (payload as { type?: unknown }).type;
       if (type === "Comment") {
         const comment = payload as unknown as LinearCommentPayload;
-        if (comment.action === "create") await handleCommentCreate(comment);
+        if (comment.action === "create") await handleCommentCreate(comment, workspaceId);
         await markDeliveryProcessed(deliveryId);
         return;
       }

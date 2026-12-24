@@ -51,7 +51,7 @@ vi.mock("../../../handlers/linearSetup", () => ({
     };
   },
 }));
-vi.mock("../../tracker/changesRequested", () => ({}));
+vi.mock("../../tracker/kanbangerDelivery", () => ({}));
 vi.mock("../../integrations/title-recurrence", () => ({
   CLOSED_STATUSES: [], resolveRecurrence: () => ({ create: true }),
 }));
