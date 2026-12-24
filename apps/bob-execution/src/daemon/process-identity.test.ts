@@ -76,11 +76,11 @@ it.runIf(process.platform === "darwin" || process.platform === "linux")(
     );
 
     try {
-      const [line] = await once(parent.stdout!, "data");
+      const [line] = await once(parent.stdout, "data");
       const pid = Number(String(line));
-      const fingerprint = processFingerprint(pid);
-      expect(fingerprint).toMatch(/./);
-      await stopRecordedProcess({ pid, fingerprint: fingerprint! });
+      const fingerprint = processFingerprint(pid) ?? "missing";
+      expect(fingerprint).not.toBe("missing");
+      await stopRecordedProcess({ pid, fingerprint });
       expect(processFingerprint(pid)).toBeNull();
     } finally {
       parent.kill("SIGKILL");
