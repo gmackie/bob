@@ -28,6 +28,26 @@ function linuxGroupHasLiveMembers(groupId: number): boolean {
   return false;
 }
 
+/** macOS answers EPERM, not ESRCH, when a group holds only zombies. A failed
+ * listing throws, so an unknown group is never taken for a stopped one. */
+function darwinGroupHasLiveMembers(groupId: number): boolean {
+  return execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  })
+    .split("\n")
+    .some((line) => {
+      const [group, state] = line.trim().split(/\s+/);
+      return Number(group) === groupId && !state?.startsWith("Z");
+    });
+}
+
+function groupHasLiveMembers(groupId: number): boolean {
+  if (process.platform === "linux") return linuxGroupHasLiveMembers(groupId);
+  if (process.platform === "darwin") return darwinGroupHasLiveMembers(groupId);
+  return true;
+}
+
 export function processFingerprint(pid: number): string | null {
   if (process.platform === "linux") {
     try {
@@ -45,12 +65,15 @@ export function processFingerprint(pid: number): string | null {
   }
   if (process.platform === "darwin") {
     try {
-      const identity = execFileSync(
+      const row = execFileSync(
         "/bin/ps",
-        ["-ww", "-p", String(pid), "-o", "lstart=,command="],
+        ["-ww", "-p", String(pid), "-o", "stat=,lstart=,command="],
         { encoding: "utf8" },
       ).trim();
-      return identity
+      // A zombie's command becomes <defunct>, which would look like another
+      // process. Hash only the start time and command, as recorded journals do.
+      const identity = row.replace(/^\S+\s+/, "");
+      return row && !row.startsWith("Z")
         ? createHash("sha256").update(identity).digest("hex")
         : null;
     } catch (error) {
@@ -66,23 +89,31 @@ export async function stopRecordedProcess(
     fingerprint: (pid: number) => string | null;
     kill: (pid: number, signal: NodeJS.Signals | 0) => unknown;
     groupHasLiveMembers?: (pid: number) => boolean;
+    platform?: NodeJS.Platform;
   } = {
     fingerprint: processFingerprint,
-    groupHasLiveMembers: (pid) =>
-      process.platform !== "linux" || linuxGroupHasLiveMembers(pid),
+    groupHasLiveMembers,
     kill: (pid: number, signal: NodeJS.Signals | 0) =>
       process.kill(pid, signal),
   },
 ): Promise<void> {
-  const groupExists = () => {
+  const platform = deps.platform ?? process.platform;
+  /** "unsignalable" may be a group of zombies or one we have no right to signal;
+   * the exit check below tells them apart by listing its members. */
+  const signalGroup = (signal: NodeJS.Signals | 0) => {
     try {
-      deps.kill(-identity.pid, 0);
-      return deps.groupHasLiveMembers?.(identity.pid) ?? true;
+      deps.kill(-identity.pid, signal);
+      return "sent";
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ESRCH") return "gone";
+      if (code === "EPERM" && platform === "darwin") return "unsignalable";
       throw error;
     }
   };
+  const groupExists = () =>
+    signalGroup(0) !== "gone" &&
+    (deps.groupHasLiveMembers?.(identity.pid) ?? true);
   const current = deps.fingerprint(identity.pid);
   if (current === null) {
     if (groupExists())
@@ -91,7 +122,7 @@ export async function stopRecordedProcess(
   }
   if (current !== identity.fingerprint)
     throw Error("Process identity changed; explicit recovery required");
-  deps.kill(-identity.pid, "SIGTERM");
+  signalGroup("SIGTERM");
   const end = Date.now() + 5000;
   while (
     Date.now() < end &&
@@ -102,7 +133,7 @@ export async function stopRecordedProcess(
   // the recorded leader still matches; an ambiguous orphan group requires an operator.
   const after = deps.fingerprint(identity.pid);
   if (after === identity.fingerprint) {
-    deps.kill(-identity.pid, "SIGKILL");
+    signalGroup("SIGKILL");
   } else if (after !== null)
     throw Error("Process identity changed during recovery");
   const deadline = Date.now() + 5000;

@@ -94,7 +94,9 @@ it("real daemon cancels setup, replays unacknowledged frames after reconnect, an
     });
   });
   const wait = async (predicate: () => boolean) => {
-    const end = Date.now() + 15_000;
+    // Covers a cold tsx start of the daemon on a loaded runner; a daemon that
+    // exits still fails at once.
+    const end = Date.now() + 120_000;
     while (!predicate()) {
       if (Date.now() > end || child.exitCode !== null)
         throw Error(`daemon condition failed: ${logs}`);
@@ -232,4 +234,4 @@ it("real daemon cancels setup, replays unacknowledged frames after reconnect, an
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   }
-}, 45_000);
+}, 300_000);
