@@ -28,6 +28,28 @@ function linuxGroupHasLiveMembers(groupId: number): boolean {
   return false;
 }
 
+/** macOS answers EPERM when a group holds only exited, unreaped processes, so
+ * the signal alone cannot tell a finished group from one we may not touch. */
+function darwinGroupHasLiveMembers(groupId: number): boolean {
+  return execFileSync("/bin/ps", ["-ax", "-o", "pgid=,stat="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .some((line) => {
+      const [group, state] = line.trim().split(/\s+/);
+
+      return Number(group) === groupId && !state?.startsWith("Z");
+    });
+}
+
+function groupHasLiveMembers(groupId: number): boolean {
+  if (process.platform === "linux") return linuxGroupHasLiveMembers(groupId);
+
+  if (process.platform === "darwin") return darwinGroupHasLiveMembers(groupId);
+
+  return true;
+}
+
 export function processFingerprint(pid: number): string | null {
   if (process.platform === "linux") {
     try {
@@ -45,11 +67,16 @@ export function processFingerprint(pid: number): string | null {
   }
   if (process.platform === "darwin") {
     try {
-      const identity = execFileSync(
+      const row = execFileSync(
         "/bin/ps",
-        ["-ww", "-p", String(pid), "-o", "lstart=,command="],
+        ["-ww", "-p", String(pid), "-o", "stat=,lstart=,command="],
         { encoding: "utf8" },
       ).trim();
+      // An exited process stays listed as <defunct> until its parent reaps it.
+
+      if (row.startsWith("Z")) return null;
+      // Leave the state out of the digest: it changes while a process runs.
+      const identity = row.replace(/^\S+\s+/, "");
       return identity
         ? createHash("sha256").update(identity).digest("hex")
         : null;
@@ -68,21 +95,31 @@ export async function stopRecordedProcess(
     groupHasLiveMembers?: (pid: number) => boolean;
   } = {
     fingerprint: processFingerprint,
-    groupHasLiveMembers: (pid) =>
-      process.platform !== "linux" || linuxGroupHasLiveMembers(pid),
+    groupHasLiveMembers,
     kill: (pid: number, signal: NodeJS.Signals | 0) =>
       process.kill(pid, signal),
   },
 ): Promise<void> {
-  const groupExists = () => {
+  const hasLiveMembers = () =>
+    deps.groupHasLiveMembers?.(identity.pid) ?? true;
+
+  /** Returns false when the group has already finished. */
+  const signalGroup = (signal: NodeJS.Signals | 0) => {
     try {
-      deps.kill(-identity.pid, 0);
-      return deps.groupHasLiveMembers?.(identity.pid) ?? true;
+      deps.kill(-identity.pid, signal);
+
+      return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      // SAFETY: process.kill throws only Node system errors, which carry a code.
+      const { code } = error as NodeJS.ErrnoException;
+
+      if (code === "ESRCH" || (code === "EPERM" && !hasLiveMembers()))
+        return false;
       throw error;
     }
   };
+
+  const groupExists = () => signalGroup(0) && hasLiveMembers();
   const current = deps.fingerprint(identity.pid);
   if (current === null) {
     if (groupExists())
@@ -91,7 +128,7 @@ export async function stopRecordedProcess(
   }
   if (current !== identity.fingerprint)
     throw Error("Process identity changed; explicit recovery required");
-  deps.kill(-identity.pid, "SIGTERM");
+  signalGroup("SIGTERM");
   const end = Date.now() + 5000;
   while (
     Date.now() < end &&
@@ -102,7 +139,7 @@ export async function stopRecordedProcess(
   // the recorded leader still matches; an ambiguous orphan group requires an operator.
   const after = deps.fingerprint(identity.pid);
   if (after === identity.fingerprint) {
-    deps.kill(-identity.pid, "SIGKILL");
+    signalGroup("SIGKILL");
   } else if (after !== null)
     throw Error("Process identity changed during recovery");
   const deadline = Date.now() + 5000;

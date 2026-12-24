@@ -98,8 +98,10 @@ describe("Node OTLP publishing", () => {
         key: "service.name",
         value: { stringValue: "test-node-service" },
       });
+      // Look for this request's values, not words that a Mac's /private/var
+      // temporary folder puts in every process path.
       expect(JSON.stringify(received)).not.toMatch(
-        /private|confidential|secret=/,
+        /secret=|=private|Bearer|confidential/,
       );
     } finally {
       vi.unstubAllEnvs();
