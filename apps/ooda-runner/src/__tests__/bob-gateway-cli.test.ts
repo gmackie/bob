@@ -20,4 +20,25 @@ describe("Bob gateway CLI commands", () => {
       ],
     });
   });
+
+  it("limits Claude to the persona's tool list without skipping permissions", () => {
+    const { args } = buildCliCommand("claude", "go", {
+      personaConfig: { allowedTools: ["Read", "Bash(git diff *)"], autonomyLevel: "full" },
+    });
+
+    expect(args).not.toContain("--dangerously-skip-permissions");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Bash");
+    expect(args[args.indexOf("--allowedTools") + 1]).toBe("Read,Bash(git diff *)");
+  });
+
+  it.each(["codex", "cursor", "grok", "unknown"])("refuses a tool list on %s", (agent) => {
+    expect(() =>
+      buildCliCommand(agent, "go", { personaConfig: { allowedTools: ["Read"] } }),
+    ).toThrow("cannot enforce");
+  });
+
+  it("leaves an agent without a tool list unchanged", () => {
+    expect(buildCliCommand("claude", "go", {}).args).toContain("--dangerously-skip-permissions");
+  });
 });

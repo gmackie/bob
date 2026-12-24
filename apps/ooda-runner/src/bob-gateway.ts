@@ -19,6 +19,7 @@ import type {
   AdapterEvent,
   AdapterProcessHandle,
 } from "@gmacko/ooda/agent-adapters";
+import { claudeDenyArgs } from "@gmacko/ooda/agent-adapters";
 import {
   emitSkillfleetWorkflowEvent,
   normalizeSkillfleetRuntime,
@@ -26,6 +27,7 @@ import {
 import { bobRunReporterFromEnv, type BobRunReporter } from "./bob-run-reporter";
 import { AgentCredentials } from "./agent-credentials.js";
 import { DispatchControl } from "./dispatch-control.js";
+import { hasToolList, toolListEnvironment } from "./persona-tools";
 import { resolveProxyRoute } from "@bob/execution/providers";
 import {
   extractPlanningDrafts,
@@ -240,9 +242,19 @@ export function buildCliCommand(
   session: Pick<ServerSessionAvailable, "personaConfig">,
 ): { command: string; args: string[] } {
   const persona = session.personaConfig;
+  if (hasToolList(persona) && agentType !== "claude") {
+    throw new Error(`${agentType} cannot enforce this persona's tool list. Use Claude or remove the list.`);
+  }
   switch (agentType) {
     case "claude": {
-      const args = ["--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
+      const args = [
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        ...(persona?.allowedTools?.length
+          ? claudeDenyArgs(persona.allowedTools)
+          : ["--dangerously-skip-permissions"]),
+      ];
       if (persona?.model) args.push("--model", persona.model);
       if (persona?.allowedTools?.length) args.push("--allowedTools", persona.allowedTools.join(","));
       if (persona?.systemPrompt) args.push("--append-system-prompt", persona.systemPrompt);
@@ -1868,7 +1880,9 @@ export class BobGatewayConnector {
   }
 
   /** Map a persona's autonomy level to the adapter permission mode. */
-  private permissionModeFor(session: ServerSessionAvailable): "prompt" | "skip" {
+  private permissionModeFor(session: ServerSessionAvailable): "prompt" | "skip" | "deny" {
+    // A tool list is a limit, so it wins over the autonomy level.
+    if (hasToolList(session.personaConfig)) return "deny";
     return session.personaConfig?.autonomyLevel === "full" ? "skip" : "prompt";
   }
 
@@ -2002,6 +2016,7 @@ export class BobGatewayConnector {
       command,
       (event: AdapterEvent) => this.forwardAdapterEvent(session.sessionId, event, onChunk),
       {
+        ...(hasToolList(persona) ? { environment: toolListEnvironment(process.env) } : {}),
         onSpawn: (handle) => this.sessionHandles.set(session.sessionId, handle),
         spawnImpl: (binary, args, opts) =>
           spawnSupervised(runDir, meta, binary, args, opts),
@@ -2035,7 +2050,9 @@ export class BobGatewayConnector {
       // BOB_AGENT_PATH_PREPEND, e.g. ~/.nvm/versions/node/v22.x/bin) so the
       // agent's pnpm/node resolve to 22. No-op when the var is unset.
       const childEnv: NodeJS.ProcessEnv = {
-        ...process.env,
+        ...(hasToolList(session.personaConfig)
+          ? { ...toolListEnvironment(process.env), NODE_ENV: process.env.NODE_ENV }
+          : process.env),
         CI: "true",
         TERM: "dumb",
       };
