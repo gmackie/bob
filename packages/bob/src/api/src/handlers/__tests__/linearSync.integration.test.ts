@@ -110,7 +110,7 @@ describe("tracker sync", () => {
             };
           }
           if (query.includes("BobSyncComments")) {
-            data = { issue: { comments: { nodes: trackerComments } } };
+            data = { issue: { comments: paged(trackerComments) } };
           }
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ data }));
@@ -401,6 +401,16 @@ describe("tracker sync", () => {
       issues = [sentBack];
       trackerComments = [comment];
       await (order === "comment first" ? deliver("update", 1, moved) : requestChanges(1));
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+    });
+
+    it.each(["webhook", "full sync"])("finds a change request at the end of a long thread (%s)", async (via) => {
+      await seed(uuid(1), "in_review");
+      issues = [{ ...issue(1, "started"), state: { name: "In Progress", type: "started" } }];
+      const at = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 60_000).toISOString();
+      trackerComments = Array.from({ length: 250 }, (_, n) => ({ id: `old-${n}`, body: "Note", createdAt: at(n) }));
+      trackerComments.push({ id: "c1", body: "Changes requested: add a test", createdAt: at(250) });
+      await (via === "webhook" ? requestChanges(1) : sync());
       expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
     });
 
