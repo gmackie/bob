@@ -1,7 +1,8 @@
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { eq } from "@bob/db";
 import type { PgliteDbHandle } from "@bob/db/client-pglite";
@@ -11,15 +12,26 @@ import {
   tenantMembers,
   tenants,
   user,
+  webhookDeliveries,
   workItems,
   workspaceIntegrations,
   workspaceMembers,
   workspaces,
 } from "@bob/db/schema";
 
-import { syncAllLinearIntegrations, syncLinearProjects } from "../linearSetup.js";
+const client = vi.hoisted(() => ({ db: undefined as unknown }));
+vi.mock("@bob/db/client", () => ({
+  get db() {
+    return client.db;
+  },
+}));
+
+const { syncAllLinearIntegrations, syncLinearProjects } = await import("../linearSetup.js");
+const { findIntegrationBySignature } = await import("../../services/webhooks/linearIntegration.js");
+const { processLinearWebhook } = await import("../../services/webhooks/processLinearWebhook.js");
 
 const WS = "11111111-1111-4111-8111-111111111111";
+const SECRET = "test-signing-secret";
 const uuid = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`;
 
 interface FakeIssue {
@@ -53,6 +65,8 @@ describe("tracker sync", () => {
   let down = false;
   let trackerProjects: { id: string; name: string }[] = [];
   let issues: FakeIssue[] = [];
+  let trackerComments: { id: string; body: string; createdAt: string }[] = [];
+  let onIssuePage: (() => Promise<void>) | undefined;
   const db = () => handle.db as never;
   const sync = (opts?: { budgetMs?: number }) =>
     syncLinearProjects({ db: db(), userId: "user-1" }, { workspaceId: WS }, opts);
@@ -70,7 +84,7 @@ describe("tracker sync", () => {
           }
           const { query, variables } = JSON.parse(body) as {
             query: string;
-            variables: { first: number; after?: string | null };
+            variables: { first: number; after?: string | null; id?: string };
           };
           const paged = (all: unknown[]) => {
             const from = Number(variables.after ?? 0);
@@ -84,6 +98,19 @@ describe("tracker sync", () => {
           if (query.includes("BobSyncProjects")) data = { projects: paged(trackerProjects) };
           if (query.includes("BobSyncIssues")) {
             data = { issues: paged(issues) };
+            await onIssuePage?.();
+          }
+          if (query.includes("query BobSyncIssue(")) {
+            const found = issues.find((i) => i.id === variables.id);
+            const project = trackerProjects.find((p) => p.id === found?.project?.id) ?? null;
+            data = {
+              issue: found
+                ? { ...found, project, labels: { nodes: found.labelIds.map((id) => ({ id, name: id })) } }
+                : null,
+            };
+          }
+          if (query.includes("BobSyncComments")) {
+            data = { issue: { comments: { nodes: trackerComments } } };
           }
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ data }));
@@ -94,6 +121,7 @@ describe("tracker sync", () => {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/graphql`;
 
     handle = await makePgliteDb({ dataDir: ":memory:" });
+    client.db = handle.db;
     await handle.db.insert(user).values({ id: "user-1", name: "Owner", email: "o@example.com" });
     const [tenant] = await handle.db
       .insert(tenants)
@@ -119,6 +147,7 @@ describe("tracker sync", () => {
       enabled: true,
       apiKey: "lin_api_test",
       linearApiUrl: url,
+      webhookSigningSecret: SECRET,
       lastSyncResult: "error: error code: 1101",
     });
   });
@@ -135,6 +164,8 @@ describe("tracker sync", () => {
     down = false;
     trackerProjects = [{ id: "p0", name: "Zero" }];
     issues = [];
+    trackerComments = [];
+    onIssuePage = undefined;
   });
 
   const statuses = async () =>
@@ -233,5 +264,153 @@ describe("tracker sync", () => {
     down = false;
     await syncAllLinearIntegrations(db());
     expect((await read())?.lastSyncResult).toMatch(/^0 created · 1 existing/);
+  });
+
+  it("does not write an older card over a change that arrived while it was reading", async () => {
+    await seed(uuid(1), "backlog");
+    issues = [issue(1, "backlog")];
+    onIssuePage = async () => {
+      // The card moved to Todo and its webhook landed after this page was read.
+      await handle.db.update(workItems).set({ status: "todo" }).where(eq(workItems.externalId, uuid(1)));
+    };
+    expect(await sync()).toMatchObject({ issuesUpdated: 0 });
+    expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+  });
+
+  describe("webhook", () => {
+    // Shaped like Kanbanger's payload: a projectId, no project object.
+    const deliver = async (
+      action: "create" | "update" | "remove",
+      n: number,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const [row] = await handle.db
+        .insert(webhookDeliveries)
+        .values({ provider: "linear", eventType: "Issue", signatureValid: true, headers: {}, payload: {} })
+        .returning();
+      if (!row) throw new Error("Delivery fixture was not created");
+      await processLinearWebhook(
+        "Issue",
+        {
+          action,
+          type: "Issue",
+          data: {
+            id: uuid(n),
+            identifier: `GMA-${n}`,
+            projectId: "p0",
+            team: { id: "a-team-bob-was-never-told-about", key: "NEW" },
+            state: { id: "s", name: "stale", type: "unstarted" },
+          },
+          ...extra,
+        },
+        row.id,
+        WS,
+      );
+    };
+    const moved = { updatedFrom: { stateId: "old" } };
+
+    it("files a new issue from any team under its own project", async () => {
+      issues = [issue(1, "unstarted")];
+      await deliver("create", 1);
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+      const [project, ...others] = await handle.db.select().from(projects);
+      expect(others).toEqual([]);
+      expect(project).toMatchObject({ linearProjectId: "p0", name: "Zero" });
+      expect((await handle.db.select().from(workItems))[0]?.projectId).toBe(project?.id);
+
+      // The full sync agrees, and a repeated delivery adds nothing.
+      await deliver("create", 1);
+      expect(await sync()).toMatchObject({ projectsCreated: 0, issuesImported: 0, issuesUpdated: 0 });
+    });
+
+    it.each([
+      ["backlog", "unstarted", "todo"],
+      ["todo", "backlog", "backlog"],
+      ["todo", "started", "backlog"],
+      ["in_progress", "started", "in_progress"],
+      ["in_progress", "unstarted", "in_progress"],
+      ["in_progress", "completed", "done"],
+      ["in_review", "canceled", "cancelled"],
+    ])("applies the sync's rules: %s item, %s card → %s", async (from, card, to) => {
+      await seed(uuid(1), from);
+      issues = [issue(1, card)];
+      await deliver("update", 1, moved);
+      expect(await statuses()).toEqual({ [uuid(1)]: to });
+    });
+
+    it("updates an older item keyed by identifier instead of adding a twin", async () => {
+      await seed("GMA-1", "backlog");
+      issues = [issue(1, "unstarted")];
+      await deliver("update", 1, moved);
+      expect(await statuses()).toEqual({ "GMA-1": "todo" });
+      await deliver("remove", 1);
+      expect(await statuses()).toEqual({ "GMA-1": "cancelled" });
+    });
+
+    it("keeps work a reviewer sent back to Bob in the queue", async () => {
+      await seed(uuid(1), "in_review");
+      issues = [{ ...issue(1, "started"), state: { name: "In Progress", type: "started" } }];
+      trackerComments = [
+        { id: "c1", body: "Changes requested: add a test", createdAt: "2026-12-24T00:00:00Z" },
+      ];
+      await deliver("update", 1, moved);
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+      // Its card is still In Progress, and more events follow.
+      await deliver("update", 1, { updatedFrom: { priority: 1 } });
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+    });
+
+    it("ignores issues the full sync ignores", async () => {
+      issues = [issue(1, "completed"), { ...issue(2, "unstarted"), project: null }];
+      await deliver("update", 1, moved);
+      await deliver("create", 2);
+      await deliver("update", 3, moved);
+      expect(await statuses()).toEqual({});
+    });
+
+    it("carries over a changed title and description", async () => {
+      await seed(uuid(1), "todo");
+      issues = [{ ...issue(1, "unstarted"), title: "New title", description: "New text" }];
+      await deliver("update", 1, { updatedFrom: { title: "Old", description: "Old" } });
+      expect((await handle.db.select().from(workItems))[0]).toMatchObject({
+        title: "New title",
+        description: "New text",
+      });
+    });
+
+    it("folds a recurring issue into the open item that already asks for it", async () => {
+      issues = [issue(1, "unstarted"), { ...issue(2, "unstarted"), title: "Issue 1" }];
+      await deliver("create", 1);
+      await deliver("create", 2);
+      expect(await statuses()).toEqual({ [uuid(1)]: "todo" });
+    });
+
+    it("records a failed read on the delivery", async () => {
+      down = true;
+      await expect(deliver("update", 1, moved)).rejects.toThrow("tracker is down");
+      const rows = await handle.db.select().from(webhookDeliveries);
+      expect(rows.some((r) => r.status === "failed")).toBe(true);
+    });
+
+    it("identifies the workspace by signature alone, and refuses everything else", async () => {
+      const body = JSON.stringify({ type: "Comment", data: { id: "c1" } });
+      const sign = (secret: string) => createHmac("sha256", secret).update(body).digest("hex");
+      const find = (signature: string | null, raw = body) =>
+        findIntegrationBySignature(db(), raw, signature);
+
+      expect(await find(sign(SECRET))).toEqual({ workspaceId: WS });
+      expect(await find(null)).toBeNull();
+      expect(await find(sign("another-secret"))).toBeNull();
+      expect(await find(sign(SECRET), `${body} `)).toBeNull();
+
+      const set = (values: Partial<typeof workspaceIntegrations.$inferInsert>) =>
+        handle.db.update(workspaceIntegrations).set(values);
+      await set({ webhookSigningSecret: null });
+      expect(await find(null)).toBeNull();
+      expect(await find(sign(""))).toBeNull();
+      await set({ webhookSigningSecret: SECRET, enabled: false });
+      expect(await find(sign(SECRET))).toBeNull();
+      await set({ enabled: true });
+    });
   });
 });

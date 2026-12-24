@@ -1,21 +1,17 @@
 import { and, eq, inArray, notInArray, sql } from "@bob/db";
 import { db } from "@bob/db/client";
-import type {
-  projects} from "@bob/db/schema";
 import {
   dispatchBatches,
   dispatchItems,
   workItems,
-  workspaceIntegrations,
-  workspaceMembers,
 } from "@bob/db/schema";
 
 import {
   markDeliveryFailed,
   markDeliveryProcessed,
 } from "./processWebhook";
-import { ensureLinearProject } from "../linear/ensureLinearProject";
-import { importedStatus, statusForTrackerChange } from "../linear/reconcileStatus";
+import { syncTrackerIssue } from "../../handlers/linearSetup";
+import type { TrackerIssueDetail } from "../linear/trackerSnapshot";
 import {
   CLOSED_STATUSES,
   appendRecurrence,
@@ -78,108 +74,20 @@ function isBobOriginated(payload: LinearIssuePayload): boolean {
   return labels.some((l) => l.name === "bob-managed");
 }
 
-/**
- * Resolve the Bob project for a Linear issue, creating it if the Linear project
- * hasn't been onboarded yet. This means a new Linear project self-onboards the
- * first time one of its issues hits the webhook — no manual "connect project"
- * step. Issues with no Linear project land in a stable per-team project.
- *
- * Returns null only when no Linear integration exists for the issue's team.
- */
-async function resolveOrCreateProjectForIssue(
-  payload: LinearIssuePayload,
-): Promise<{
-  project: typeof projects.$inferSelect;
-  integration: typeof workspaceIntegrations.$inferSelect;
-} | null> {
-  const teamId = payload.data.team.id;
-  const integrations = await db
-    .select()
-    .from(workspaceIntegrations)
-    .where(
-      and(
-        eq(workspaceIntegrations.provider, "linear"),
-        eq(workspaceIntegrations.enabled, true),
-        eq(workspaceIntegrations.linearTeamId, teamId),
-      ),
-    );
-
-  const [integration] = integrations;
-  if (!integration) return null;
-
-  // Use the Linear project when present; otherwise a synthetic per-team id so
-  // project-less issues land in one stable "team" project instead of scattering.
-  const linearProjectId = payload.data.project?.id ?? `team:${teamId}`;
-  const name =
-    payload.data.project?.name ?? `${payload.data.team.key} (Linear)`;
-
-  const { project } = await ensureLinearProject(db, {
-    workspaceId: integration.workspaceId,
-    linearProjectId,
-    name,
-    autoDispatch: false,
-  });
-
-  return { project, integration };
-}
-
-async function findOrCreateWorkItem(
-  payload: LinearIssuePayload,
-  projectId: string,
-  workspaceId: string,
-  ownerUserId: string,
-): Promise<typeof workItems.$inferSelect> {
-  // Match BOTH external-id formats — see linearSetup.syncLinearProjects. Older
-  // rows are keyed by the Linear identifier ("GMA-5"), newer ones by the issue
-  // UUID; matching only one format re-creates the issue and duplicates work.
-  const existing = await db.query.workItems.findFirst({
-    where: and(
-      inArray(
-        workItems.externalId,
-        [payload.data.id, payload.data.identifier].filter(
-          (v): v is string => typeof v === "string" && v.length > 0,
-        ),
-      ),
-      eq(workItems.externalProvider, "linear"),
+/** Rows are keyed by the issue UUID; older ones by the identifier ("GMA-5"). */
+function trackedIssue(data: { id: string; identifier?: string }) {
+  return and(
+    inArray(
+      workItems.externalId,
+      [data.id, data.identifier].filter((v): v is string => typeof v === "string" && v.length > 0),
     ),
-  });
-
-  if (existing) return existing;
-
-  // The upstream job mints a NEW issue id for the same title every week, so the
-  // lookup above never matches and the board collected one copy per week. Fold
-  // a recurrence into the open item instead, keeping its lineage.
-  const reused = await reuseOpenRecurrence(payload, projectId, workspaceId);
-  if (reused) return reused;
-
-  const [created] = await db
-    .insert(workItems)
-    .values({
-      ownerUserId,
-      workspaceId,
-      projectId,
-      kind: "task",
-      title: payload.data.title,
-      description: payload.data.description,
-      status: importedStatus(payload.data.state.type),
-      externalId: payload.data.id,
-      externalProvider: "linear",
-      // The row is keyed by the issue UUID; keep the human identifier so
-      // branch names, PR titles and commit trailers can carry it.
-      sourceMetadata: { trackerIdentifier: payload.data.identifier },
-    })
-    .returning();
-
-  if (!created) {
-    throw new Error("Failed to create work item for Linear issue");
-  }
-
-  return created;
+    eq(workItems.externalProvider, "linear"),
+  );
 }
 
 /**
  * Fold a recurring upstream issue into the open work item that already asks
- * for it, or return null when there is nothing to fold into.
+ * for it. Returns false when there is nothing to fold into.
  *
  * The SQL narrows on case-insensitive, trimmed title equality, which is
  * index-friendly and catches the byte-identical titles seen in production;
@@ -188,10 +96,10 @@ async function findOrCreateWorkItem(
  * is the safe direction: a visible duplicate beats losing a real request.
  */
 async function reuseOpenRecurrence(
-  payload: LinearIssuePayload,
+  issue: TrackerIssueDetail,
   projectId: string,
   workspaceId: string,
-): Promise<typeof workItems.$inferSelect | null> {
+): Promise<boolean> {
   const candidates = await db
     .select({
       id: workItems.id,
@@ -204,22 +112,21 @@ async function reuseOpenRecurrence(
         eq(workItems.workspaceId, workspaceId),
         eq(workItems.projectId, projectId),
         notInArray(workItems.status, [...CLOSED_STATUSES]),
-        sql`lower(btrim(${workItems.title})) = lower(btrim(${payload.data.title}))`,
+        sql`lower(btrim(${workItems.title})) = lower(btrim(${issue.title}))`,
       ),
     )
     .limit(50);
 
   const outcome = resolveRecurrence({
     incoming: {
-      title: payload.data.title,
+      title: issue.title,
       provider: "linear",
-      externalId: payload.data.id,
-      // Declared non-optional; resolveRecurrence normalises a missing value.
-      externalUrl: payload.url,
+      externalId: issue.id,
+      externalUrl: issue.url,
     },
     candidates,
   });
-  if (outcome.create) return null;
+  if (outcome.create) return false;
 
   const [current] = await db
     .select({ sourceMetadata: workItems.sourceMetadata })
@@ -227,7 +134,7 @@ async function reuseOpenRecurrence(
     .where(eq(workItems.id, outcome.reuseWorkItemId))
     .limit(1);
 
-  const [updated] = await db
+  await db
     .update(workItems)
     .set({
       sourceMetadata: appendRecurrence(
@@ -236,17 +143,19 @@ async function reuseOpenRecurrence(
       ),
       updatedAt: new Date().toISOString(),
     })
-    .where(eq(workItems.id, outcome.reuseWorkItemId))
-    .returning();
+    .where(eq(workItems.id, outcome.reuseWorkItemId));
 
   console.log(
-    `[linear-webhook] Issue ${payload.data.identifier} recurs an open work item ` +
+    `[linear-webhook] Issue ${issue.identifier} recurs an open work item ` +
       `(${outcome.reuseWorkItemId}); recorded its lineage instead of duplicating it`,
   );
-  return updated ?? null;
+  return true;
 }
 
-async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
+async function handleIssueCreate(
+  payload: LinearIssuePayload,
+  workspaceId: string,
+): Promise<void> {
   if (isBobOriginated(payload)) {
     console.log(
       `[linear-webhook] Skipping bob-originated issue ${payload.data.identifier}`,
@@ -254,60 +163,30 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
     return;
   }
 
-  const match = await resolveOrCreateProjectForIssue(payload);
-
-  if (!match) {
-    console.log(
-      `[linear-webhook] No Linear integration for team ${payload.data.team.key}, skipping`,
-    );
-    return;
-  }
-
-  const { project } = match;
-
-  const owner = await db.query.workspaceMembers.findFirst({
-    where: eq(workspaceMembers.workspaceId, project.workspaceId),
-    columns: { userId: true },
-    orderBy: (m, { asc }) => [asc(m.joinedAt)],
-  });
-
-  if (!owner) {
-    console.log(`[linear-webhook] No workspace member found, skipping`);
-    return;
-  }
-
   // Always track the issue as a work item so it shows on the Board — this is
   // decoupled from autoDispatch, which only controls whether we ALSO run an
-  // agent. (Previously autoDispatch=off skipped creation entirely, so synced
-  // projects looked empty.)
-  const workItem = await findOrCreateWorkItem(
-    payload,
-    project.id,
-    project.workspaceId,
-    owner.userId,
-  );
-
-  // Someone else is already working on it: track it, never run it.
-  if (payload.data.state.type === "started") {
-    console.log(
-      `[linear-webhook] ${payload.data.identifier} tracked for project ${project.key} (already started in the tracker)`,
-    );
-    return;
-  }
+  // agent.
+  const synced = await syncIssue(payload, workspaceId);
+  if (!synced?.created || !synced.project) return;
+  const { issue, project, workItemId, ownerUserId } = synced;
 
   // Preserve tracker intake during the handoff, but never enqueue a second
   // executor alongside the coordinator. This value comes from the runtime.
-  if (process.env.BOB_AUTOMATION_OWNER !== "legacy" || !project.automationSettings.autoDispatch) {
-    console.log(
-      `[linear-webhook] ${payload.data.identifier} tracked for project ${project.key} (automatic dispatch disabled)`,
-    );
+  // Only a card in Todo may run: Backlog is the human gate, and a started card
+  // is someone else's work.
+  if (
+    process.env.BOB_AUTOMATION_OWNER !== "legacy" ||
+    !project.automationSettings.autoDispatch ||
+    issue.state?.type !== "unstarted"
+  ) {
+    console.log(`[linear-webhook] ${issue.identifier} tracked for project ${project.key}`);
     return;
   }
 
   const [batch] = await db
     .insert(dispatchBatches)
     .values({
-      userId: owner.userId,
+      userId: ownerUserId,
       workspaceId: project.workspaceId,
       projectId: project.id,
       status: "dispatching",
@@ -322,10 +201,10 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
 
   await db.insert(dispatchItems).values({
     batchId: batch.id,
-    planningTaskId: workItem.id,
-    planningTaskIdentifier: payload.data.identifier,
-    title: payload.data.title,
-    description: payload.data.description,
+    planningTaskId: workItemId,
+    planningTaskIdentifier: issue.identifier,
+    title: issue.title,
+    description: issue.description,
     agentType: "opencode",
     status: "queued",
     sortOrder: 0,
@@ -338,19 +217,19 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
     );
 
     const result = await executeTask(
-      owner.userId,
+      ownerUserId,
       {
-        id: workItem.id,
-        identifier: payload.data.identifier,
-        title: payload.data.title,
-        description: payload.data.description,
+        id: workItemId,
+        identifier: issue.identifier,
+        title: issue.title,
+        description: issue.description,
         workspaceId: project.workspaceId,
         projectId: project.id,
         assigneeId: null,
-        labels: (payload.data.labels ?? []).map((l) => l.name),
-        priority: payload.data.priority,
+        labels: issue.labels.nodes.map((l) => l.name),
+        priority: issue.priority ?? 0,
         // Marks the run as tracker work: bob/GMA-612-<slug> branch naming.
-        externalId: payload.data.id,
+        externalId: issue.id,
         externalProvider: "linear",
       },
       { agentType: "opencode" },
@@ -367,11 +246,11 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
       .where(eq(dispatchBatches.id, batch.id));
 
     console.log(
-      `[linear-webhook] Dispatched ${payload.data.identifier} → taskRun ${result.taskRunId}`,
+      `[linear-webhook] Dispatched ${issue.identifier} → taskRun ${result.taskRunId}`,
     );
   } catch (err) {
     console.error(
-      `[linear-webhook] Failed to dispatch ${payload.data.identifier}:`,
+      `[linear-webhook] Failed to dispatch ${issue.identifier}:`,
       err,
     );
 
@@ -387,54 +266,37 @@ async function handleIssueCreate(payload: LinearIssuePayload): Promise<void> {
   }
 }
 
-async function handleIssueUpdate(payload: LinearIssuePayload): Promise<void> {
-  const existing = await db.query.workItems.findFirst({
-    where: and(
-      eq(workItems.externalId, payload.data.id),
-      eq(workItems.externalProvider, "linear"),
-    ),
-  });
+async function handleIssueUpdate(
+  payload: LinearIssuePayload,
+  workspaceId: string,
+): Promise<void> {
+  // An issue updated before Bob ever saw it is imported here, never run.
+  const synced = await syncIssue(payload, workspaceId);
+  if (!synced || synced.created) return;
 
-  // Onboard issues that were updated before their project was synced: create
-  // the project (if needed) and the work item so it appears on the Board.
-  if (!existing) {
-    if (isBobOriginated(payload)) return;
-    const match = await resolveOrCreateProjectForIssue(payload);
-    if (!match) return;
-    const owner = await db.query.workspaceMembers.findFirst({
-      where: eq(workspaceMembers.workspaceId, match.project.workspaceId),
-      columns: { userId: true },
-      orderBy: (m, { asc }) => [asc(m.joinedAt)],
-    });
-    if (!owner) return;
-    await findOrCreateWorkItem(
-      payload,
-      match.project.id,
-      match.project.workspaceId,
-      owner.userId,
-    );
-    return;
-  }
-
-  const updates: Record<string, unknown> = {};
-
+  const updates: Partial<typeof workItems.$inferInsert> = {};
   if (payload.updatedFrom?.title !== undefined) {
-    updates.title = payload.data.title;
+    updates.title = (synced.issue.title || "Untitled").slice(0, 256);
   }
   if (payload.updatedFrom?.description !== undefined) {
-    updates.description = payload.data.description;
+    updates.description = synced.issue.description;
   }
-  if (payload.updatedFrom?.stateId !== undefined) {
-    const status = statusForTrackerChange(existing.status, payload.data.state.type);
-    if (status) updates.status = status;
-  }
-
   if (Object.keys(updates).length > 0) {
-    await db
-      .update(workItems)
-      .set(updates)
-      .where(eq(workItems.id, existing.id));
+    await db.update(workItems).set(updates).where(eq(workItems.id, synced.workItemId));
   }
+}
+
+function syncIssue(payload: LinearIssuePayload, workspaceId: string) {
+  return syncTrackerIssue(
+    db,
+    { workspaceId, issueId: payload.data.id },
+    {
+      // The upstream job mints a NEW issue id for the same title every week, so
+      // matching on the id never finds the last copy and the board collected
+      // one per week. Fold a recurrence into the open item, keeping its lineage.
+      foldInto: (issue, projectId) => reuseOpenRecurrence(issue, projectId, workspaceId),
+    },
+  );
 }
 
 interface LinearCommentPayload {
@@ -472,25 +334,15 @@ async function handleCommentCreate(payload: LinearCommentPayload): Promise<void>
 }
 
 async function handleIssueRemove(payload: LinearIssuePayload): Promise<void> {
-  const existing = await db.query.workItems.findFirst({
-    where: and(
-      eq(workItems.externalId, payload.data.id),
-      eq(workItems.externalProvider, "linear"),
-    ),
-  });
-
-  if (!existing) return;
-
-  await db
-    .update(workItems)
-    .set({ status: "cancelled" })
-    .where(eq(workItems.id, existing.id));
+  await db.update(workItems).set({ status: "cancelled" }).where(trackedIssue(payload.data));
 }
 
 export async function processLinearWebhook(
   eventType: string,
   payload: Record<string, unknown>,
   deliveryId: string,
+  /** The Bob workspace whose signing secret verified this delivery. */
+  workspaceId: string,
 ): Promise<void> {
   return traceWebhook("linear", eventType, async () => {
     try {
@@ -515,10 +367,10 @@ export async function processLinearWebhook(
 
       switch (linearPayload.action) {
         case "create":
-          await handleIssueCreate(linearPayload);
+          await handleIssueCreate(linearPayload, workspaceId);
           break;
         case "update":
-          await handleIssueUpdate(linearPayload);
+          await handleIssueUpdate(linearPayload, workspaceId);
           break;
         case "remove":
           await handleIssueRemove(linearPayload);

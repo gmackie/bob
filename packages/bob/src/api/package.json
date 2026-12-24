@@ -51,6 +51,10 @@
       "types": "./dist/api/src/services/webhooks/processWebhook.d.ts",
       "default": "./src/services/webhooks/processWebhook.ts"
     },
+    "./services/webhooks/linearIntegration": {
+      "types": "./dist/api/src/services/webhooks/linearIntegration.d.ts",
+      "default": "./src/services/webhooks/linearIntegration.ts"
+    },
     "./services/webhooks/processLinearWebhook": {
       "types": "./dist/api/src/services/webhooks/processLinearWebhook.d.ts",
       "default": "./src/services/webhooks/processLinearWebhook.ts"
