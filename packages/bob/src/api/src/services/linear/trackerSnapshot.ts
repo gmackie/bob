@@ -94,8 +94,15 @@ const ISSUE_QUERY = `query BobSyncIssue($id: String!) {
   }
 }`;
 
-const COMMENTS_QUERY = `query BobSyncComments($id: String!) {
-  issue(id: $id) { comments(first: 25) { nodes { id body createdAt } } }
+// Kanbanger returns the oldest comments first, so the newest one is on the last
+// page: reading only the first would miss it on a long thread.
+const COMMENTS_QUERY = `query BobSyncComments($id: String!, $first: Int!, $after: String) {
+  issue(id: $id) {
+    comments(first: $first, after: $after) {
+      nodes { id body createdAt }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
 }`;
 
 /** Server-side failures (Cloudflare's 1101 arrives as a 500) and rate limits. */
@@ -149,19 +156,17 @@ async function request(
 async function readAll<T>(
   client: TrackerGraphQL,
   query: string,
-  field: "projects" | "issues",
+  field: string,
   opts: TrackerReadOptions,
+  variables: Record<string, unknown> = {},
+  pageOf = (data: unknown) => (data as Record<string, Page<T> | undefined> | undefined)?.[field],
 ): Promise<T[]> {
   const nodes: T[] = [];
   let after: string | null = null;
   for (;;) {
-    const data = (await request(
-      client,
-      query,
-      { first: TRACKER_PAGE, after },
-      opts,
-    )) as Record<string, Page<T> | undefined> | undefined;
-    const page = data?.[field];
+    const page = pageOf(
+      await request(client, query, { ...variables, first: TRACKER_PAGE, after }, opts),
+    );
     if (!page) throw new Error(`Tracker returned no ${field}`);
     nodes.push(...page.nodes);
     if (!page.pageInfo.hasNextPage) return nodes;
@@ -199,13 +204,18 @@ export async function readTrackerIssue(
   return data?.issue ?? null;
 }
 
-export async function readTrackerComments(
+export function readTrackerComments(
   client: TrackerGraphQL,
   issueId: string,
   opts: TrackerReadOptions = {},
 ): Promise<TrackerComment[]> {
-  const data = (await request(client, COMMENTS_QUERY, { id: issueId }, opts)) as
-    | { issue?: { comments: { nodes: TrackerComment[] } } | null }
-    | undefined;
-  return data?.issue?.comments.nodes ?? [];
+  return readAll<TrackerComment>(
+    client,
+    COMMENTS_QUERY,
+    "comments",
+    opts,
+    { id: issueId },
+    (data) =>
+      (data as { issue?: { comments: Page<TrackerComment> } | null } | undefined)?.issue?.comments,
+  );
 }
