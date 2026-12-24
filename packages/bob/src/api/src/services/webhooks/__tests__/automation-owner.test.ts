@@ -21,9 +21,8 @@ vi.mock("@bob/db/client", () => ({
       Object.assign([{ workspaceId: "workspace" }], { limit: async () => [] }),
     }) }),
     insert: (table: string) => ({
-      values: (row: unknown) => {
-        if (table === "work") calls.tracked(row);
-        else calls.queued(table);
+      values: () => {
+        calls.queued(table);
         return { returning: async () => [{ id: table }] };
       },
     }),
@@ -37,11 +36,20 @@ vi.mock("../processWebhook", () => ({
   markDeliveryProcessed: calls.processed,
   markDeliveryFailed: vi.fn(),
 }));
-vi.mock("../../linear/ensureLinearProject", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  ensureLinearProject: async () => ({
-    project: { id: "project", key: "BOB", workspaceId: "workspace", automationSettings: { autoDispatch: true } },
-  }),
+const card = vi.hoisted(() => ({ state: "unstarted" }));
+vi.mock("../../../handlers/linearSetup", () => ({
+  syncTrackerIssue: async (_db: unknown, input: { issueId: string }) => {
+    calls.tracked(input);
+    return {
+      issue: {
+        id: input.issueId, identifier: "BOB-136", title: "Test", description: null,
+        url: "", priority: 0, labelIds: [], labels: { nodes: [] },
+        state: { name: card.state, type: card.state }, project: { id: "p", name: "Bob" },
+      },
+      workItemId: "work", ownerUserId: "owner", created: true,
+      project: { id: "project", key: "BOB", workspaceId: "workspace", automationSettings: { autoDispatch: true } },
+    };
+  },
 }));
 vi.mock("../../tracker/changesRequested", () => ({}));
 vi.mock("../../integrations/title-recurrence", () => ({
@@ -53,6 +61,7 @@ const { processLinearWebhook } = await import("../processLinearWebhook");
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  card.state = "unstarted";
   vi.clearAllMocks();
 });
 
@@ -66,31 +75,30 @@ it.each(["paused", "coordinator", undefined, "legacy"])(
         id: "issue", identifier: "BOB-136", team: { id: "team" },
         state: { type: "unstarted" }, title: "Test", labels: [],
       },
-    }, "delivery");
-    expect(calls.tracked).toHaveBeenCalledWith(expect.objectContaining({ externalId: "issue" }));
+    }, "delivery", "workspace");
+    expect(calls.tracked).toHaveBeenCalledWith({ workspaceId: "workspace", issueId: "issue" });
     expect(calls.processed).toHaveBeenCalledWith("delivery");
     expect(calls.queued).toHaveBeenCalledTimes(owner === "legacy" ? 2 : 0);
     expect(calls.execute).toHaveBeenCalledTimes(owner === "legacy" ? 1 : 0);
   },
 );
 
-it.each(["create", "update"])(
-  "tracks an unseen issue someone else started as backlog, without running it (%s)",
-  async (action) => {
-    // Everything that would let the webhook start an agent is on.
-    vi.stubEnv("BOB_AUTOMATION_OWNER", "legacy");
-    await processLinearWebhook("Issue", {
-      action, type: "Issue", updatedFrom: { stateId: "todo" },
-      data: {
-        id: "issue", identifier: "BOB-168", team: { id: "team" },
-        state: { type: "started" }, title: "Test", labels: [],
-      },
-    }, "delivery");
-    expect(calls.tracked).toHaveBeenCalledWith(
-      expect.objectContaining({ externalId: "issue", status: "backlog" }),
-    );
-    expect(calls.queued).not.toHaveBeenCalled();
-    expect(calls.execute).not.toHaveBeenCalled();
-    expect(calls.processed).toHaveBeenCalledWith("delivery");
-  },
-);
+it.each([
+  ["create", "backlog"],
+  ["create", "started"],
+  ["create", "triage"],
+  ["update", "unstarted"],
+])("tracks but never runs an unseen issue (%s, %s)", async (action, state) => {
+  // Everything that would let the webhook start an agent is on.
+  vi.stubEnv("BOB_AUTOMATION_OWNER", "legacy");
+  card.state = state;
+  await processLinearWebhook("Issue", {
+    // The event is stale: only the card as the tracker has it now counts.
+    action, type: "Issue", updatedFrom: { stateId: "old" },
+    data: { id: "issue", identifier: "BOB-168", state: { type: "unstarted" }, title: "Test" },
+  }, "delivery", "workspace");
+  expect(calls.tracked).toHaveBeenCalledOnce();
+  expect(calls.queued).not.toHaveBeenCalled();
+  expect(calls.execute).not.toHaveBeenCalled();
+  expect(calls.processed).toHaveBeenCalledWith("delivery");
+});

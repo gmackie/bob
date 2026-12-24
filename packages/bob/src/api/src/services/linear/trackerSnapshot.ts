@@ -35,6 +35,12 @@ export interface TrackerIssue {
   project: { id: string } | null;
 }
 
+/** One issue read on its own, with the names a bulk page leaves out. */
+export interface TrackerIssueDetail extends TrackerIssue {
+  labels: { nodes: { id: string; name: string }[] };
+  project: { id: string; name: string } | null;
+}
+
 export interface TrackerComment {
   id: string;
   body: string;
@@ -76,6 +82,15 @@ const ISSUES_QUERY = `query BobSyncIssues($first: Int!, $after: String) {
       project { id }
     }
     pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+const ISSUE_QUERY = `query BobSyncIssue($id: String!) {
+  issue(id: $id) {
+    id identifier title description url priority labelIds
+    labels { nodes { id name } }
+    state { name type }
+    project { id name }
   }
 }`;
 
@@ -171,6 +186,17 @@ export function readTrackerIssues(
   opts: TrackerReadOptions = {},
 ): Promise<TrackerIssue[]> {
   return readAll<TrackerIssue>(client, ISSUES_QUERY, "issues", opts);
+}
+
+export async function readTrackerIssue(
+  client: TrackerGraphQL,
+  issueId: string,
+  opts: TrackerReadOptions = {},
+): Promise<TrackerIssueDetail | null> {
+  const data = (await request(client, ISSUE_QUERY, { id: issueId }, opts)) as
+    | { issue?: TrackerIssueDetail | null }
+    | undefined;
+  return data?.issue ?? null;
 }
 
 export async function readTrackerComments(

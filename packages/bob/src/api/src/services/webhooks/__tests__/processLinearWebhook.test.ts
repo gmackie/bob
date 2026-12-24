@@ -98,6 +98,11 @@ vi.mock("../../tracker/changesRequested", () => ({
   applyChangesRequested: (...args: unknown[]) => mockApplyChangesRequested(...args),
 }));
 
+const mockSyncTrackerIssue = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+vi.mock("../../../handlers/linearSetup", () => ({
+  syncTrackerIssue: (...args: unknown[]) => mockSyncTrackerIssue(...args),
+}));
+
 const { processLinearWebhook } = await import("../processLinearWebhook");
 
 interface LinearWebhookLabel {
@@ -169,7 +174,7 @@ describe("processLinearWebhook", () => {
 
   it("marks non-Issue events as processed without handling", async () => {
     const payload = { action: "create", type: "Comment", data: {} };
-    await processLinearWebhook("Comment", payload, "delivery-1");
+    await processLinearWebhook("Comment", payload, "delivery-1", "workspace-1");
 
     expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-1");
     expect(dbQueryMocks.workItemsFindFirst).not.toHaveBeenCalled();
@@ -183,86 +188,21 @@ describe("processLinearWebhook", () => {
       fn([{ webhookSigningSecret: null, linearTeamId: "team-linear-1" }]),
     );
 
-    await processLinearWebhook("Issue", payload, "delivery-2");
+    await processLinearWebhook("Issue", payload, "delivery-2", "workspace-1");
 
     expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-2");
+    expect(mockSyncTrackerIssue).not.toHaveBeenCalled();
     expect(dbInsertMock).not.toHaveBeenCalled();
-  });
-
-  it("skips when no matching project found", async () => {
-    const payload = makeIssuePayload();
-
-    dbSelectThenMock.mockImplementation((fn) => fn([]));
-
-    await processLinearWebhook("Issue", payload, "delivery-3");
-
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-3");
-    expect(mockExecuteTask).not.toHaveBeenCalled();
-  });
-
-  it("takes a queued item out of the queue when someone else starts it", async () => {
-    const payload = makeIssuePayload({
-      action: "update",
-      updatedFrom: { stateId: "old-state" },
-    });
-    payload.data.state = { id: "state-2", name: "In Progress", type: "started" };
-
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({
-      id: "work-item-1",
-      status: "todo",
-      externalId: "linear-issue-1",
-      externalProvider: "linear",
-    });
-
-    await processLinearWebhook("Issue", payload, "delivery-4");
-
-    expect(dbUpdateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "backlog" }),
-    );
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-4");
-  });
-
-  it("cancels work item on issue.remove", async () => {
-    const payload = makeIssuePayload({ action: "remove" });
-
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({
-      id: "work-item-1",
-      externalId: "linear-issue-1",
-      externalProvider: "linear",
-    });
-
-    await processLinearWebhook("Issue", payload, "delivery-5");
-
-    expect(dbUpdateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "cancelled" }),
-    );
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-5");
-  });
-
-  it("ignores issue.update when no matching work item exists", async () => {
-    const payload = makeIssuePayload({
-      action: "update",
-      updatedFrom: { stateId: "old-state" },
-    });
-
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce(null);
-
-    await processLinearWebhook("Issue", payload, "delivery-6");
-
-    expect(dbUpdateMock).not.toHaveBeenCalled();
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-6");
   });
 
   it("marks delivery failed on processing error", async () => {
     const payload = makeIssuePayload({ action: "update" });
     payload.updatedFrom = { stateId: "old-state" };
 
-    dbQueryMocks.workItemsFindFirst.mockRejectedValueOnce(
-      new Error("DB connection failed"),
-    );
+    mockSyncTrackerIssue.mockRejectedValueOnce(new Error("DB connection failed"));
 
     await expect(
-      processLinearWebhook("Issue", payload, "delivery-7"),
+      processLinearWebhook("Issue", payload, "delivery-7", "workspace-1"),
     ).rejects.toThrow("DB connection failed");
 
     expect(mockMarkDeliveryFailed).toHaveBeenCalledWith(
@@ -279,7 +219,7 @@ describe("processLinearWebhook", () => {
       data: { id: "comment-1", body: "Changes requested: add a test", issueId: "linear-issue-1", issue: { id: "linear-issue-1", identifier: "BOB-42" } },
     };
 
-    await processLinearWebhook("Comment", payload, "delivery-8");
+    await processLinearWebhook("Comment", payload, "delivery-8", "workspace-1");
 
     expect(mockApplyChangesRequested).toHaveBeenCalledWith(mockDb, {
       issueKeys: ["linear-issue-1", "linear-issue-1", "BOB-42"],
@@ -290,39 +230,4 @@ describe("processLinearWebhook", () => {
     expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-8");
   });
 
-  it("leaves an item Bob is running alone when the tracker reports it started", async () => {
-    const payload = makeIssuePayload({ action: "update", updatedFrom: { stateId: "todo-state" } });
-    payload.data.state = { id: "state-2", name: "In Progress", type: "started" };
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({ id: "work-item-1", status: "in_progress" });
-
-    await processLinearWebhook("Issue", payload, "delivery-10");
-
-    expect(dbUpdateMock).not.toHaveBeenCalled();
-  });
-
-  it("still closes an item Bob is running when the tracker completes it", async () => {
-    const payload = makeIssuePayload({ action: "update", updatedFrom: { stateId: "state-2" } });
-    payload.data.state = { id: "state-3", name: "Done", type: "completed" };
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({ id: "work-item-1", status: "in_progress" });
-
-    await processLinearWebhook("Issue", payload, "delivery-11");
-
-    expect(dbUpdateSetMock).toHaveBeenCalledWith(expect.objectContaining({ status: "done" }));
-  });
-
-  it("does not strand an in_review item as in_progress when the reviewer bounces it", async () => {
-    const payload = makeIssuePayload({ action: "update", updatedFrom: { stateId: "review-state" } });
-    payload.data.state = { id: "state-2", name: "In Progress", type: "started" };
-    dbQueryMocks.workItemsFindFirst.mockResolvedValueOnce({
-      id: "work-item-1",
-      status: "in_review",
-      externalId: "linear-issue-1",
-      externalProvider: "linear",
-    });
-
-    await processLinearWebhook("Issue", payload, "delivery-9");
-
-    expect(dbUpdateMock).not.toHaveBeenCalled();
-    expect(mockMarkDeliveryProcessed).toHaveBeenCalledWith("delivery-9");
-  });
 });

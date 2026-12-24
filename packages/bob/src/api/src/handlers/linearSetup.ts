@@ -23,9 +23,15 @@ import {
 import { agentOverrideFromLabels } from "../services/linear/agentLabel.js";
 import { queueOrderForPriority } from "../services/linear/priority.js";
 import { importedStatus, reconcileImportedStatus } from "../services/linear/reconcileStatus.js";
-import type { TrackerIssue } from "../services/linear/trackerSnapshot.js";
+import type {
+  TrackerGraphQL,
+  TrackerIssue,
+  TrackerIssueDetail,
+  TrackerReadOptions,
+} from "../services/linear/trackerSnapshot.js";
 import {
   readTrackerComments,
+  readTrackerIssue,
   readTrackerIssues,
   readTrackerProjects,
 } from "../services/linear/trackerSnapshot.js";
@@ -187,6 +193,7 @@ const EXISTING_COLUMNS = {
   agentTypeOverride: workItems.agentTypeOverride,
   sourceMetadata: workItems.sourceMetadata,
   queueSortOrder: workItems.queueSortOrder,
+  updatedAt: workItems.updatedAt,
 };
 
 async function loadExistingItems(db: Db, issues: TrackerIssue[]) {
@@ -208,6 +215,208 @@ async function loadExistingItems(db: Db, issues: TrackerIssue[]) {
     }
   }
   return byKey;
+}
+
+type ExistingItem =
+  Awaited<ReturnType<typeof loadExistingItems>> extends Map<string, infer Row> ? Row : never;
+
+/** Label id → name. null = lookup failed, so label-driven overrides are left alone. */
+type LabelNames = Map<string, string> | null;
+
+/** The digest Bob publishes to the tracker is not work for Bob. */
+function isBobReport(issue: TrackerIssue): boolean {
+  return issue.title === PINNED_TITLE || !!issue.description?.includes(REPORT_MARKER);
+}
+
+function labelOverrideOf(issue: TrackerIssue, labelNameById: LabelNames) {
+  return labelNameById
+    ? agentOverrideFromLabels((issue.labelIds ?? []).map((id) => labelNameById.get(id) ?? ""))
+    : null;
+}
+
+/** The work item for an open tracker issue Bob has not seen before. */
+function newWorkItem(
+  issue: TrackerIssue,
+  labelNameById: LabelNames,
+  owner: { ownerUserId: string; workspaceId: string; projectId: string },
+): typeof workItems.$inferInsert {
+  const labelOverride = labelOverrideOf(issue, labelNameById);
+  return {
+    ...owner,
+    kind: "task",
+    title: (issue.title || "Untitled").slice(0, 256),
+    description: issue.description ?? null,
+    status: importedStatus(issue.state?.type ?? "backlog"),
+    queueSortOrder: queueOrderForPriority(issue.priority),
+    externalId: issue.id,
+    externalProvider: "linear",
+    externalUrl: issue.url,
+    // Keyed by the issue UUID; the human identifier (GMA-612) is what
+    // Bob's branch names, PR titles and commit trailers carry.
+    sourceMetadata: {
+      trackerIdentifier: issue.identifier,
+      ...(labelOverride ? { agentOverrideSource: "label" } : {}),
+    },
+    ...(labelOverride ? { agentTypeOverride: labelOverride } : {}),
+  };
+}
+
+/**
+ * Bring an imported item in line with its tracker card: mirror the queue and
+ * closure state so a card promoted Backlog→Todo (or closed) reaches Bob.
+ * Returns the number of changes written.
+ */
+async function reconcileWorkItem(
+  db: Db,
+  tracker: TrackerGraphQL,
+  issue: TrackerIssue,
+  existing: ExistingItem,
+  labelNameById: LabelNames,
+  read: TrackerReadOptions,
+): Promise<number> {
+  const stateType = issue.state?.type ?? "backlog";
+  const labelOverride = labelOverrideOf(issue, labelNameById);
+  let changes = 0;
+
+  const patch: Partial<typeof workItems.$inferInsert> = {};
+  const next = reconcileImportedStatus(existing.status, stateType, {
+    resumesReview: readChangesRequested(existing.sourceMetadata)?.pending === true,
+  });
+  if (next) patch.status = next;
+
+  // Keep dispatch order in step with the tracker's priority so raising
+  // a card to Urgent actually moves it up Bob's queue.
+  const queueOrder = queueOrderForPriority(issue.priority);
+  if (existing.queueSortOrder !== queueOrder) patch.queueSortOrder = queueOrder;
+
+  // Keep the label-driven agent override in sync. Only overrides Bob
+  // set FROM a label are cleared when the label goes away — a manual
+  // override set in Bob's UI is left alone.
+  const meta = { ...existing.sourceMetadata } as Record<string, unknown>;
+  const fromLabel = meta.agentOverrideSource === "label";
+  if (labelOverride && existing.agentTypeOverride !== labelOverride) {
+    patch.agentTypeOverride = labelOverride;
+    patch.sourceMetadata = { ...meta, agentOverrideSource: "label" };
+  } else if (labelNameById && !labelOverride && fromLabel && existing.agentTypeOverride) {
+    patch.agentTypeOverride = null;
+    const { agentOverrideSource: _dropped, ...rest } = meta;
+    patch.sourceMetadata = rest;
+  }
+
+  if (Object.keys(patch).length) {
+    // Bob may have claimed this item since it was read. Only write over the
+    // status the decision was based on; the next pass picks up anything
+    // skipped here.
+    const written = await db
+      .update(workItems)
+      .set(patch)
+      .where(and(eq(workItems.id, existing.id), eq(workItems.status, existing.status)))
+      .returning({ id: workItems.id });
+    changes += written.length;
+  }
+
+  // Backstop for a missed Comment webhook: Bob handed this over for
+  // review, but the tracker moved it back to a non-review "started"
+  // state — the reviewer requested changes. Find their note and resume.
+  if (
+    existing.status === "in_review" &&
+    stateType === "started" &&
+    !/review/i.test(issue.state?.name ?? "")
+  ) {
+    const lastReady = meta.lastReviewRequestAt;
+    const request = findChangesRequestComment(
+      await readTrackerComments(tracker, issue.id, read),
+      typeof lastReady === "string" ? lastReady : null,
+    );
+    if (request) {
+      const applied = await applyChangesRequested(db, {
+        issueKeys: [issue.id, issue.identifier],
+        commentId: request.id,
+        body: request.body,
+        source: "sync",
+      });
+      if (applied.applied) changes++;
+    }
+  }
+  return changes;
+}
+
+export interface TrackerIssueSyncResult {
+  issue: TrackerIssueDetail;
+  workItemId: string;
+  project: typeof projects.$inferSelect | null;
+  ownerUserId: string;
+  created: boolean;
+}
+
+/**
+ * Bring one tracker issue up to date, by the same rules as the full sync.
+ *
+ * The webhook uses this. It reads the issue from the tracker rather than
+ * trusting the event, so deliveries that arrive late or out of order cannot
+ * put an old state back. Returns null when the issue is not Bob's to track:
+ * already closed when first seen, one of Bob's own reports, or without a
+ * project (the full sync skips those too).
+ */
+export async function syncTrackerIssue(
+  db: Db,
+  input: { workspaceId: string; issueId: string },
+  opts: {
+    /** Asked before an unseen issue is imported; true = already handled. */
+    foldInto?: (issue: TrackerIssueDetail, projectId: string) => Promise<boolean>;
+  } = {},
+): Promise<TrackerIssueSyncResult | null> {
+  const tracker = (await getLinearClient(db, input.workspaceId)).client;
+  // The sender waits up to 30 s for an answer.
+  const read = { timeoutMs: 8_000 };
+  const issue = await readTrackerIssue(tracker, input.issueId, read);
+  if (!issue || isBobReport(issue)) return null;
+
+  const owner = await db.query.workspaceMembers.findFirst({
+    where: eq(workspaceMembers.workspaceId, input.workspaceId),
+    columns: { userId: true },
+    orderBy: (m, { asc }) => [asc(m.joinedAt)],
+  });
+  if (!owner) return null;
+
+  const labelNameById = new Map(issue.labels.nodes.map((l) => [l.id, l.name]));
+  const rows = await loadExistingItems(db, [issue]);
+  const existing = rows.get(issue.id) ?? rows.get(issue.identifier);
+  if (existing) {
+    await reconcileWorkItem(db, tracker, issue, existing, labelNameById, read);
+    return {
+      issue,
+      workItemId: existing.id,
+      project: null,
+      ownerUserId: owner.userId,
+      created: false,
+    };
+  }
+
+  if (!issue.project || !isOpenLinearState(issue.state?.type ?? "backlog")) return null;
+  const { project } = await ensureLinearProject(db, {
+    workspaceId: input.workspaceId,
+    linearProjectId: issue.project.id,
+    name: issue.project.name,
+    autoDispatch: false,
+  });
+  if (await opts.foldInto?.(issue, project.id)) return null;
+
+  // The full sync, or a second delivery, can import the same issue meanwhile.
+  const [item] = await db
+    .insert(workItems)
+    .values(
+      newWorkItem(issue, labelNameById, {
+        ownerUserId: owner.userId,
+        workspaceId: input.workspaceId,
+        projectId: project.id,
+      }),
+    )
+    .onConflictDoNothing()
+    .returning({ id: workItems.id });
+  return item
+    ? { issue, workItemId: item.id, project, ownerUserId: owner.userId, created: true }
+    : null;
 }
 
 /**
@@ -280,7 +489,7 @@ export async function syncLinearProjects(
     // label pins the agent auto-drain uses for that card (see agentLabel.ts).
     // null = lookup failed: leave overrides alone, rather than reading every
     // card as unlabelled and clearing them.
-    let labelNameById: Map<string, string> | null = null;
+    let labelNameById: LabelNames = null;
     try {
       const labels = await client.issueLabels({ first: 250 });
       labelNameById = new Map(labels.nodes.map((l) => [l.id, l.name]));
@@ -289,12 +498,12 @@ export async function syncLinearProjects(
     }
 
     stage = "reading issues";
+    const readFrom = Date.now();
     const issues = (await readTrackerIssues(tracker, { checkpoint })).filter(
       (issue) =>
         issue.project !== null &&
         projectIdByTrackerId.has(issue.project.id) &&
-        issue.title !== PINNED_TITLE &&
-        !issue.description?.includes(REPORT_MARKER),
+        !isBobReport(issue),
     );
     const existingByKey = await loadExistingItems(ctx.db, issues);
 
@@ -302,103 +511,26 @@ export async function syncLinearProjects(
     const inserts: (typeof workItems.$inferInsert)[] = [];
     for (const issue of issues) {
       checkpoint();
-      const stateType = issue.state?.type ?? "backlog";
-      const labelOverride = labelNameById
-        ? agentOverrideFromLabels((issue.labelIds ?? []).map((id) => labelNameById.get(id) ?? ""))
-        : null;
       const existing = existingByKey.get(issue.id) ?? existingByKey.get(issue.identifier);
-
       if (!existing) {
         const projectId = issue.project && projectIdByTrackerId.get(issue.project.id);
-        if (!projectId || !isOpenLinearState(stateType)) continue;
-        inserts.push({
-          ownerUserId: owner.userId,
-          workspaceId: input.workspaceId,
-          projectId,
-          kind: "task",
-          title: (issue.title || "Untitled").slice(0, 256),
-          description: issue.description ?? null,
-          status: importedStatus(stateType),
-          queueSortOrder: queueOrderForPriority(issue.priority),
-          externalId: issue.id,
-          externalProvider: "linear",
-          externalUrl: issue.url,
-          // Keyed by the issue UUID; the human identifier (GMA-612) is what
-          // Bob's branch names, PR titles and commit trailers carry.
-          sourceMetadata: {
-            trackerIdentifier: issue.identifier,
-            ...(labelOverride ? { agentOverrideSource: "label" } : {}),
-          },
-          ...(labelOverride ? { agentTypeOverride: labelOverride } : {}),
-        });
+        if (!projectId || !isOpenLinearState(issue.state?.type ?? "backlog")) continue;
+        inserts.push(
+          newWorkItem(issue, labelNameById, {
+            ownerUserId: owner.userId,
+            workspaceId: input.workspaceId,
+            projectId,
+          }),
+        );
         continue;
       }
-
+      // A webhook or Bob itself changed this item after the read began, so
+      // this copy of the card may be the older one. The next pass decides.
+      if (existing.updatedAt && Date.parse(existing.updatedAt) >= readFrom) continue;
       try {
-        // Already imported: mirror the tracker's queue/closure state so a
-        // card promoted Backlog→Todo (or closed) in Kanbanger reaches Bob.
-        // The sync was insert-only before this, which left the tracker full
-        // of Todo while Bob's dispatchable queue sat empty.
-        const patch: Partial<typeof workItems.$inferInsert> = {};
-        const next = reconcileImportedStatus(existing.status, stateType, {
-          resumesReview: readChangesRequested(existing.sourceMetadata)?.pending === true,
+        issuesUpdated += await reconcileWorkItem(ctx.db, tracker, issue, existing, labelNameById, {
+          checkpoint,
         });
-        if (next) patch.status = next;
-
-        // Keep dispatch order in step with the tracker's priority so raising
-        // a card to Urgent actually moves it up Bob's queue.
-        const queueOrder = queueOrderForPriority(issue.priority);
-        if (existing.queueSortOrder !== queueOrder) patch.queueSortOrder = queueOrder;
-
-        // Keep the label-driven agent override in sync. Only overrides Bob
-        // set FROM a label are cleared when the label goes away — a manual
-        // override set in Bob's UI is left alone.
-        const meta = { ...existing.sourceMetadata } as Record<string, unknown>;
-        const fromLabel = meta.agentOverrideSource === "label";
-        if (labelOverride && existing.agentTypeOverride !== labelOverride) {
-          patch.agentTypeOverride = labelOverride;
-          patch.sourceMetadata = { ...meta, agentOverrideSource: "label" };
-        } else if (labelNameById && !labelOverride && fromLabel && existing.agentTypeOverride) {
-          patch.agentTypeOverride = null;
-          const { agentOverrideSource: _dropped, ...rest } = meta;
-          patch.sourceMetadata = rest;
-        }
-
-        if (Object.keys(patch).length) {
-          // Rows were read in bulk, so Bob may have claimed this one since.
-          // Only write over the status the decision was based on; the next
-          // pass picks up anything skipped here.
-          const written = await ctx.db
-            .update(workItems)
-            .set(patch)
-            .where(and(eq(workItems.id, existing.id), eq(workItems.status, existing.status)))
-            .returning({ id: workItems.id });
-          issuesUpdated += written.length;
-        }
-
-        // Backstop for a missed Comment webhook: Bob handed this over for
-        // review, but the tracker moved it back to a non-review "started"
-        // state — the reviewer requested changes. Find their note and resume.
-        if (
-          existing.status === "in_review" &&
-          stateType === "started" &&
-          !/review/i.test(issue.state?.name ?? "")
-        ) {
-          const lastReady = meta.lastReviewRequestAt;
-          const request = findChangesRequestComment(
-            await readTrackerComments(tracker, issue.id, { checkpoint }),
-            typeof lastReady === "string" ? lastReady : null,
-          );
-          if (request) {
-            const applied = await applyChangesRequested(ctx.db, {
-              issueKeys: [issue.id, issue.identifier],
-              commentId: request.id,
-              body: request.body,
-              source: "sync",
-            });
-            if (applied.applied) issuesUpdated++;
-          }
-        }
       } catch (err) {
         failures++;
         console.error(`[linear-sync] Failed to update ${issue.identifier}:`, err);

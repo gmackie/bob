@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { eq, and } from "@bob/db";
 import { db } from "@bob/db/client";
-import { workspaceIntegrations } from "@bob/db/schema";
-import { verifyLinearSignature } from "@bob/api/services/webhooks/verify";
+import { findIntegrationBySignature } from "@bob/api/services/webhooks/linearIntegration";
 import {
   recordWebhookDelivery,
 } from "@bob/api/services/webhooks/processWebhook";
@@ -22,34 +20,9 @@ export async function POST(request: Request) {
 
   const action = (payload.action as string) ?? null;
   const eventType = (payload.type as string) ?? "unknown";
-  const teamId = (payload.data as any)?.team?.id as string | undefined;
 
-  if (!teamId) {
-    return NextResponse.json({ error: "Missing team ID" }, { status: 400 });
-  }
-
-  const integration = await db
-    .select({ webhookSigningSecret: workspaceIntegrations.webhookSigningSecret })
-    .from(workspaceIntegrations)
-    .where(
-      and(
-        eq(workspaceIntegrations.provider, "linear"),
-        eq(workspaceIntegrations.enabled, true),
-        eq(workspaceIntegrations.linearTeamId, teamId),
-      ),
-    )
-    .then((rows) => rows[0]);
-
+  const integration = await findIntegrationBySignature(db, rawBody, signature);
   if (!integration) {
-    return NextResponse.json({ error: "No integration for team" }, { status: 404 });
-  }
-
-  const secret = integration.webhookSigningSecret;
-  const signatureValid = secret
-    ? verifyLinearSignature(rawBody, signature, secret)
-    : true;
-
-  if (!signatureValid) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -63,7 +36,7 @@ export async function POST(request: Request) {
     deliveryId,
     eventType,
     action,
-    signatureValid,
+    signatureValid: true,
     headers,
     payload,
   });
@@ -73,7 +46,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await processLinearWebhook(eventType, payload, recordId);
+    await processLinearWebhook(eventType, payload, recordId, integration.workspaceId);
   } catch (error) {
     console.error("[webhook:linear] Processing failed:", error);
   }
