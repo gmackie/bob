@@ -61,7 +61,7 @@ export interface AdapterCommand {
   runtime?: {
     systemPrompt?: string;
     model?: string;
-    permissionMode: "prompt" | "skip";
+    permissionMode: "prompt" | "skip" | "deny";
     session?: { mode: "start" | "resume" | "fork"; sessionId?: string };
     billingPolicy: RuntimeBillingPolicy;
     authMode: RuntimeAuthMode;
@@ -101,8 +101,10 @@ export interface BuildCommandOptions {
    * that a human resolves via AdapterProcessHandle.respondPermission.
    * "skip": legacy full-autonomy behavior (--dangerously-skip-permissions);
    * selected by personas with autonomyLevel "full".
+   * "deny": the agent gets only `allowedTools`; every other call is refused
+   * without asking. Adapters that cannot enforce this must throw.
    */
-  permissionMode?: "prompt" | "skip";
+  permissionMode?: "prompt" | "skip" | "deny";
   /** Prefer authenticated subscription clients unless an explicit policy permits API billing. */
   billingPolicy?: RuntimeBillingPolicy;
   /** Authentication source selected by the trusted runtime broker. */

@@ -175,6 +175,22 @@ describe("ClaudeAdapter", () => {
     expect(command.args[toolsIdx + 1]).toBe("Read,Bash");
   });
 
+  it("denies everything outside the list in deny mode", () => {
+    const { args } = new ClaudeAdapter().buildCommand({
+      prompt: "do the thing",
+      workspaceRoot: "/tmp/ws",
+      allowedTools: ["Read", "Bash(git diff *)", "Bash(git log *)", "mcp__bob__read"],
+      permissionMode: "deny",
+    });
+
+    expect(args).not.toContain("--dangerously-skip-permissions");
+    expect(args).not.toContain("--permission-prompt-tool");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Bash");
+    expect(args[args.indexOf("--allowedTools") + 1]).toContain("mcp__bob__read");
+  });
+
   it("passes the dispatcher's reasoning effort as --effort, and omits it when unset", () => {
     const adapter = new ClaudeAdapter();
     const withEffort = adapter.buildCommand({

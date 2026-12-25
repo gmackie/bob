@@ -211,6 +211,10 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   buildCommand(opts: BuildCommandOptions): AdapterCommand {
+    if (opts.permissionMode === "deny") {
+      throw new Error("Codex cannot enforce a tool list. Use Claude or remove the list.");
+    }
+
     const args = ["app-server"];
     args.push(...buildCodexMcpConfigArgs(this.mcpServers));
     if (opts.reasoningEffort) {

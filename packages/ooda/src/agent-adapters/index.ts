@@ -20,7 +20,7 @@ export {
 } from "./types";
 
 export { CodexAdapter } from "./codex-adapter";
-export { ClaudeAdapter } from "./claude-adapter";
+export { ClaudeAdapter, claudeDenyArgs } from "./claude-adapter";
 export { GrokAdapter } from "./grok-adapter";
 
 export { AcpClient, type AcpClientOptions } from "./acp-client";

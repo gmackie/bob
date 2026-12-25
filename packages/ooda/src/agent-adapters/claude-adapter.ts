@@ -26,6 +26,26 @@ import type {
 const STDIN_IDLE_CLOSE_MS = () =>
   Number(process.env.CLAUDE_STDIN_IDLE_CLOSE_MS ?? 3_000);
 
+/**
+ * Limits Claude to a tool list: only the listed built-in tools exist, any other
+ * call is refused, and no settings file can widen the list. The caller still
+ * passes the list itself as `--allowedTools`.
+ */
+export function claudeDenyArgs(allowedTools: readonly string[]): string[] {
+  const builtIn = allowedTools
+    .filter((tool) => !tool.startsWith("mcp__"))
+    .map((tool) => tool.replace(/\(.*$/s, ""));
+
+  return [
+    "--permission-mode",
+    "dontAsk",
+    "--setting-sources",
+    "",
+    "--tools",
+    [...new Set(builtIn)].join(","),
+  ];
+}
+
 export class ClaudeAdapter implements AgentAdapter {
   id = "claude" as const;
   name = "Claude Code" as const;
@@ -102,6 +122,8 @@ export class ClaudeAdapter implements AgentAdapter {
     // the installed CLI's real behavior before the runner relies on it.
     if ((opts.permissionMode ?? "prompt") === "skip") {
       args.push("--dangerously-skip-permissions");
+    } else if (opts.permissionMode === "deny") {
+      args.push(...claudeDenyArgs(opts.allowedTools ?? []));
     } else {
       const promptArgs = (
         process.env.CLAUDE_PERMISSION_PROMPT_ARGS ??

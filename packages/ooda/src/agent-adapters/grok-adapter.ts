@@ -82,6 +82,10 @@ export class GrokAdapter implements AgentAdapter {
   }
 
   buildCommand(opts: BuildCommandOptions): AdapterCommand {
+    if (opts.permissionMode === "deny") {
+      throw new Error("Grok cannot enforce a tool list. Use Claude or remove the list.");
+    }
+
     // grok CLI grammar: top-level opts -> `agent` -> agent opts -> `stdio`.
     // `--cwd` is top-level; `--always-approve` is an `agent` option; the
     // `agent stdio` subcommand takes no flags of its own. (Verified against
