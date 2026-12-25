@@ -32,6 +32,14 @@ describe("Bob gateway CLI commands", () => {
     expect(args[args.indexOf("--allowedTools") + 1]).toBe("Read,Bash(git diff *)");
   });
 
+  it("keeps the prompt out of the tool list when there is no system prompt", () => {
+    const { args } = buildCliCommand("claude", "go", {
+      personaConfig: { allowedTools: ["Read"] },
+    });
+
+    expect(args.slice(-4)).toEqual(["--allowedTools", "Read", "--", "go"]);
+  });
+
   it.each(["codex", "cursor", "grok", "unknown"])("refuses a tool list on %s", (agent) => {
     expect(() =>
       buildCliCommand(agent, "go", { personaConfig: { allowedTools: ["Read"] } }),

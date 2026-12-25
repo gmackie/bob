@@ -92,7 +92,12 @@ for _ in $(seq 1 30); do
 done
 systemctl is-active --quiet ooda-runner.service || { echo "ooda-runner did not start" >&2; exit 1; }
 pid="$(systemctl show -p MainPID --value ooda-runner.service)"
-cwd="$(sudo -n readlink -f "/proc/${pid}/cwd")"
+# systemd reports the service active before the process enters its directory.
+for _ in $(seq 1 10); do
+  cwd="$(sudo -n readlink -f "/proc/${pid}/cwd" || true)"
+  [ "$cwd" = "$rel/apps/ooda-runner" ] && break
+  sleep 1
+done
 [ "$cwd" = "$rel/apps/ooda-runner" ] || { echo "Running process cwd is ${cwd}" >&2; exit 1; }
 echo "ooda-runner ${pid} runs ${rel}"
 ACTIVATE
