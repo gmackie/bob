@@ -258,7 +258,8 @@ export function buildCliCommand(
       if (persona?.model) args.push("--model", persona.model);
       if (persona?.allowedTools?.length) args.push("--allowedTools", persona.allowedTools.join(","));
       if (persona?.systemPrompt) args.push("--append-system-prompt", persona.systemPrompt);
-      args.push(prompt);
+      // `--allowedTools` takes several values and would swallow a bare prompt.
+      args.push("--", prompt);
       return { command: "claude", args };
     }
     case "codex": {
