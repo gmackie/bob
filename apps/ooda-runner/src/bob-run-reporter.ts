@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { tracedFetch } from "@gmacko/core/telemetry/deep";
 import {
   getTraceReference,
@@ -35,6 +36,8 @@ export class BobRunReporter {
   private readonly apiKey: string | undefined;
   private readonly workspaceId: string | undefined;
   readonly enabled: boolean;
+  /** Hash of the last log Bob accepted, per open run. */
+  private readonly acceptedLogs = new Map<string, string>();
 
   constructor(config: BobRunReporterConfig) {
     this.baseUrl = config.baseUrl?.replace(/\/+$/, "");
@@ -153,11 +156,16 @@ export class BobRunReporter {
     if (!runId || !this.enabled || !output) return;
     const tail =
       output.length > MAX_LOG_CHARS ? output.slice(-MAX_LOG_CHARS) : output;
-    await this.call("POST", `/api/v1/runs/${runId}/artifacts`, {
+    // Every upload adds a row, and callers flush on a timer. A hung agent once
+    // stored the same log tens of thousands of times (BOB-244).
+    const hash = createHash("sha256").update(tail).digest("hex");
+    if (this.acceptedLogs.get(runId) === hash) return;
+    const accepted = await this.call("POST", `/api/v1/runs/${runId}/artifacts`, {
       type: "log",
       storageKey: `inline:${runId}:log`,
       metadata: { content: tail, truncated: output.length > MAX_LOG_CHARS },
     });
+    if (accepted !== null) this.acceptedLogs.set(runId, hash);
   }
 
   /** Attach a unified diff as a `diff` artifact (inline in metadata). */
@@ -179,6 +187,7 @@ export class BobRunReporter {
     summary?: Record<string, unknown>,
   ): Promise<void> {
     if (!runId || !this.enabled) return;
+    this.acceptedLogs.delete(runId);
     await this.call("PATCH", `/api/v1/runs/${runId}`, { status, summary });
     const trace = getTraceReference();
     if (trace) await this.pushTrace(runId, trace);
