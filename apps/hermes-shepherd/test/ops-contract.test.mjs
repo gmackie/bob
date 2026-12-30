@@ -115,6 +115,9 @@ test("Hermes backup transport pins the host key and prunes both ends", async () 
   const script = await readOps("hermes-backup.sh");
   assert.match(script, /StrictHostKeyChecking=yes/);
   assert.match(script, /UserKnownHostsFile=/);
+  // hetzner-master's public address. Tailscale SSH can demand an interactive
+  // sign-in, which this job cannot answer. The alias keeps the host key pinned.
+  assert.match(script, /-o HostName=5\.78\.106\.236 -o HostKeyAlias=hetzner-master /);
   assert.match(script, /-mtime \+7 -delete/);
   assert.match(script, /-mtime \+30 -delete/);
   assert.doesNotMatch(script, /StrictHostKeyChecking=no/);
