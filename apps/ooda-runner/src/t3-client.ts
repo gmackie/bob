@@ -1,3 +1,4 @@
+import { redactDetail } from "@bob/execution/providers";
 import WebSocket from "ws";
 
 export interface T3Config {
@@ -16,6 +17,29 @@ export interface T3Projection {
 
 /** T3 protocol 2 uses a short-lived WebSocket ticket, never a token in the URL. */
 export class T3UnavailableError extends Error {}
+
+/** T3 answered and refused. `reason` is T3's own user-facing explanation, when it gave one. */
+export class T3RejectedError extends Error {
+  constructor(tag: string, readonly reason?: string) {
+    super(`T3 ${tag}: ${reason ?? "request rejected"}`);
+  }
+}
+
+/**
+ * The `detail` T3 writes for its own users. Everything else in a failure
+ * (`cause`, defects) may include provider configuration, so it stays out.
+ */
+function rejectionReason(exit: unknown): string | undefined {
+  const cause = (exit as { cause?: unknown } | undefined)?.cause;
+  if (!Array.isArray(cause)) return undefined;
+  for (const entry of cause) {
+    const error = entry?._tag === "Fail" ? entry.error : undefined;
+    if (error?._tag === "OrchestrationV2DispatchCommandError" && typeof error.detail === "string" && error.detail.trim()) {
+      return redactDetail(error.detail.trim());
+    }
+  }
+  return undefined;
+}
 
 export class T3Client {
   constructor(private readonly config: T3Config) {}
@@ -60,8 +84,7 @@ export class T3Client {
           for (const frame of (Array.isArray(parsed) ? parsed : [parsed])) {
             if (frame?._tag !== "Exit" || frame.requestId !== "1") continue;
             if (frame.exit?._tag === "Success") finish(undefined, frame.exit.value as T);
-            // Errors may include provider configuration: do not copy server payloads to Bob logs.
-            else finish(new Error(`T3 ${tag}: request rejected`));
+            else finish(new T3RejectedError(tag, rejectionReason(frame.exit)));
           }
         } catch { finish(new Error(`T3 ${tag}: invalid response`)); }
       });
