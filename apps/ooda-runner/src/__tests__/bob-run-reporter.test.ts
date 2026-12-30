@@ -99,6 +99,26 @@ describe("BobRunReporter", () => {
     expect(calls[0].body.metadata.content).toBe("hello stdout");
   });
 
+  it("uploads a log only when it changed since the last accepted upload (BOB-244)", async () => {
+    const uploads: string[] = [];
+    let accept = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.type === "log") uploads.push(body.metadata.content);
+      return new Response("{}", { status: accept ? 200 : 503 });
+    });
+
+    const r = new BobRunReporter(CFG);
+    await r.pushLog("run-9", "one");
+    accept = true;
+    await r.pushLog("run-9", "one"); // the first upload was refused, so it is sent again
+    await r.pushLog("run-9", "one");
+    await r.pushLog("run-9", "one two");
+    await r.pushLog("run-9", "one two");
+    await r.pushLog("run-10", "one two"); // another run has its own log
+    expect(uploads).toEqual(["one", "one", "one two", "one two"]);
+  });
+
   it("never throws when the network fails", async () => {
     vi.spyOn(globalThis, "fetch" as any).mockRejectedValue(
       new Error("ECONNREFUSED"),

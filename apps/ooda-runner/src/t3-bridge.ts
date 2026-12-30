@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { T3UnavailableError, T3Client, type T3Config, type T3Projection } from "./t3-client";
+import { T3RejectedError, T3UnavailableError, T3Client, type T3Config, type T3Projection } from "./t3-client";
 
 export interface T3Task {
   sessionId: string;
@@ -19,6 +19,19 @@ export interface T3Task {
 }
 export const t3ThreadId = (sessionId: string) => `bob-${createHash("sha256").update(sessionId).digest("hex").slice(0,32)}`;
 const terminal = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
+
+/** What to tell the user when their follow-up fails. Their text stays in the Bob transcript. */
+function followUpFailure(error: Error): Error {
+  if (error instanceof T3RejectedError) {
+    const reason = (error.reason ?? "T3 rejected it").replace(/\.$/, "");
+    return new Error(`Your message was not delivered: ${reason}. Send it again to retry.`);
+  }
+  // No answer: T3 may have accepted the message before the connection dropped.
+  if (error instanceof T3UnavailableError) {
+    return new Error("T3 did not confirm your message. Check the reply before sending it again.");
+  }
+  return error;
+}
 
 /**
  * GenTrellis research dispatches declare their source. Prompt matching remains
@@ -89,17 +102,22 @@ export async function runBridge(config: T3Config, task: T3Task) {
       if (message.type === "stop") {
         stopping = true;
       } else if (message.type === "user") {
-        const question = projection?.runtimeRequests.find(r => r.kind === "user_input" && r.status === "pending");
-        if (question) {
-          const item = projection.turnItems.find(i => i.requestId === question.id);
-          if (item?.questions?.length !== 1) throw new Error("Multiple T3 questions are pending; answer them in the T3 server thread");
-          await dispatch({ type: "runtime-request.respond", requestId: question.id,
-            answers: { [item.questions[0]!.id]: message.message.content } });
-          return;
-        }
-        const run = activeRun();
-        await dispatch({ type: "message.dispatch", messageId: randomUUID(), text: message.message.content, attachments: [],
-          dispatchMode: run ? { type: "steer_active", targetRunId: run.id } : { type: "start_immediately" } });
+        try {
+          const question = projection?.runtimeRequests.find(r => r.kind === "user_input" && r.status === "pending");
+          if (question) {
+            const item = projection.turnItems.find(i => i.requestId === question.id);
+            const [asked, ...others] = item?.questions ?? [];
+            if (!asked || others.length > 0) throw new Error("Multiple T3 questions are pending; answer them in the T3 server thread");
+            await dispatch({ type: "runtime-request.respond", requestId: question.id,
+              answers: { [asked.id]: message.message.content } });
+            return;
+          }
+          const run = activeRun();
+          // T3 refuses a message that does not say who created it.
+          await dispatch({ type: "message.dispatch", createdBy: "user", creationSource: "web",
+            messageId: randomUUID(), text: message.message.content, attachments: [],
+            dispatchMode: run ? { type: "steer_active", targetRunId: run.id } : { type: "start_immediately" } });
+        } catch (error) { throw error instanceof Error ? followUpFailure(error) : error; }
       } else if (message.type === "control_response") {
         const response = message.response;
         try {

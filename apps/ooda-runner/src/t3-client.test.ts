@@ -10,7 +10,10 @@ import { isAutolabTask, launchT3Task } from "./t3-bridge";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
-async function server(options: { reject?: boolean; unauthorized?: boolean; bridge?: boolean } = {}) {
+/** T3 refuses a message.dispatch that does not say who created it (OrchestrationV2CreationFields). */
+const missingCreationField = (payload: any) =>
+  payload.type === "message.dispatch" ? ["createdBy", "creationSource"].find(field => payload[field] === undefined) : undefined;
+async function server(options: { reject?: boolean; unauthorized?: boolean; bridge?: boolean; failure?: unknown } = {}) {
   let answered = false;
   let interrupted = false;
   const calls: { tag: string; payload: any }[] = [];
@@ -35,6 +38,12 @@ async function server(options: { reject?: boolean; unauthorized?: boolean; bridg
         turnItems: [{ id: "output", type: "assistant_message", text: "SERVER_OUTPUT", status: "completed" }],
         runtimeRequests: [{ id: "approval-1", kind: "command", status: answered ? "resolved" : "pending" }] };
       const value = request.tag === "server.getConfig" ? { providers: [{ instanceId: "codex", status: "ready", models: [{ slug: "server-default", isDefault: true }] }] } : request.tag === "orchestration.getThreadProjection" ? projection : { threadId: request.payload.threadId, projection: options.bridge ? projection : { runs: [] } };
+      const missing = missingCreationField(request.payload);
+      if (missing || (options.failure && request.payload.type === "message.dispatch")) {
+        const cause = missing ? [{ _tag: "Die", defect: `Missing key at ["${missing}"]` }] : options.failure;
+        socket.send(JSON.stringify([{ _tag: "Exit", requestId: request.id, exit: { _tag: "Failure", cause } }]));
+        return;
+      }
       socket.send(JSON.stringify([{ _tag: "Exit", requestId: request.id, exit: options.reject ? { _tag: "Failure", cause: "private details" } : { _tag: "Success", value } }]));
     });
   });
@@ -69,8 +78,8 @@ it("surfaces RPC rejection without exposing server configuration", async () => {
   await expect(fixture.client.rpc("server.getConfig", {})).rejects.toThrow("request rejected");
 });
 
-it("streams output, responds to permission/input, and confirms remote interruption before exiting", async () => {
-  const fixture = await server({ bridge: true });
+/** Runs the bridge, answers its permission request, sends a follow-up, then stops it. */
+async function followUp(fixture: Awaited<ReturnType<typeof server>>) {
   const child = spawn(process.execPath, ["--import", createRequire(import.meta.url).resolve("tsx"), fileURLToPath(new URL("./t3-bridge.ts", import.meta.url))], {
     env: { ...process.env, BOB_T3_CONFIG: JSON.stringify(fixture.config), BOB_T3_TASK: JSON.stringify(task) },
     stdio: ["pipe", "pipe", "pipe"],
@@ -89,13 +98,41 @@ it("streams output, responds to permission/input, and confirms remote interrupti
   });
   const [code] = await once(child, "exit");
   expect(code).toBe(0);
+  return output;
+}
+const dispatchError = (fields: Record<string, unknown>) => [{ _tag: "Fail", error: { _tag: "OrchestrationV2DispatchCommandError", commandId: "c", commandType: "message.dispatch", message: "Failed to dispatch", cause: { message: "private details" }, ...fields } }];
+
+it("reports T3's own reason for rejecting a command, redacted, and never the raw cause", async () => {
+  const fixture = await server({ failure: dispatchError({ detail: "Target run is stopping and cannot be steered. api_key=sk-abcdefghijklmnopqrstuvwxyz123456" }) });
+  const rejection = fixture.client.rpc("orchestration.dispatchCommand", { type: "message.dispatch", createdBy: "user", creationSource: "web" });
+  const error = await rejection.then(() => undefined, (e: Error) => e);
+  expect(error?.message).toContain("Target run is stopping and cannot be steered.");
+  expect(error?.message).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+  expect(error?.message).not.toContain("private details");
+});
+it("keeps the generic message when T3 gives no reason, such as for a command it cannot read", async () => {
+  const fixture = await server();
+  await expect(fixture.client.rpc("orchestration.dispatchCommand", { type: "message.dispatch" })).rejects.toThrow("T3 orchestration.dispatchCommand: request rejected");
+});
+
+it("tells the user a rejected follow-up was not delivered and why", async () => {
+  const fixture = await server({ bridge: true, failure: dispatchError({ detail: "Target run is stopping and cannot be steered." }) });
+  const output = await followUp(fixture);
+  const errors = output.split("\n").filter(line => line.includes('"type":"error"')).map(line => JSON.parse(line).error);
+  expect(errors).toEqual(["Your message was not delivered: Target run is stopping and cannot be steered. Send it again to retry."]);
+}, 15_000);
+
+it("streams output, responds to permission/input, and confirms remote interruption before exiting", async () => {
+  const fixture = await server({ bridge: true });
+  const output = await followUp(fixture);
+  expect(output).not.toContain("not delivered");
   expect(output).toContain("SERVER_OUTPUT");
   expect(output).toContain('"type":"control_resolved"');
   expect(output).toContain("T3 run interrupted");
   const commands = fixture.calls.filter(c => c.tag === "orchestration.dispatchCommand").map(c => c.payload);
   expect(commands).toEqual(expect.arrayContaining([
     expect.objectContaining({ type: "runtime-request.respond", requestId: "approval-1", decision: "accept" }),
-    expect.objectContaining({ type: "message.dispatch", text: "Follow-up from mobile", dispatchMode: { type: "steer_active", targetRunId: "run-1" } }),
+    expect.objectContaining({ type: "message.dispatch", createdBy: "user", creationSource: "web", text: "Follow-up from mobile", dispatchMode: { type: "steer_active", targetRunId: "run-1" } }),
     expect.objectContaining({ type: "run.interrupt", runId: "run-1", holdQueue: true }),
   ]));
 }, 15_000);
