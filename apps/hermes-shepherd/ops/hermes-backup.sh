@@ -10,7 +10,7 @@ local_dir=/home/bob/hermes-backups
 remote=hermes-backup@hetzner-master:/srv/backups/hermes/hetzner-bob/
 identity=/home/bob/.ssh/hermes_backup_ed25519
 known_hosts=/home/bob/.ssh/hermes_backup_known_hosts
-ssh_opts="-i $identity -o BatchMode=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes"
+ssh_opts="-i $identity -o HostName=5.78.106.236 -o HostKeyAlias=hetzner-master -o ConnectTimeout=30 -o BatchMode=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes"
 
 mkdir -p "$local_dir"
 chmod 700 "$local_dir"
