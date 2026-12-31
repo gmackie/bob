@@ -119,6 +119,28 @@ describe("BobRunReporter", () => {
     expect(uploads).toEqual(["one", "one", "one two", "one two"]);
   });
 
+  it("sends a run's logs in order, so a slow upload cannot replace a newer log", async () => {
+    const started: string[] = [];
+    let release = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { content } = JSON.parse(String(init?.body)).metadata;
+      started.push(content);
+      if (content === "slow") await new Promise<void>((resolve) => { release = resolve; });
+      return new Response("{}", { status: 200 });
+    });
+
+    const r = new BobRunReporter(CFG);
+    const slow = r.pushLog("run-9", "slow");
+    await vi.waitFor(() => expect(started).toEqual(["slow"]));
+    const skipped = r.pushLog("run-9", "older"); // a newer log is ready before its turn
+    const final = r.pushLog("run-9", "final");
+    await r.pushLog("run-10", "other run"); // does not wait for run-9
+    expect(started).toEqual(["slow", "other run"]);
+    release();
+    await Promise.all([slow, skipped, final]);
+    expect(started).toEqual(["slow", "other run", "final"]);
+  });
+
   it("never throws when the network fails", async () => {
     vi.spyOn(globalThis, "fetch" as any).mockRejectedValue(
       new Error("ECONNREFUSED"),
