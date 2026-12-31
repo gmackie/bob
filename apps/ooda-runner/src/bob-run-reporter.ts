@@ -31,6 +31,9 @@ export interface BobRunReporterConfig {
 /** Keep inline log payloads bounded — full output is tailed, not unbounded. */
 const MAX_LOG_CHARS = 60_000;
 
+/** A run's logs wait for each other, so a request that never ends must not hold up the last one. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 export class BobRunReporter {
   private readonly baseUrl: string | undefined;
   private readonly apiKey: string | undefined;
@@ -38,6 +41,9 @@ export class BobRunReporter {
   readonly enabled: boolean;
   /** Hash of the last log Bob accepted, per open run. */
   private readonly acceptedLogs = new Map<string, string>();
+  /** Newest log and last upload per open run. Bob keeps whichever log arrives last. */
+  private readonly newestLogs = new Map<string, string>();
+  private readonly logUploads = new Map<string, Promise<void>>();
 
   constructor(config: BobRunReporterConfig) {
     this.baseUrl = config.baseUrl?.replace(/\/+$/, "");
@@ -65,6 +71,7 @@ export class BobRunReporter {
           Authorization: `Bearer ${this.apiKey}`,
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }, { service: "bob", baseUrl: this.baseUrl! });
       if (!res.ok) {
         console.warn(`[bob-report] ${method} ${path} -> ${res.status}`);
@@ -154,6 +161,15 @@ export class BobRunReporter {
 
   async pushLog(runId: string | null, output: string): Promise<void> {
     if (!runId || !this.enabled || !output) return;
+    this.newestLogs.set(runId, output);
+    const upload = (this.logUploads.get(runId) ?? Promise.resolve()).then(() => this.sendNewestLog(runId));
+    this.logUploads.set(runId, upload);
+    await upload;
+  }
+
+  private async sendNewestLog(runId: string): Promise<void> {
+    const output = this.newestLogs.get(runId);
+    if (output === undefined) return;
     const tail =
       output.length > MAX_LOG_CHARS ? output.slice(-MAX_LOG_CHARS) : output;
     // Every upload adds a row, and callers flush on a timer. A hung agent once
@@ -187,7 +203,7 @@ export class BobRunReporter {
     summary?: Record<string, unknown>,
   ): Promise<void> {
     if (!runId || !this.enabled) return;
-    this.acceptedLogs.delete(runId);
+    for (const logs of [this.acceptedLogs, this.newestLogs, this.logUploads]) logs.delete(runId);
     await this.call("PATCH", `/api/v1/runs/${runId}`, { status, summary });
     const trace = getTraceReference();
     if (trace) await this.pushTrace(runId, trace);

@@ -38,3 +38,19 @@ it("runs the bridge under the restart-safe supervisor and retains remote control
   expect(collect).toHaveBeenCalled();
   expect(connector.canRunAgent("codex")).toBe(true);
 });
+
+it("sends the bridge's errors as error events, which the web and mobile transcripts show", () => {
+  const connector = Object.create(BobGatewayConnector.prototype);
+  const sendEvent = vi.fn();
+  Object.assign(connector, { sendEvent, captureOutput: vi.fn() });
+  const pump = connector.makeAdoptionPump("s1");
+  const error = "Your message was not delivered: Target run is stopping. Send it again to retry.";
+  const line = `${JSON.stringify({ type: "error", error })}\n`;
+
+  pump.feed(line.slice(0, 20), "stdout", false);
+  pump.feed(line.slice(20), "stdout", false);
+  // These already show as output, so an error event would repeat them.
+  pump.feed('{"type":"error","message":"Tool failed"}\n{"type":"assistant","message":"{\\"type\\":\\"error\\"}"}\n', "stdout", false);
+
+  expect(sendEvent.mock.calls.filter(([, eventType]) => eventType === "error")).toEqual([["s1", "error", "system", { message: error }]]);
+});

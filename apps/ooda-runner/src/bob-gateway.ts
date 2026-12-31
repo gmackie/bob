@@ -678,6 +678,15 @@ export class BobGatewayConnector {
           try { pending.delete((JSON.parse(line) as { request_id: string }).request_id); } catch { /* incomplete event */ }
           continue;
         }
+        if (line.includes('"type":"error"')) {
+          // The bridge reports a refused message this way. Transcripts skip it
+          // as output, which made the message look delivered (BOB-238).
+          try {
+            const { type, error } = JSON.parse(line) as { type?: string; error?: unknown };
+            if (type === "error" && typeof error === "string") this.sendEvent(sessionId, "error", "system", { message: error });
+          } catch { /* incomplete event */ }
+          continue;
+        }
         if (!line.includes('"type":"control_request"')) continue;
         try {
           const parsed = JSON.parse(line) as {
