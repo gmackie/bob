@@ -54,3 +54,21 @@ it("sends the bridge's errors as error events, which the web and mobile transcri
 
   expect(sendEvent.mock.calls.filter(([, eventType]) => eventType === "error")).toEqual([["s1", "error", "system", { message: error }]]);
 });
+
+it.each(["error", "result", "control_resolved"])("shows an approval request whose input contains \"type\":\"%s\"", (type) => {
+  const connector = Object.create(BobGatewayConnector.prototype);
+  const forwardAdapterEvent = vi.fn();
+  const sendEvent = vi.fn();
+  Object.assign(connector, { forwardAdapterEvent, sendEvent });
+  const pump = connector.makeAdoptionPump("s1");
+  const ask = (id: string, input: unknown) => `${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "command", input } })}\n`;
+
+  pump.feed(ask("a1", { command: "ls" }) + ask("a2", { body: { type, error: "text from the agent", request_id: "a1" } }), "stdout", false);
+
+  const shown = forwardAdapterEvent.mock.calls.map(([, event]) => event).filter((event) => event.type === "permission_request");
+  expect(shown.map((event) => event.permission.requestId)).toEqual(["a1", "a2"]);
+  expect(sendEvent).not.toHaveBeenCalled();
+  // Both must still be open, so the user can answer them.
+  expect(pump.respond("a1", "allow", undefined, vi.fn())).toBe(true);
+  expect(pump.respond("a2", "allow", undefined, vi.fn())).toBe(true);
+});
