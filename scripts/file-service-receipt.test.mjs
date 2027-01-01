@@ -17,7 +17,9 @@ const LIVE = {
 };
 const PR = { id: "cs-1", title: "BOB-1 Fix", status: "merged", headSha: HEAD };
 
-function run({ live = {}, prs = [PR], args = [] } = {}) {
+const EARLIER = ["0", "9"].map((n) => `${n.repeat(8)}-0000-4000-8000-000000000000`);
+
+function run({ live = {}, prs = [PR], args = [], firstReceiptError = "" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "service-receipt-test-"));
   const fake = (name, body) => writeFileSync(join(dir, name), `#!/usr/bin/env node\n${body}`, { mode: 0o755 });
   const calls = join(dir, "calls");
@@ -29,10 +31,11 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const file = args.includes("--file") ? JSON.parse(fs.readFileSync(args[args.indexOf("--file") + 1], "utf8")) : undefined;
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, file }) + "\\n");
+if (file && !file.includedChangesetIds && ${JSON.stringify(firstReceiptError)}) { console.error(${JSON.stringify(firstReceiptError)}); process.exit(1); }
 const config = { serviceName: "ooda-runner.service", healthUrl: "http://127.0.0.1:3010/health", evidenceSuite: "suite" };
 console.log(JSON.stringify({
   target: [{ id: "target-1", name: "runner-systemd", config }], pr: ${JSON.stringify(prs)},
-  evidence: { id: "evidence-1" }, integration: { eventId: "event-1", ancestorEventIds: ["event-2"] },
+  evidence: { testRunId: "evidence-1", status: "passed" }, integration: { eventId: "event-1", ancestorEventIds: ["event-2"] },
 }[args[0]]));`);
     const result = spawnSync(process.execPath, [script, "--service=runner", `--sha=${SHA}`, ...args], {
       encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FORGE_BIN: join(dir, "forge") },
@@ -60,11 +63,29 @@ test("files one receipt tied to the running invocation", () => {
 });
 
 test("credits earlier PRs in a second receipt with fresh evidence", () => {
-  const { status, writes } = run({ args: ["--include=cs-0,cs-9"] });
+  const { status, writes } = run({ args: [`--include=${EARLIER}`] });
   assert.equal(status, 0);
   assert.deepEqual(writes.map(({ args }) => args[0]), ["evidence", "integration", "evidence", "integration"]);
   assert.equal(writes[1].file.includedChangesetIds, undefined);
-  assert.deepEqual(writes[3].file.includedChangesetIds, ["cs-0", "cs-9"]);
+  assert.deepEqual(writes[3].file.includedChangesetIds, EARLIER);
+});
+
+test("still credits earlier PRs when the newest one does not change the service", () => {
+  const firstReceiptError = "status 503: Receipt could not be queued; verify the Kanbanger integration and retry";
+  const { status, writes } = run({ args: [`--include=${EARLIER}`], firstReceiptError });
+  assert.equal(status, 0);
+  assert.deepEqual(writes.at(-1).file.includedChangesetIds, EARLIER);
+  // Without earlier PRs, or for any other refusal, it is a failure.
+  assert.equal(run({ firstReceiptError }).status, 1);
+  assert.equal(run({ args: [`--include=${EARLIER}`], firstReceiptError: "status 409: External deployment is stale" }).status, 1);
+});
+
+test("checks --include before filing anything", () => {
+  for (const include of ["52bc5327", Array(21).fill(EARLIER[0]).join(",")]) {
+    const { status, log } = run({ args: [`--include=${include}`] });
+    assert.equal(status, 1);
+    assert.deepEqual(log, []);
+  }
 });
 
 for (const [name, live] of Object.entries({

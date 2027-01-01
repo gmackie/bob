@@ -47,8 +47,8 @@ It never touches other bob services. It exits non-zero unless the final
 
 Hermes is a production target of the ForgeGraph app `bob`, registered on the
 server (not in `.forgegraph.yaml`) with `forge target add`, like
-`runner-systemd`, `coordinator-systemd` and `gateway-systemd`. Inspect it with
-`forge --json target list --stage production`:
+`coordinator-systemd`. Inspect it with
+`forge --json target list --app bob --stage production`:
 
 | Field | Value | Why |
 |---|---|---|

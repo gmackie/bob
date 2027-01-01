@@ -11,7 +11,7 @@
 #   1. clone the commit into a new release and install the runner's packages;
 #   2. run the runner's typecheck and tests there (the service is untouched);
 #   3. save the current drop-in under /root, point the drop-in at the release,
-#      restart, and check the service runs the release's source;
+#      restart, check the service runs the release's source and is healthy;
 #   4. file ForgeGraph's release receipt, so the PR's issues can close.
 #
 # Roll back: copy /root/ooda-runner-active-release.<previous>.conf back over
@@ -101,6 +101,12 @@ for _ in $(seq 1 10); do
 done
 [ "$cwd" = "$rel/apps/ooda-runner" ] || { echo "Running process cwd is ${cwd}" >&2; exit 1; }
 echo "ooda-runner ${pid} runs ${rel}"
+for _ in $(seq 1 30); do
+  curl -sf -m 5 http://127.0.0.1:3010/health >/dev/null && { echo "health check passed"; exit 0; }
+  sleep 1
+done
+echo "ERROR: the new release is running but its health check fails. Roll back as described at the top of this script; the previous release was ${previous:-not recorded}" >&2
+exit 1
 ACTIVATE
 
 echo "==> Filing the release receipt"

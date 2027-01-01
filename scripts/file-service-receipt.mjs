@@ -12,7 +12,7 @@
  *
  * Usage: file-service-receipt.mjs --service=runner|gateway --sha=<merge commit>
  *          [--include=<changeset id>,...] [--dry-run]
- * --include credits earlier merged PRs that this release contains.
+ * --include credits up to 20 earlier merged PRs that this release contains.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +29,7 @@ const SERVICES = {
     subdir: "apps/ooda-runner",
     // It runs from source, so the checkout must match the commit.
     source: 'git -c safe.directory="*" -C "$rel" rev-parse HEAD',
+    intactCheck: "release files are unmodified",
     intact: 'test -z "$(git -c safe.directory="*" -C "$rel" status --porcelain --untracked-files=no)"',
     artifact: 'git -c safe.directory="*" -C "$rel" archive --format=tar HEAD | sha256sum',
   },
@@ -38,6 +39,7 @@ const SERVICES = {
     host: process.env.WS_GATEWAY_DEPLOY_HOST ?? "root@hetzner-master",
     subdir: "apps/bob-ws-gateway",
     source: 'cat "$rel/SOURCE_COMMIT"',
+    intactCheck: "release has a build",
     intact: 'test -s "$cwd/dist/index.js"',
     artifact: '(cd "$cwd/dist" && find . -type f -name "*.js" | LC_ALL=C sort | xargs sha256sum) | sha256sum',
   },
@@ -65,6 +67,9 @@ function parseArgs(argv) {
   }
   if (!Object.hasOwn(SERVICES, options.service ?? "")) fail("--service must be runner or gateway");
   if (!/^[0-9a-f]{40}$/.test(options.sha ?? "")) fail("--sha must be a full lowercase commit SHA");
+  // ForgeGraph has the same limits, but would only refuse after the first receipt is filed.
+  if (options.include.length > 20 || options.include.some((id) => !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)))
+    fail("--include takes up to 20 full changeset IDs, separated by commas");
   return options;
 }
 
@@ -103,7 +108,7 @@ function verify(service, config, sha) {
     "service is active": live.state === "active",
     "runs from a release folder": live.cwd?.startsWith("/opt/bob/releases/") && live.cwd.endsWith(`/${service.subdir}`),
     "release is this commit": live.source === sha,
-    "release files are intact": live.intact === "yes",
+    [service.intactCheck]: live.intact === "yes",
     "health returns 200": live.health === "200",
     "did not restart during the checks": /^[0-9a-f]{32}$/.test(live.invocation ?? "") && live.before === live.invocation,
   };
@@ -118,7 +123,7 @@ function file({ service, target, changeset, head, sha, include }) {
   const evidence = forge("evidence", "push", "--changeset", changeset.id, "--suite", target.config.evidenceSuite,
     "--external-run-id", `${service.node}-systemd-${live.invocation}:${target.id}:${changeset.id}`,
     "--passed", `${live.passed}`, "--failed", "0", "--skipped", "0", "--total", `${live.passed}`);
-  const evidenceId = evidence.id ?? evidence.evidence?.id ?? evidence.testRun?.id ?? fail("ForgeGraph returned no evidence ID");
+  const evidenceId = evidence.testRunId ?? fail("ForgeGraph returned no evidence ID");
   const dir = mkdtempSync(join(tmpdir(), "service-receipt-"));
   try {
     const path = join(dir, "receipt.json");
@@ -150,8 +155,14 @@ function main() {
     console.log(`Dry run: all ${live.passed} checks pass for "${matches[0].title}" (invocation ${live.invocation}). Nothing filed.`);
     return;
   }
-  const receipt = file(release);
-  console.log(`Filed the ${name} receipt for "${matches[0].title}": ${receipt.eventId}`);
+  try {
+    console.log(`Filed the ${name} receipt for "${matches[0].title}": ${file(release).eventId}`);
+  } catch (error) {
+    // ForgeGraph records the release, then refuses a receipt for a PR that does not change this service.
+    // The earlier PRs can still be credited. If the release was not recorded, that request is refused too.
+    if (!include.length || !/could not be queued/i.test(error.message)) throw error;
+    console.log(`"${matches[0].title}" got no receipt. That is expected if it does not change the ${name}.`);
+  }
   if (!include.length) return;
   // Earlier PRs are credited by a second request, which needs fresh checks of the same release.
   const credited = file({ ...release, include });
