@@ -11,7 +11,8 @@
 #   2. boot the bundle once with a dummy database to catch module errors;
 #   3. apply pending migrations through the production guard (from here, over
 #      Tailscale, as deploy.sh does);
-#   4. add a drop-in that selects the release, restart, check health.
+#   4. add a drop-in that selects the release, restart, check health;
+#   5. file ForgeGraph's release receipt, so the PR's issues can close.
 #
 # Roll back: remove the drop-in it names, `systemctl daemon-reload`, restart
 # bob-ws-gateway. The shared /opt/bob/ws-gateway/.env is untouched.
@@ -100,3 +101,8 @@ fi
 echo
 echo "bob-ws-gateway runs ${rel}. Roll back: rm ${dropin} && systemctl daemon-reload && systemctl restart bob-ws-gateway"
 ACTIVATE
+
+echo "==> Filing the release receipt"
+# The service is already live, so a missing receipt is a warning, not a failed release.
+(cd "$REPO_ROOT" && node scripts/file-service-receipt.mjs --service=gateway --sha="$SHA") ||
+  echo "WARNING: released, but no receipt was filed. Fix the cause, then run: node scripts/file-service-receipt.mjs --service=gateway --sha=${SHA}" >&2

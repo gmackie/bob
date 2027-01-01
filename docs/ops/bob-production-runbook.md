@@ -131,7 +131,8 @@ The Tailscale-direct path (`DATABASE_URL_LOCAL`) has a stale password
 1. `ALTER ROLE ... PASSWORD` on hetzner-master Postgres.
 2. Update Hyperdrive config (`forge db` / CF dashboard) — verify
    bob.blder.bot still serves.
-3. Update `DATABASE_URL_LOCAL` secret (forge secret set) — verify
+3. Update `DATABASE_URL_LOCAL` secret (`forge secret set`, run in
+   `deploy/cloudflare/bob` so it changes the app `bob`) — verify
    `db:push` works from the laptop.
 4. Update gateway/runner `.env` files on both boxes; restart both.
 
