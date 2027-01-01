@@ -11,7 +11,8 @@
 #   1. clone the commit into a new release and install the runner's packages;
 #   2. run the runner's typecheck and tests there (the service is untouched);
 #   3. save the current drop-in under /root, point the drop-in at the release,
-#      restart, and check the service runs the release's source.
+#      restart, and check the service runs the release's source;
+#   4. file ForgeGraph's release receipt, so the PR's issues can close.
 #
 # Roll back: copy /root/ooda-runner-active-release.<previous>.conf back over
 # the drop-in, `systemctl daemon-reload`, restart ooda-runner.
@@ -101,3 +102,9 @@ done
 [ "$cwd" = "$rel/apps/ooda-runner" ] || { echo "Running process cwd is ${cwd}" >&2; exit 1; }
 echo "ooda-runner ${pid} runs ${rel}"
 ACTIVATE
+
+echo "==> Filing the release receipt"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# The service is already live, so a missing receipt is a warning, not a failed release.
+(cd "$REPO_ROOT" && node scripts/file-service-receipt.mjs --service=runner --sha="$SHA") ||
+  echo "WARNING: released, but no receipt was filed. Fix the cause, then run: node scripts/file-service-receipt.mjs --service=runner --sha=${SHA}" >&2

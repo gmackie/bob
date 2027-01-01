@@ -1,26 +1,15 @@
-app: bob
+app: bob-services
 server: https://forgegraf.com
-stages:
-  # `node:` (name, resolved to a node UUID on apply) — NOT `nodeId:`, which the
-  # server treats as an authoritative UUID and would reject a name.
-  - name: production
-    node: hetzner-master
-    sortOrder: 20
-  - name: staging
-    node: labnuc
-    sortOrder: 10
 
-# ForgeGraph operator notes:
-# PRODUCTION WEB: Cloudflare Workers (apps/bob/wrangler.jsonc, worker "blder-bot" at bob.blder.bot)
-#   — NOT Node/VPS. See deploy/README.md. bob-server is desktop/local only.
-# deploy trigger: .forgejo/workflows/ci.yml "Deploy web to bob.blder.bot" job on push to master
-#   (Forgejo runner, `vinext build` + `cf deploy` with the FG_COMMIT_HASH binding), reported
-#   to ForgeGraph via /api/fg/deploys/complete. It is the only deploy per merge: do not run
-#   `forge deploy create production` after merging (schema releases and rollbacks only).
-# primary web service path: apps/bob
-# healthcheck path: / (302 -> /login when unauthenticated)
-# database strategy: colocated-postgres on hetzner-master via Cloudflare Hyperdrive
-# realtime gateway: bob-ws-gateway systemd service on hetzner-master (ws.blder.bot)
-# agent runner: ooda-runner systemd service on hetzner-bob (Bob gateway WS connector)
-# secrets: CLOUDFLARE_API_TOKEN must be set as a repo Actions secret on the Forgejo repo
-#   (git.forgegraf.com/gmackie/bob) for the deploy job -- same pattern as linear-clone.
+# This app covers the two services released by hand from this repository (BOB-250):
+#   runner-systemd   ooda-runner on hetzner-bob         apps/ooda-runner/deploy-release.sh
+#   gateway-systemd  bob-ws-gateway on hetzner-master   apps/bob-ws-gateway/deploy-release.sh
+# Both are `deliveryMode: manual`. ForgeGraph never deploys them; the release scripts file
+# a signed receipt with scripts/file-service-receipt.mjs.
+#
+# The stages and targets are kept in ForgeGraph, not here. `forge sync` disables targets
+# that a listed stage does not declare, so do not add a stage without its targets.
+# Do not add a beta stage: ForgeGraph would start deploying pull request previews from it.
+#
+# bob.blder.bot is the ForgeGraph app `bob`, released from gmackie/mono
+# (products/bob/engine). Commands about the web app or its database need `--app bob`.
