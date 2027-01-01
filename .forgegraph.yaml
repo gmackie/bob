@@ -1,11 +1,12 @@
 app: bob-services
 server: https://forgegraf.com
 
-# This app covers the two services released by hand from this repository (BOB-250):
+# This app covers the services released by hand from this repository (BOB-250):
 #   runner-systemd   ooda-runner on hetzner-bob         apps/ooda-runner/deploy-release.sh
 #   gateway-systemd  bob-ws-gateway on hetzner-master   apps/bob-ws-gateway/deploy-release.sh
-# Both are `deliveryMode: manual`. ForgeGraph never deploys them; the release scripts file
-# a signed receipt with scripts/file-service-receipt.mjs.
+#   hermes-systemd   Hermes on hetzner-bob              apps/hermes-shepherd/README.md
+# All are `deliveryMode: manual`: ForgeGraph never deploys them. The two release scripts file
+# a signed receipt with scripts/file-service-receipt.mjs; Hermes receipts are filed by hand.
 #
 # The stages and targets are kept in ForgeGraph, not here. `forge sync` disables targets
 # that a listed stage does not declare, so do not add a stage without its targets.

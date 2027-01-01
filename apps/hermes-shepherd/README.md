@@ -45,14 +45,18 @@ It never touches other bob services. It exits non-zero unless the final
 
 ### ForgeGraph target: `hermes-systemd` (BOB-110)
 
-Hermes is a production target of the ForgeGraph app `bob`, registered on the
-server (not in `.forgegraph.yaml`) with `forge target add`, like
-`coordinator-systemd`. Inspect it with
-`forge --json target list --app bob --stage production`:
+Hermes is a production target of the ForgeGraph app `bob-services`, which covers
+the services released from this repository. It is registered on the server (not
+in `.forgegraph.yaml`) with `forge target add`, like `runner-systemd` and
+`gateway-systemd`. Until 2027-01-01 it was target
+`49bbe1be-0f06-492f-ab52-61d6bc800336` of the app `bob`, which now points at
+`gmackie/mono`; that target is disabled and keeps the older history (BOB-250).
+Inspect the current one with
+`forge --json target list --app bob-services --stage production`:
 
 | Field | Value | Why |
 |---|---|---|
-| id | `49bbe1be-0f06-492f-ab52-61d6bc800336` | `targetId` in the receipt |
+| id | `90900265-4b78-4039-91e5-2a4f60ee983b` | `targetId` in the receipt |
 | platform / node | `forgegraph-node` / `hetzner-bob` | |
 | `deliveryMode` | `manual` | delivery is the installer above, not `forge deploy` |
 | `watchPaths` | `apps/hermes-shepherd/` | only PRs that touch this directory owe Hermes a receipt |
@@ -65,19 +69,22 @@ Before this target existed, a merged Hermes PR owed only the website Worker
 (`production-cf`), so the Worker deploy closed Hermes issues before Hermes was
 verified (BOB-108). Now a PR touching `apps/hermes-shepherd/` stays open in
 Kanbanger until a `hermes-systemd` receipt arrives. A PR that doesn't touch it
-reports `not_required` for this target. Check what a merged PR owes, without
-queueing anything:
+owes this target nothing. Check whether Hermes has receipted a merged PR,
+without queueing anything:
 
 ```bash
-forge --json receipts backfill --app bob --dry-run                       # every uncredited merged PR
-forge --json receipts backfill --app bob --dry-run \
-  --changeset <changeset-id> --expected-head <head-sha>                  # one PR
+forge --json receipts backfill --app bob-services --dry-run \
+  --changeset <changeset-id> --expected-head <head-sha>
 ```
+
+`alreadyCredited` for `hermes-systemd` is 1 once it has, 0 before. This app has
+only manual targets, so the dry run does not list which PRs owe a receipt: its
+`prs` is always empty.
 
 To change the target, use `forge target update`. To recreate it:
 
 ```bash
-forge target add hermes-systemd --app bob --stage production --platform forgegraph-node \
+forge target add hermes-systemd --app bob-services --stage production --platform forgegraph-node \
   --node 49db79fe-2dc1-4be4-97d7-05ffd56df7d0 \
   --config '{"deliveryMode":"manual","completionGroup":"hermes","serviceName":"hermes-daily-canary.service","healthUrl":"http://127.0.0.1:9119/api/status","evidenceSuite":"production:hetzner-bob:hermes","watchPaths":["apps/hermes-shepherd/"]}'
 ```
@@ -132,7 +139,7 @@ read-only on the node; nothing here restarts Hermes.
      "changesetId": "<merged-changeset-id>",
      "expectedHeadSha": "<reviewed PR head sha>",
      "evidenceId": "<evidence id from step 3>",
-     "targetId": "49bbe1be-0f06-492f-ab52-61d6bc800336",
+     "targetId": "90900265-4b78-4039-91e5-2a4f60ee983b",
      "invocationId": "<InvocationID>",
      "artifact": "sha256:<archive sha256>"
    }
@@ -145,10 +152,10 @@ read-only on the node; nothing here restarts Hermes.
    `docs/howto/kanbanger-delivery-receipts.md`.
 
 5. **Read back** the 202 response's `eventId` and `deploymentId`
-   (`manual:49bbe1be-…:<InvocationID>`), confirm
-   `forge --json receipts backfill --app bob --dry-run --changeset … --expected-head …`
-   no longer reports `manual_receipt_required` for `hermes-systemd`, and check
-   the Kanbanger issue.
+   (`manual:90900265-…:<InvocationID>`), confirm
+   `forge --json receipts backfill --app bob-services --dry-run --changeset … --expected-head …`
+   reports `alreadyCredited: 1` for `hermes-systemd`, and check the Kanbanger
+   issue.
 
 ## Alerts
 

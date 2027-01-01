@@ -44,13 +44,14 @@ Use the ForgeGraph target only for schema releases (below) and rollbacks.
 Always name the target: `forge deploy create production --target production-cf
 --ref <full sha> --wait`. Run `forge deploy` and `forge secret`
 from `deploy/cloudflare/bob`, whose config selects the web app `bob`; the root
-config selects `bob-services`. The stage also lists `coordinator-systemd` and
-`hermes-systemd` with `deliveryMode: manual`. Without `--target`, ForgeGraph
-tries to build them as nix flakes, which this repo does not have, so each fails
-with `flake.nix does not exist`.
+config selects `bob-services`. The stage also lists `coordinator-systemd` with
+`deliveryMode: manual`. Without `--target`, ForgeGraph tries to build it as a
+nix flake, which this repo does not have, so it fails with `flake.nix does not
+exist`.
 
-ooda-runner and bob-ws-gateway belong to the ForgeGraph app `bob-services`
-(BOB-250). Their `deploy-release.sh` files a signed receipt once the service is
+ooda-runner, bob-ws-gateway and Hermes belong to the ForgeGraph app `bob-services`
+(BOB-250). Hermes receipts are filed by hand; see `apps/hermes-shepherd/README.md`.
+For the other two, `deploy-release.sh` files a signed receipt once the service is
 healthy, which lets the PR's Kanbanger issues close. It needs your own forge
 login as workspace owner or admin. If it warns that no receipt was filed, the
 release is still live; fix the cause and run the command it prints. When one
@@ -154,4 +155,5 @@ Deploy separately (not via wrangler):
 - Inference proxy (CLIProxyAPI) on `labnuc`: from the fork repository, per its
   `FORK.md` (build, stage on port 18317, `scripts/deploy-labnuc.sh`, verify)
 
-See `.forgegraph.yaml` for ForgeGraph stage topology and operator notes.
+ForgeGraph keeps the stages and targets on its server. List them with
+`forge target list --app bob-services` (or `--app bob` for the web app).
