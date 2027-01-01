@@ -65,7 +65,8 @@ else
 fi
 
 # 2. Resolve the target password from the stored secret
-NEWURL="$("$FG" secret get DATABASE_URL --stage "$STAGE")"
+# `forge secret` has no --app option: this folder's config selects the web app.
+NEWURL="$(cd "$REPO_ROOT/deploy/cloudflare/bob" && "$FG" secret get DATABASE_URL --stage "$STAGE")"
 NEWPW="$(printf '%s' "$NEWURL" | sed -E 's#.*://[^:]+:([^@]+)@.*#\1#')"
 [ "${#NEWPW}" -ge 16 ] || { echo "ERROR: could not resolve DATABASE_URL password from forge" >&2; exit 1; }
 echo "  target password sha=$(printf '%s' "$NEWPW" | shasum | cut -c1-12) len=${#NEWPW}"

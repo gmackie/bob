@@ -1,0 +1,4 @@
+# The web app and its database belong to the ForgeGraph app `bob`, released from gmackie/mono.
+# `forge secret` and `forge deploy` have no --app option, so run them from this folder.
+app: bob
+server: https://forgegraf.com

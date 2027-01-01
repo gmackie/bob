@@ -27,7 +27,8 @@ DB_URL="${DATABASE_URL:-}"
 if [ -z "$DB_URL" ] && [ -x "$FG" ]; then
   DB_URL="$("$FG" db url --app "$APP" 2>/dev/null || true)"
   if [ -z "$DB_URL" ]; then
-    DB_URL="$("$FG" secret get DATABASE_URL_LOCAL --stage "$STAGE" 2>/dev/null || true)"
+    # `forge secret` has no --app option: this folder's config selects the web app.
+    DB_URL="$(cd "$REPO_ROOT/deploy/cloudflare/bob" && "$FG" secret get DATABASE_URL_LOCAL --stage "$STAGE" 2>/dev/null || true)"
   fi
 fi
 
