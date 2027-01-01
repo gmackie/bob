@@ -141,6 +141,7 @@ export async function runBridge(config: T3Config, task: T3Task) {
     emit({ type: "system", message: `T3 server thread ${threadId}` });
     const seen = new Map<string,string>();
     let failures = 0;
+    let stopRefused = false;
     for (;;) {
       await controls;
       const observedControls = controls;
@@ -184,7 +185,10 @@ export async function runBridge(config: T3Config, task: T3Task) {
       }
       if (stopping && activeRun()) {
         try { await interrupt(); }
-        catch { emit({ type: "error", error: "T3 stop not yet acknowledged; retrying" }); }
+        catch {
+          if (!stopRefused) emit({ type: "error", error: "T3 stop not yet acknowledged; retrying" });
+          stopRefused = true;
+        }
       }
       const latest = [...projection.runs].sort((a,b) => b.ordinal-a.ordinal)[0];
       if (latest && projection.runs.every(r => terminal.has(r.status))) {

@@ -13,9 +13,10 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close(); })
 /** T3 refuses a message.dispatch that does not say who created it (OrchestrationV2CreationFields). */
 const missingCreationField = (payload: any) =>
   payload.type === "message.dispatch" ? ["createdBy", "creationSource"].find(field => payload[field] === undefined) : undefined;
-async function server(options: { reject?: boolean; unauthorized?: boolean; bridge?: boolean; failure?: unknown } = {}) {
+async function server(options: { reject?: boolean; unauthorized?: boolean; bridge?: boolean; failure?: unknown; stopRefusals?: number } = {}) {
   let answered = false;
   let interrupted = false;
+  let stopRefusals = options.stopRefusals ?? 0;
   const calls: { tag: string; payload: any }[] = [];
   const httpCalls: { path: string; auth?: string; protocol?: string; body: any }[] = [];
   const http: Server = createServer(async (req, res) => {
@@ -32,7 +33,8 @@ async function server(options: { reject?: boolean; unauthorized?: boolean; bridg
     socket.on("message", data => {
       const request = JSON.parse(data.toString()); calls.push(request);
       if (request.payload.type === "runtime-request.respond") answered = true;
-      if (request.payload.type === "run.interrupt") interrupted = true;
+      const refuseStop = request.payload.type === "run.interrupt" && stopRefusals-- > 0;
+      if (request.payload.type === "run.interrupt" && !refuseStop) interrupted = true;
       const projection = { thread: { id: "t", projectId: "right", worktreePath: task.worktreePath },
         runs: [{ id: "run-1", ordinal: 1, status: interrupted ? "interrupted" : "running" }],
         turnItems: [{ id: "output", type: "assistant_message", text: "SERVER_OUTPUT", status: "completed" }],
@@ -44,7 +46,7 @@ async function server(options: { reject?: boolean; unauthorized?: boolean; bridg
         socket.send(JSON.stringify([{ _tag: "Exit", requestId: request.id, exit: { _tag: "Failure", cause } }]));
         return;
       }
-      socket.send(JSON.stringify([{ _tag: "Exit", requestId: request.id, exit: options.reject ? { _tag: "Failure", cause: "private details" } : { _tag: "Success", value } }]));
+      socket.send(JSON.stringify([{ _tag: "Exit", requestId: request.id, exit: options.reject || refuseStop ? { _tag: "Failure", cause: "private details" } : { _tag: "Success", value } }]));
     });
   });
   http.listen(0, "127.0.0.1"); await once(http, "listening");
@@ -120,6 +122,13 @@ it("tells the user a rejected follow-up was not delivered and why", async () => 
   const output = await followUp(fixture);
   const errors = output.split("\n").filter(line => line.includes('"type":"error"')).map(line => JSON.parse(line).error);
   expect(errors).toEqual(["Your message was not delivered: Target run is stopping and cannot be steered. Send it again to retry."]);
+}, 15_000);
+
+it("says once that T3 has not acknowledged a stop, however often it retries", async () => {
+  const fixture = await server({ bridge: true, stopRefusals: 4 });
+  const output = await followUp(fixture);
+  expect(output.split("T3 stop not yet acknowledged").length - 1).toBe(1);
+  expect(output).toContain("T3 run interrupted");
 }, 15_000);
 
 it("streams output, responds to permission/input, and confirms remote interruption before exiting", async () => {

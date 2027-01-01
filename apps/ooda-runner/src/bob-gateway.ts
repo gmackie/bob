@@ -669,42 +669,36 @@ export class BobGatewayConnector {
         const line = lineBuffer.slice(0, idx).trim();
         lineBuffer = lineBuffer.slice(idx + 1);
         if (!line.startsWith("{")) continue;
-        if (line.includes('"type":"result"')) {
-          // A completed turn means every earlier request was answered.
-          pending.clear();
-          continue;
-        }
-        if (line.includes('"type":"control_resolved"')) {
-          try { pending.delete((JSON.parse(line) as { request_id: string }).request_id); } catch { /* incomplete event */ }
-          continue;
-        }
-        if (line.includes('"type":"error"')) {
-          // The bridge reports a refused message this way. Transcripts skip it
-          // as output, which made the message look delivered (BOB-238).
-          try {
-            const { type, error } = JSON.parse(line) as { type?: string; error?: unknown };
-            if (type === "error" && typeof error === "string") this.sendEvent(sessionId, "error", "system", { message: error });
-          } catch { /* incomplete event */ }
-          continue;
-        }
-        if (!line.includes('"type":"control_request"')) continue;
-        try {
-          const parsed = JSON.parse(line) as {
-            type?: string;
-            request_id?: string;
-            request?: { subtype?: string; tool_name?: string; input?: unknown };
-          };
-          if (
-            parsed.type === "control_request" &&
-            parsed.request?.subtype === "can_use_tool" &&
-            typeof parsed.request_id === "string"
-          ) {
-            const info = { toolName: parsed.request.tool_name, input: parsed.request.input };
-            pending.set(parsed.request_id, info);
-            if (!replay) emitPermission(parsed.request_id, info);
-          }
-        } catch {
-          /* not JSON */
+        // Most output is none of these, so skip parsing it.
+        if (!/"type":"(?:result|control_resolved|error|control_request)"/.test(line)) continue;
+        let event: {
+          type?: string;
+          error?: unknown;
+          request_id?: string;
+          request?: { subtype?: string; tool_name?: string; input?: unknown };
+        };
+        try { event = JSON.parse(line); } catch { continue; /* not JSON */ }
+
+        // Use the line's own type: an agent's input can contain any of these (BOB-252).
+        switch (event.type) {
+          case "result":
+            // A completed turn means every earlier request was answered.
+            pending.clear();
+            break;
+          case "control_resolved":
+            if (event.request_id) pending.delete(event.request_id);
+            break;
+          case "error":
+            // The bridge reports a refused message this way. Transcripts skip it
+            // as output, which made the message look delivered (BOB-238).
+            if (typeof event.error === "string") this.sendEvent(sessionId, "error", "system", { message: event.error });
+            break;
+          case "control_request":
+            if (event.request?.subtype === "can_use_tool" && typeof event.request_id === "string") {
+              const info = { toolName: event.request.tool_name, input: event.request.input };
+              pending.set(event.request_id, info);
+              if (!replay) emitPermission(event.request_id, info);
+            }
         }
       }
     };
