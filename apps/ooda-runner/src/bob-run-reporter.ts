@@ -187,9 +187,13 @@ export class BobRunReporter {
    * can keep printing for days (BOB-244). pushLog still sends the last log.
    */
   streamLog(runId: string, read: () => string): () => void {
+    let uploading = false;
     const timer = setInterval(() => {
-      if (this.closedRuns.has(runId)) clearInterval(timer);
-      else void this.queueLog(runId, read(), []);
+      if (this.closedRuns.has(runId)) return clearInterval(timer);
+      // Uploads that pile up while Bob is slow would hold up the last log.
+      if (uploading) return;
+      uploading = true;
+      void this.queueLog(runId, read(), []).finally(() => { uploading = false; });
     }, LOG_INTERVAL_MS);
     return () => clearInterval(timer);
   }

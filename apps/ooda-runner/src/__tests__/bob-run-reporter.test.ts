@@ -171,6 +171,46 @@ describe("BobRunReporter", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("does not pile up uploads while Bob is slow, so the last log goes out next", async () => {
+    vi.useFakeTimers();
+    const uploads: string[] = [];
+    let release = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      uploads.push(JSON.parse(String(init?.body)).metadata.content);
+      if (uploads.length === 1) await new Promise<void>((resolve) => { release = resolve; });
+      return Response.json({ runClosed: uploads.length === 1 });
+    });
+
+    const r = new BobRunReporter(CFG);
+    let output = "";
+    const stop = r.streamLog("run-9", () => (output += "more "));
+    await vi.advanceTimersByTimeAsync(600_000);
+    stop();
+    const last = r.pushLog("run-9", "last");
+    release();
+    await last;
+    expect(uploads).toEqual(["more ", "last"]);
+  });
+
+  it("retries the last log after a network error, but never a timed upload", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      calls += 1;
+      throw new Error("ECONNREFUSED");
+    });
+    const r = new BobRunReporter({ ...CFG, retryDelaysMs: [1, 1] });
+
+    const stop = r.streamLog("run-9", () => "partial");
+    await vi.advanceTimersByTimeAsync(10_000);
+    stop();
+    expect(calls).toBe(1);
+    const last = r.pushLog("run-9", "last");
+    await vi.advanceTimersByTimeAsync(10);
+    await last;
+    expect(calls).toBe(4);
+  });
+
   it("retries the last log when Bob is failing, but not when Bob refuses it", async () => {
     const statuses: number[] = [];
     let answers = [503, 200];
