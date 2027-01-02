@@ -174,11 +174,13 @@ describe("BobRunReporter", () => {
   it("does not pile up uploads while Bob is slow, so the last log goes out next", async () => {
     vi.useFakeTimers();
     const uploads: string[] = [];
-    let release = () => {};
+    let fail = () => {};
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       uploads.push(JSON.parse(String(init?.body)).metadata.content);
-      if (uploads.length === 1) await new Promise<void>((resolve) => { release = resolve; });
-      return Response.json({ runClosed: uploads.length === 1 });
+      // Bob accepts nothing until the last log, so each waiting upload would be sent.
+      if (uploads.at(-1) === "last" && uploads.length > 2) return Response.json({});
+      await new Promise<void>((resolve) => { fail = resolve; });
+      return new Response("{}", { status: 503 });
     });
 
     const r = new BobRunReporter(CFG);
@@ -186,8 +188,11 @@ describe("BobRunReporter", () => {
     const stop = r.streamLog("run-9", () => (output += "more "));
     await vi.advanceTimersByTimeAsync(600_000);
     stop();
+    expect(output).toBe("more "); // later ticks did not even read the output
     const last = r.pushLog("run-9", "last");
-    release();
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    fail();
     await last;
     expect(uploads).toEqual(["more ", "last"]);
   });
