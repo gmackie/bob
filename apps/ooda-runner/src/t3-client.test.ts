@@ -120,8 +120,11 @@ it("keeps the generic message when T3 gives no reason, such as for a command it 
 it("tells the user a rejected follow-up was not delivered and why", async () => {
   const fixture = await server({ bridge: true, failure: dispatchError({ detail: "Target run is stopping and cannot be steered." }) });
   const output = await followUp(fixture);
-  const errors = output.split("\n").filter(line => line.includes('"type":"error"')).map(line => JSON.parse(line).error);
-  expect(errors).toEqual(["Your message was not delivered: Target run is stopping and cannot be steered. Send it again to retry."]);
+  const errors = output.split("\n").filter(line => line.includes('"type":"error"')).map(line => JSON.parse(line));
+  expect(errors).toEqual([{
+    type: "error", error: "Your message was not delivered: Target run is stopping and cannot be steered. Send it again to retry.",
+    refusedText: "Follow-up from mobile",
+  }]);
 }, 15_000);
 
 it("says once that T3 has not acknowledged a stop, however often it retries", async () => {

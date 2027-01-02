@@ -20,11 +20,16 @@ export interface T3Task {
 export const t3ThreadId = (sessionId: string) => `bob-${createHash("sha256").update(sessionId).digest("hex").slice(0,32)}`;
 const terminal = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 
+/** Carries the refused text, so a client can offer to send it again without guessing which message it was. */
+class RefusedMessageError extends Error {
+  constructor(message: string, readonly refusedText: string) { super(message); }
+}
+
 /** What to tell the user when their follow-up fails. Their text stays in the Bob transcript. */
-function followUpFailure(error: Error): Error {
+function followUpFailure(error: Error, text: string): Error {
   if (error instanceof T3RejectedError) {
     const reason = (error.reason ?? "T3 rejected it").replace(/\.$/, "");
-    return new Error(`Your message was not delivered: ${reason}. Send it again to retry.`);
+    return new RefusedMessageError(`Your message was not delivered: ${reason}. Send it again to retry.`, text);
   }
   // No answer: T3 may have accepted the message before the connection dropped.
   if (error instanceof T3UnavailableError) {
@@ -117,7 +122,7 @@ export async function runBridge(config: T3Config, task: T3Task) {
           await dispatch({ type: "message.dispatch", createdBy: "user", creationSource: "web",
             messageId: randomUUID(), text: message.message.content, attachments: [],
             dispatchMode: run ? { type: "steer_active", targetRunId: run.id } : { type: "start_immediately" } });
-        } catch (error) { throw error instanceof Error ? followUpFailure(error) : error; }
+        } catch (error) { throw error instanceof Error ? followUpFailure(error, message.message.content) : error; }
       } else if (message.type === "control_response") {
         const response = message.response;
         try {
@@ -126,7 +131,10 @@ export async function runBridge(config: T3Config, task: T3Task) {
         } catch (error) { requests.delete(response.request_id); throw error; }
         emit({ type: "control_resolved", request_id: response.request_id });
       }
-    }).catch(error => { emit({ type: "error", error: error instanceof Error ? error.message : "T3 control failed" }); });
+    }).catch(error => {
+      emit({ type: "error", error: error instanceof Error ? error.message : "T3 control failed",
+        ...(error instanceof RefusedMessageError ? { refusedText: error.refusedText } : {}) });
+    });
   });
   try {
     // Replaying a launch command is idempotent, including a lost success reply.

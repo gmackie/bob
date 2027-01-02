@@ -49,10 +49,14 @@ it("sends the bridge's errors as error events, which the web and mobile transcri
 
   pump.feed(line.slice(0, 20), "stdout", false);
   pump.feed(line.slice(20), "stdout", false);
+  pump.feed(`${JSON.stringify({ type: "error", error, refusedText: "Use the blue one" })}\n`, "stdout", false);
   // These already show as output, so an error event would repeat them.
   pump.feed('{"type":"error","message":"Tool failed"}\n{"type":"assistant","message":"{\\"type\\":\\"error\\"}"}\n', "stdout", false);
 
-  expect(sendEvent.mock.calls.filter(([, eventType]) => eventType === "error")).toEqual([["s1", "error", "system", { message: error }]]);
+  expect(sendEvent.mock.calls.filter(([, eventType]) => eventType === "error")).toEqual([
+    ["s1", "error", "system", { message: error }],
+    ["s1", "error", "system", { message: error, refusedText: "Use the blue one" }],
+  ]);
 });
 
 it.each(["error", "result", "control_resolved"])("shows an approval request whose input contains \"type\":\"%s\"", (type) => {

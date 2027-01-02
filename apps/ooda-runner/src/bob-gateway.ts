@@ -674,6 +674,7 @@ export class BobGatewayConnector {
         let event: {
           type?: string;
           error?: unknown;
+          refusedText?: unknown;
           request_id?: string;
           request?: { subtype?: string; tool_name?: string; input?: unknown };
         };
@@ -691,7 +692,12 @@ export class BobGatewayConnector {
           case "error":
             // The bridge reports a refused message this way. Transcripts skip it
             // as output, which made the message look delivered (BOB-238).
-            if (typeof event.error === "string") this.sendEvent(sessionId, "error", "system", { message: event.error });
+            if (typeof event.error === "string") {
+              this.sendEvent(sessionId, "error", "system", {
+                message: event.error,
+                ...(typeof event.refusedText === "string" ? { refusedText: event.refusedText } : {}),
+              });
+            }
             break;
           case "control_request":
             if (event.request?.subtype === "can_use_tool" && typeof event.request_id === "string") {
