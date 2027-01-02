@@ -772,7 +772,7 @@ export class RunnerServer {
     // Bob run reporting state (best-effort; never breaks execution).
     let bobRunId: string | null = null;
     let bobLog = "";
-    let bobFlush: ReturnType<typeof setInterval> | null = null;
+    let stopBobLog = () => {};
 
     try {
       // Get the prompt from session events
@@ -824,9 +824,7 @@ export class RunnerServer {
         await this.bobReporter.pushLinks(bobRunId, dispatch.links);
       }
       if (bobRunId) {
-        bobFlush = setInterval(() => {
-          void this.bobReporter.pushLog(bobRunId, bobLog);
-        }, 10_000);
+        stopBobLog = this.bobReporter.streamLog(bobRunId, () => bobLog);
       }
 
       // Status already set to "running" by claimSession
@@ -919,7 +917,7 @@ export class RunnerServer {
       });
 
       // Bob: final output + terminal status.
-      if (bobFlush) clearInterval(bobFlush);
+      stopBobLog();
       await this.bobReporter.pushLog(bobRunId, bobLog);
       await this.bobReporter.finishRun(
         bobRunId,
@@ -948,11 +946,11 @@ export class RunnerServer {
         .catch(() => {});
 
       // Bob: report failure with whatever output we captured.
-      if (bobFlush) clearInterval(bobFlush);
+      stopBobLog();
       await this.bobReporter.pushLog(bobRunId, bobLog);
       await this.bobReporter.finishRun(bobRunId, "failed", { error: message });
     } finally {
-      if (bobFlush) clearInterval(bobFlush);
+      stopBobLog();
       this.activeSessions.delete(session.id);
     }
   }

@@ -6,9 +6,11 @@ const CFG = {
   baseUrl: "https://bob.example",
   apiKey: "bob_live_test",
   workspaceId: "ws-1",
+  retryDelaysMs: [],
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -139,6 +141,54 @@ describe("BobRunReporter", () => {
     release();
     await Promise.all([slow, skipped, final]);
     expect(started).toEqual(["slow", "other run", "final"]);
+  });
+
+  it("stops streaming a closed run's log, however much its agent prints, and still sends the last one", async () => {
+    vi.useFakeTimers();
+    const uploads: { content: string; sequence: number }[] = [];
+    let runClosed = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.type === "log") uploads.push(body.metadata);
+      return Response.json({ runClosed });
+    });
+
+    const r = new BobRunReporter(CFG);
+    let output = "";
+    const stop = r.streamLog("run-9", () => (output += "more "));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(uploads).toHaveLength(2);
+    runClosed = true;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(uploads).toHaveLength(3); // the one that learned it was closed
+    await r.pushLog("run-9", "last");
+    stop();
+    await r.finishRun("run-9", "completed");
+
+    expect(uploads.map(({ content }) => content)).toEqual(["more ", "more more ", "more more more ", "last"]);
+    const sequences = uploads.map(({ sequence }) => sequence);
+    expect(sequences).toEqual([...new Set(sequences)].sort((a, b) => a - b));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("retries the last log when Bob is failing, but not when Bob refuses it", async () => {
+    const statuses: number[] = [];
+    let answers = [503, 200];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const status = answers.shift() ?? 500;
+      statuses.push(status);
+      return new Response("{}", { status });
+    });
+    const r = new BobRunReporter({ ...CFG, retryDelaysMs: [1, 1] });
+
+    await r.pushLog("run-9", "last");
+    expect(statuses).toEqual([503, 200]);
+    answers = [404];
+    await r.pushLog("run-10", "last");
+    expect(statuses).toEqual([503, 200, 404]);
+    answers = [];
+    await r.pushLog("run-11", "last"); // gives up after the two retries
+    expect(statuses).toEqual([503, 200, 404, 500, 500, 500]);
   });
 
   it("never throws when the network fails", async () => {

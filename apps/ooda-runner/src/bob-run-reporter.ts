@@ -26,6 +26,8 @@ export interface BobRunReporterConfig {
   apiKey?: string;
   /** Bob workspace id to record runs under */
   workspaceId?: string;
+  /** Waits before each retry of a run's last log. */
+  retryDelaysMs?: readonly number[];
 }
 
 /** Keep inline log payloads bounded — full output is tailed, not unbounded. */
@@ -33,6 +35,8 @@ const MAX_LOG_CHARS = 60_000;
 
 /** A run's logs wait for each other, so a request that never ends must not hold up the last one. */
 const REQUEST_TIMEOUT_MS = 30_000;
+
+const LOG_INTERVAL_MS = 10_000;
 
 export class BobRunReporter {
   private readonly baseUrl: string | undefined;
@@ -44,11 +48,16 @@ export class BobRunReporter {
   /** Newest log and last upload per open run. Bob keeps whichever log arrives last. */
   private readonly newestLogs = new Map<string, string>();
   private readonly logUploads = new Map<string, Promise<void>>();
+  /** Runs that Bob has closed, although their agent may still be printing. */
+  private readonly closedRuns = new Set<string>();
+  private readonly retryDelaysMs: readonly number[];
+  private lastSequence = 0;
 
   constructor(config: BobRunReporterConfig) {
     this.baseUrl = config.baseUrl?.replace(/\/+$/, "");
     this.apiKey = config.apiKey;
     this.workspaceId = config.workspaceId;
+    this.retryDelaysMs = config.retryDelaysMs ?? [2_000, 5_000];
     this.enabled = Boolean(this.baseUrl && this.apiKey && this.workspaceId);
     if (!this.enabled) {
       console.log(
@@ -61,8 +70,15 @@ export class BobRunReporter {
     method: "POST" | "PATCH",
     path: string,
     body: unknown,
+    retryDelaysMs: readonly number[] = [],
   ): Promise<any | null> {
     if (!this.enabled) return null;
+    const [delay, ...laterDelays] = retryDelaysMs;
+    const retry = async () => {
+      if (delay === undefined) return null;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      return this.call(method, path, body, laterDelays);
+    };
     try {
       const res = await tracedFetch(`${this.baseUrl}${path}`, {
         method,
@@ -75,12 +91,13 @@ export class BobRunReporter {
       }, { service: "bob", baseUrl: this.baseUrl! });
       if (!res.ok) {
         console.warn(`[bob-report] ${method} ${path} -> ${res.status}`);
-        return null;
+        // Bob refused it for good, unless it was busy or failing.
+        return res.status >= 500 || res.status === 429 ? await retry() : null;
       }
       return await res.json().catch(() => ({}));
     } catch (err) {
       console.warn(`[bob-report] ${method} ${path} failed:`, err);
-      return null;
+      return await retry();
     }
   }
 
@@ -160,14 +177,32 @@ export class BobRunReporter {
   }
 
   async pushLog(runId: string | null, output: string): Promise<void> {
-    if (!runId || !this.enabled || !output) return;
+    if (!runId) return;
+    await this.queueLog(runId, output, this.retryDelaysMs);
+  }
+
+  /**
+   * Uploads a running agent's output every few seconds. Returns a function that
+   * stops it. It also stops once Bob says that the run is closed: a hung agent
+   * can keep printing for days (BOB-244). pushLog still sends the last log.
+   */
+  streamLog(runId: string, read: () => string): () => void {
+    const timer = setInterval(() => {
+      if (this.closedRuns.has(runId)) clearInterval(timer);
+      else void this.queueLog(runId, read(), []);
+    }, LOG_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }
+
+  private async queueLog(runId: string, output: string, retryDelaysMs: readonly number[]): Promise<void> {
+    if (!this.enabled || !output) return;
     this.newestLogs.set(runId, output);
-    const upload = (this.logUploads.get(runId) ?? Promise.resolve()).then(() => this.sendNewestLog(runId));
+    const upload = (this.logUploads.get(runId) ?? Promise.resolve()).then(() => this.sendNewestLog(runId, retryDelaysMs));
     this.logUploads.set(runId, upload);
     await upload;
   }
 
-  private async sendNewestLog(runId: string): Promise<void> {
+  private async sendNewestLog(runId: string, retryDelaysMs: readonly number[]): Promise<void> {
     const output = this.newestLogs.get(runId);
     if (output === undefined) return;
     const tail =
@@ -176,12 +211,18 @@ export class BobRunReporter {
     // stored the same log tens of thousands of times (BOB-244).
     const hash = createHash("sha256").update(tail).digest("hex");
     if (this.acceptedLogs.get(runId) === hash) return;
+    // An upload that timed out here can still reach Bob after a newer one. The
+    // clock keeps the number growing when the runner restarts.
+    this.lastSequence = Math.max(Date.now(), this.lastSequence + 1);
     const accepted = await this.call("POST", `/api/v1/runs/${runId}/artifacts`, {
       type: "log",
       storageKey: `inline:${runId}:log`,
-      metadata: { content: tail, truncated: output.length > MAX_LOG_CHARS },
-    });
-    if (accepted !== null) this.acceptedLogs.set(runId, hash);
+      metadata: { content: tail, truncated: output.length > MAX_LOG_CHARS, sequence: this.lastSequence },
+    }, retryDelaysMs);
+    if (accepted === null) return;
+    this.acceptedLogs.set(runId, hash);
+    if (accepted.runClosed === true) this.closedRuns.add(runId);
+    else this.closedRuns.delete(runId);
   }
 
   /** Attach a unified diff as a `diff` artifact (inline in metadata). */
@@ -203,7 +244,7 @@ export class BobRunReporter {
     summary?: Record<string, unknown>,
   ): Promise<void> {
     if (!runId || !this.enabled) return;
-    for (const logs of [this.acceptedLogs, this.newestLogs, this.logUploads]) logs.delete(runId);
+    for (const logs of [this.acceptedLogs, this.newestLogs, this.logUploads, this.closedRuns]) logs.delete(runId);
     await this.call("PATCH", `/api/v1/runs/${runId}`, { status, summary });
     const trace = getTraceReference();
     if (trace) await this.pushTrace(runId, trace);
