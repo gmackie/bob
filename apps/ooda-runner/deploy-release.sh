@@ -59,17 +59,13 @@ AS_BOB
 BUILD
 
 echo "==> Activating ${REL}"
-ssh "$HOST" bash -s -- "$REL" <<'ACTIVATE'
+{ cat "$(dirname "$0")/assert-idle.sh"; cat <<'ACTIVATE'; } | ssh "$HOST" bash -s -- "$REL"
 set -euo pipefail
 rel="$1"
 dir=/etc/systemd/system/ooda-runner.service.d
 dropin="$dir/zzzzzzzzzzzzzzzzzz-active-release.conf"
 test -f "$rel/apps/ooda-runner/node_modules/tsx/dist/loader.mjs"
-# A restart interrupts agent runs that the runner is supervising directly.
-if ps -u bob -o args= | grep -E '(^|/)(claude|codex|grok)( |$)' | grep -v -E -- '--version( |$)' | grep -q .; then
-  echo "Refusing: an agent run is in progress under bob; retry when it finishes" >&2
-  exit 1
-fi
+assert_idle || exit 1
 previous="$(sed -n 's#^WorkingDirectory=/opt/bob/releases/\([^/]*\)/.*#\1#p' "$dropin" 2>/dev/null || true)"
 if [ -n "$previous" ]; then
   sudo -n cp -a "$dropin" "/root/ooda-runner-active-release.${previous}.conf"

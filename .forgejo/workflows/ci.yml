@@ -129,7 +129,7 @@ jobs:
         run: node --test scripts/bob-execution-runtime.test.mjs
 
       - name: Validate OODA runner Node runtime
-        run: node --test scripts/verify-ooda-runner-node-runtime.test.mjs scripts/verify-ooda-runner-source.test.mjs
+        run: node --test scripts/verify-ooda-runner-node-runtime.test.mjs scripts/verify-ooda-runner-source.test.mjs scripts/ooda-runner-assert-idle.test.mjs
 
       - name: Validate service release receipts
         run: node --test scripts/file-service-receipt.test.mjs
